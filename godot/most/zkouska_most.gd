@@ -23,6 +23,10 @@ func _initialize() -> void:
 	await most.zeptej_se({"co": "radek", "text": "ssh deploy@203.0.113.11"})
 	o = await most.zeptej_se({"co": "odpoved", "text": "yes"})
 	_over("první krok mise je hotový", udalosti.any(func(u: Dictionary) -> bool: return u.type == "step"))
+	o = await most.zeptej_se({"co": "napoveda", "id": "clone"})
+	_over("nápověda dorazí ke správnému kroku", o.ok and o.stav.mise.ted.id == "clone" and o.stav.mise.ted.stupen == 1)
+	o = await most.zeptej_se({"co": "napoveda", "id": "login"})
+	_over("nápověda k cizímu kroku se odmítne nahlas", o.get("odmitnuto", false) and o.stav.mise.ted.stupen == 1)
 	# Deset dotazů naráz: odpovědi musí přijít ve stejném pořadí.
 	var poradi: Array[int] = []
 	for i in 10: most.posli({"co": "radek", "text": "echo %d" % i}, func(_o: Dictionary) -> void: poradi.append(i))
@@ -39,6 +43,9 @@ func _initialize() -> void:
 	while pady.is_empty() and Time.get_ticks_msec() - od < 5000: await process_frame
 	o = await most.zeptej_se({"co": "stav"})
 	_over("pád procesu se ohlásí a dotaz nezůstane viset", pady.size() == 1 and not o.ok)
+	most.znovu()
+	o = await most.zeptej_se({"co": "stav"})
+	_over("po pádu jde most spustit znovu a postup zůstal", o.ok and o.stav.mise.kroky[0].stav == "hotovo")
 	await _zavri(most)
 	_uklid()
 	print("MOST chyb: %d" % chyby)

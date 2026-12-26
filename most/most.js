@@ -72,8 +72,14 @@ export class Most {
       case 'zavri_editor': return { udalosti: game.closeEditor(S) };
       case 'start': return { udalosti: game.startMission(S) };
       case 'dalsi': return { udalosti: game.nextMission(S) };
-      case 'vyber': return { udalosti: game.choose(S, id).events };
-      case 'napoveda': if (id && game.currentStep(S)?.id === id) game.takeHint(S, id); return {};
+      case 'vyber': {
+        const { result, events } = game.choose(S, id);
+        return result === null ? { odmitnuto: true } : { udalosti: events };
+      }
+      case 'napoveda':
+        if (!id || game.currentStep(S)?.id !== id) return { odmitnuto: true };
+        game.takeHint(S, id);
+        return {};
       case 'spat': {
         const noc = game.goToSleep(S);
         return noc ? { udalosti: noc.events, rada: rada(S, noc.report) } : { udalosti: [], beze_zpravy: true };

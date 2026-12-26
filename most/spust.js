@@ -9,7 +9,7 @@ if (!soubor) {
 }
 const most = new Most(soubor);
 const odpovez = (data) => process.stdout.write(`${JSON.stringify(data)}\n`);
-odpovez({ id: 0, pripraveno: true });
+odpovez({ cislo: 0, pripraveno: true });
 for await (const radek of createInterface({ input: process.stdin })) {
   if (!radek.trim()) continue;
   let dotaz = null;
@@ -17,6 +17,6 @@ for await (const radek of createInterface({ input: process.stdin })) {
     dotaz = JSON.parse(radek);
   } catch { /* odpověď níž */ }
   if (dotaz?.co === 'konec') break;
-  odpovez(dotaz && typeof dotaz === 'object' ? { id: dotaz.id ?? null, ...most.vyrid(dotaz) } : { id: null, ok: false, chyba: 'dotaz není platný JSON' });
+  odpovez(dotaz && typeof dotaz === 'object' ? { cislo: dotaz.cislo ?? null, ...most.vyrid(dotaz) } : { cislo: null, ok: false, chyba: 'dotaz není platný JSON' });
 }
 process.exit(0);

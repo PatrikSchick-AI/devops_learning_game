@@ -24,6 +24,13 @@ var _konci := false
 
 
 func _ready() -> void:
+	znovu()
+
+
+## Spustí proces, i podruhé po pádu. Postup si načte ze souboru.
+func znovu() -> void:
+	if bezi: return
+	if _vlakno and _vlakno.is_started(): _vlakno.wait_to_finish()
 	var skript := ProjectSettings.globalize_path("res://").path_join("../most/spust.js").simplify_path()
 	var proces := OS.execute_with_pipe("node", [skript, ProjectSettings.globalize_path(soubor)])
 	if proces.is_empty():
@@ -45,7 +52,7 @@ func posli(dotaz: Dictionary, zpet := Callable()) -> void:
 	_cislo += 1
 	_cekaji[_cislo] = zpet
 	var plny := dotaz.duplicate()
-	plny["id"] = _cislo
+	plny["cislo"] = _cislo
 	if not cas.is_empty(): plny["cas"] = cas
 	_roura.store_line(JSON.stringify(plny))
 	_roura.flush()
@@ -75,9 +82,9 @@ func _prislo(o: Dictionary) -> void:
 	if o.has("stav"):
 		stav = o.stav
 		zmena.emit(stav)
-	var id := int(o.get("id", 0)) if o.get("id") != null else 0
-	var zpet: Callable = _cekaji.get(id, Callable())
-	_cekaji.erase(id)
+	var cislo := 0 if o.get("cislo") == null else int(o.cislo)
+	var zpet: Callable = _cekaji.get(cislo, Callable())
+	_cekaji.erase(cislo)
 	if zpet.is_valid(): zpet.call(o)
 	var seznam: Array = o.get("udalosti", [])
 	if not seznam.is_empty(): udalosti.emit(seznam)

@@ -112,6 +112,17 @@ test('misi jde vrátit na začátek a předchozí mise zůstane hotová', () => 
   assert.equal(rekni(most, 'pohled', { jaky: 'reporty' }).zalozka.mise[0].hvezdy[0].ma, true);
 });
 
+test('volba a nápověda, která nesedí, se ohlásí a nic nestojí', () => {
+  const most = new Most(soubor(), 1);
+  rekni(most, 'start');
+  assert.equal(rekni(most, 'napoveda', { id: 'jiny-krok' }).odmitnuto, true);
+  assert.equal(rekni(most, 'vyber', { id: 'second' }).odmitnuto, true);
+  const { odmitnuto, stav } = rekni(most, 'napoveda', { id: 'login' });
+  assert.equal(odmitnuto, undefined);
+  assert.equal(stav.mise.ted.stupen, 1);
+  assert.equal(stav.penize, 300);
+});
+
 test('program na popředí odmítne běžný příkaz a pustí Ctrl+C', () => {
   const most = new Most(soubor(), 1);
   dohraj(most); // první mise končí hrou na popředí
@@ -120,17 +131,18 @@ test('program na popředí odmítne běžný příkaz a pustí Ctrl+C', () => {
   assert.equal(rekni(most, 'preruseni').stav.terminal.rezim, null);
 });
 
-test('proces mluví po řádcích, přežije nesmysl a skončí, když se vstup zavře', async () => {
+test('proces mluví po řádcích, přežije nesmysl a skončí, když se vstup zavře', async (t) => {
   const proces = spawn(process.execPath, [fileURLToPath(new URL('../most/spust.js', import.meta.url)), soubor()]);
+  t.after(() => proces.kill()); // když zkouška selže dřív, nesmí na proces čekat navěky
   const konec = new Promise((hotovo) => { proces.once('exit', hotovo); });
   const radky = createInterface({ input: proces.stdout })[Symbol.asyncIterator]();
   const dalsi = async () => JSON.parse((await radky.next()).value);
   assert.equal((await dalsi()).pripraveno, true);
-  proces.stdin.write('tohle není JSON\n[1]\n{"id":7,"co":"radek","text":"echo kůň"}\n');
+  proces.stdin.write('tohle není JSON\n[1]\n{"cislo":7,"co":"radek","text":"echo kůň"}\n');
   assert.equal((await dalsi()).ok, false);
   assert.equal((await dalsi()).ok, false);
-  const { id, stav } = await dalsi();
-  assert.equal(id, 7);
+  const { cislo, stav } = await dalsi();
+  assert.equal(cislo, 7);
   assert.equal(stav.terminal.radky.at(-1).casti[0].text, 'kůň');
   proces.stdin.end();
   assert.equal(await konec, 0);

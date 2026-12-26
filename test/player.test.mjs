@@ -423,8 +423,11 @@ test('řetěz !! nenafoukne historii ani uložený postup', () => {
 
 test('špatný typ hodnoty v playbooku ohlásí Ansible, hra nespadne', () => {
   const S = reach(startOf('m4'), 'playbook');
-  assert.match(output(S, 'echo "- {hosts: vps-01, tasks: [{copy: {content: abc, dest: 123}}]}" > t; ansible-playbook -i inventory.ini t'), /PLAY RECAP|ERROR/);
-  assert.match(output(S, 'echo "- {hosts: vps-01, tasks: [{copy: {content: abc, dest: [1]}}]}" > t; ansible-playbook -i inventory.ini t'), /ERROR|fatal/);
+  const play = (dest) => output(S, `cd ~/ansible; echo "- {hosts: vps-01, tasks: [{copy: {content: abc, dest: ${dest}}}]}" > t; ansible-playbook -i inventory.ini t`);
+  // Číslo si Ansible převede na text, takže vznikne soubor „123“. Seznam převést nejde.
+  assert.match(play('123'), /failed=0/);
+  assert.equal(output(S, 'ssh vps-01 cat 123').trim(), 'abc');
+  assert.match(play('[1]'), /fatal: \[vps-01\].*argument 'dest' is of type list/);
 });
 
 test('ExecStart=/usr/bin/env bez programu je chyba služby, hra nespadne', () => {

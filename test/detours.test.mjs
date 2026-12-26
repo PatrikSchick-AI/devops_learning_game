@@ -63,6 +63,7 @@ test('nápověda dovede hráče dál, i když si před tím krokem něco rozbil'
     ['m2', 'service', 'vps-01', `echo x > ${CODE}/krypta-server`],
     ['m2', 'survive', 'notebook', 'echo Host novy > ~/.ssh/config'],
     ['m2', 'survive', 'vps-01', typo],
+    ['m3', 'load', 'vps-01', `sudo rm ${UNIT}; sudo systemctl daemon-reload`],
     ['m3', 'second', 'vps-02', byHand],
     ['m3', 'balancer', 'lb-01', 'echo blbost | sudo tee /etc/nginx/nginx.conf'],
     ['m3', 'balancer', 'lb-01', 'echo "upstream krypta { server 10.0.0.11:8080; }" | sudo tee /etc/nginx/conf.d/a.conf'],

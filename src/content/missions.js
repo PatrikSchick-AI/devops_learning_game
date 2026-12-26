@@ -538,7 +538,7 @@ const m3 = {
       check: (S) => serves(S.hosts['vps-02']),
       nudge(S) {
         const app = appOf(S.hosts['vps-02']);
-        if (!app) return 'Na vps-02 teď hra vůbec neběží.';
+        if (!app) return unitFile(S.hosts['vps-02'], unitOf(S, 'vps-02')) ? 'Na vps-02 teď hra vůbec neběží.' : 'Na vps-02 hra neběží a chybí tam i soubor služby. Napiš ho znovu jako v misi 02.';
         if (!app.svc) return 'Hra na vps-02 teď běží ručně, ne jako služba. Drží port 8080, takže ji ukonči (pkill krypta) a spusť službu.';
         if (wrongPort(S.hosts['vps-02'])) return wrongPort(S.hosts['vps-02']);
         const conf = textAt(S.hosts['vps-02'].fs, `${app.cwd}/config.ini`) ?? '';
@@ -550,7 +550,7 @@ const m3 = {
         'Kdo kde poslouchá, vypíše ss -tlnp. Nastavení hry je v config.ini v její složce.',
         '`ss -tlnp`: t = TCP, l = jen poslouchající, n = čísla místo jmen, p = který program. Uvidíš 127.0.0.1:8080. Oprav řádek bind v config.ini a restartuj službu.',
       ],
-      solution: (S) => [
+      solution: (S) => (unitFile(S.hosts['vps-02'], unitOf(S, 'vps-02')) ? [
         ...go(S, 'vps-02'),
         { cmd: 'ss -tlnp', why: 'Ukáže, na jaké adrese a portu hra poslouchá. 127.0.0.1 znamená, že jen sama pro sebe.' },
         ...stopManual(S, 'vps-02'),
@@ -559,7 +559,7 @@ const m3 = {
           ? { cmd: `sed -i 's/127.0.0.1/0.0.0.0/' ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Přepíše adresu v nastavení.' }
           : { cmd: `echo 'bind = 0.0.0.0' > ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Nastavení s adresou, na které hru uslyší všichni.' },
         { cmd: `sudo systemctl restart ${bare(unitOf(S, 'vps-02'))}`, why: 'Hra čte nastavení jen při startu.' },
-      ],
+      ] : mend(S, ['vps-02'], 'vps-02')),
       learned: 'Connection refused znamená: na server ses dostal, ale na té adrese a portu nikdo neposlouchá. Timeout znamená, že ses nedostal ani tam.',
     },
     {

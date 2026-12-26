@@ -39,13 +39,15 @@ vec3 krytina(float h) {
 vec3 rozsviceny_pokoj(vec2 f, vec2 pul, vec2 id, float s) {
 	float a = nahoda(id * 3.0 + s * 911.0 + 5.0);
 	float b = nahoda(id * 7.0 + s * 577.0 + 9.0);
-	vec3 teplo = mix(vec3(1.0, 0.50, 0.095), vec3(1.0, 0.70, 0.26), a * a);
+	vec3 teplo = mix(vec3(1.0, 0.43, 0.045), vec3(1.0, 0.64, 0.17), a * b + 0.10);
 	if (b > 0.93) teplo = vec3(0.42, 0.62, 1.0) * 0.6;
 	vec2 q = f / pul;
 	float lampa = exp(-dot(q - vec2(a - 0.5, 0.55), q - vec2(a - 0.5, 0.55)) * 1.1);
 	float zaves = mix(1.0, 0.45, smoothstep(0.35, 0.95, abs(q.x)) * step(0.35, b));
 	float roleta = b < 0.2 ? mix(1.0, 0.42, smoothstep(0.02, 0.0, 0.15 - q.y)) : 1.0;
-	return teplo * (0.55 + 1.5 * lampa) * zaves * roleta * mix(1.5, 4.4, a * b + 0.25);
+	// Slabší okna jsou zároveň oranžovější, jako stolní lampa proti stropnímu světlu.
+	float sila = mix(0.9, 4.2, a * b + 0.12);
+	return teplo * (0.30 + 1.7 * lampa) * zaves * roleta * sila;
 }
 
 void fragment() {
@@ -115,7 +117,7 @@ void fragment() {
 		zaklad *= mix(0.6, 1.2, hrubost) * (1.0 - 0.3 * pruh((fract(UV.y / 0.3) - 0.5) * 0.3, 0.03, pix.y));
 	} else if (druh < 5.5) {
 		zaklad = vec3(0.075, 0.082, 0.088);
-		lesk = 0.8;
+		lesk = 0.35;
 	} else {
 		// Okno vikýře nebo střešní okno: UV jde od 0 do 1, rozměr je v UV2.
 		vec2 f = (UV - 0.5) * UV2;
@@ -138,7 +140,7 @@ void fragment() {
 	svetlo += BARVA_LAMP * umele() * jas * mix(zespoda * 0.85, kuzel, u_ulice) * max(0.35, 1.0 - n.y);
 	vec3 c = zaklad * svetlo;
 	// Vzdálená okna jsou menší než pixel; přisvícení nahrazuje oslnění, které by oko vidělo.
-	vlastni *= 1.0 + length(bod.xz) / 500.0;
+	vlastni *= 1.0 + min(length(bod.xz), 1300.0) / 600.0;
 
 	// Mokrý povrch zrcadlí oblohu; zrcadlený směr míří u střech vzhůru, u hřebenů k obzoru.
 	vec3 r = reflect(v, n);

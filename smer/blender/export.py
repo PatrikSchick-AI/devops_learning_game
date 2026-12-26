@@ -5,6 +5,7 @@ a hra si z něj složí vlastní materiály. Osy: Blender (x, y, z) = Godot (x, 
 import sys, os, json, shutil, re, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
+import room
 
 OUT = sys.argv[sys.argv.index('--') + 1]
 TEXDIR = os.path.join(OUT, 'textury')
@@ -124,7 +125,7 @@ for i, name in enumerate(sorted(names)):
     if n: m.node_tree.nodes.remove(n)
     key = f'p{i:03d}'; surfaces[key] = {'nazev': name, **surface(m)}
     m.node_tree.nodes.clear(); m.name = key
-json.dump({'povrchy': surfaces, 'svetla': lamps, 'hlavy': heads}, open(os.path.join(OUT, 'povrchy.json'), 'w'), ensure_ascii=False, indent=1)
+json.dump({'povrchy': surfaces, 'svetla': lamps, 'hlavy': heads, 'postavy': {k: [p['x'], -p['y']] for k, p in room.S['postavy'].items()}}, open(os.path.join(OUT, 'povrchy.json'), 'w'), ensure_ascii=False, indent=1)
 
 path = os.path.join(OUT, 'byt.glb')
 props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}

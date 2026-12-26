@@ -24,11 +24,13 @@ uniform float chmyri = 0.0;
 uniform float lak = 0.0;
 uniform float kuze = 0.0;
 uniform vec3 svit = vec3(0.0);
+uniform float s_lampami = 0.0; // 1 = svítí jen se zapnutými lampami
 
 #ifdef DYCHA
 uniform float faze = 0.0;
 uniform float pata = 0.0;
 uniform float hlava = 1.8;
+uniform vec2 osa = vec2(0.0);
 #endif
 
 // Odrazová kamera se dívá zpod podlahy, takže nesmí vidět nic, co je pod ní.
@@ -41,7 +43,7 @@ vec3 svetlo_v_miste(vec2 uv2) {
 
 void vertex() {
 #ifdef DYCHA
-	VERTEX = dychej(VERTEX, NORMAL, TIME, faze, pata, hlava);
+	VERTEX = dychej(VERTEX, osa, TIME, faze, pata, hlava);
 #endif
 	misto = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -62,7 +64,7 @@ void fragment() {
 	ROUGHNESS = clamp(mix(r, 0.12, lak * 0.8), 0.06, 1.0);
 	vec3 sv = svetlo_v_miste(UV2);
 	float okraj = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	EMISSION = zaklad * (1.0 - m) * sv + svit * texture(t_svit, UV).rgb;
+	EMISSION = zaklad * (1.0 - m) * sv + svit * texture(t_svit, UV).rgb * mix(vec3(1.0), svetlo_lampy, s_lampami);
 	// Chlupatá látka má na okrajích světlejší lem, kůže teplejší přechod.
 	EMISSION += chmyri * 0.55 * pow(okraj, 3.0) * sv * mix(vec3(1.0), zaklad, 0.6);
 	EMISSION += kuze * vec3(0.30, 0.07, 0.03) * pow(okraj, 2.0) * sv * zaklad;

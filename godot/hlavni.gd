@@ -72,11 +72,10 @@ func _cas(hned: bool) -> void:
 	var h := minuty / 60.0
 	var d := clampf(sin((h - 6.0) / 13.0 * PI) * 1.6, 0.0, 1.0) if h > 6.0 and h < 19.0 else 0.0
 	var soumrak := clampf(1.0 - absf(h - 19.2) / 3.0, 0.0, 1.0)
-	var okno := Vector3(0.22, 0.24, 0.30) + Vector3(0.82, 0.80, 0.74) * soumrak + Vector3(9.5, 6.4, 3.9) * d
+	var okno := Vector3(0.22, 0.24, 0.30) + Vector3(0.82, 0.80, 0.74) * soumrak + Vector3(21.0, 14.5, 9.0) * d
 	RenderingServer.global_shader_parameter_set("svetlo_okno", okno)
 	RenderingServer.global_shader_parameter_set("svetlo_lampy", Vector3.ONE * lampy_sviti)
 	RenderingServer.global_shader_parameter_set("svetlo_chodba", Vector3.ONE)
-	RenderingServer.global_shader_parameter_set("noc", clampf(1.0 - d - soumrak * 0.3, 0.0, 1.0))
 	byt.sila_svetel("lampy", lampy_sviti)
 	byt.sila_svetel("okno", (0.25 + soumrak * 0.75) * (1.0 - d))
 	if hned or int(minuty) != _posledni_minuta:
@@ -105,3 +104,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 ## Pro focení: ustálený obraz bez pohybu času.
 func na_fotku() -> void:
 	rychlost = 0
+
+
+func foto_zhasnuto() -> void:
+	rychlost = 0
+	_lampy_cil = 0.0
+
+
+func foto_den() -> void:
+	rychlost = 0
+	minuty = 12 * 60 + 30.0
+	_lampy_cil = 0.0

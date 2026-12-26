@@ -15,7 +15,7 @@ const LAMP_ROZESTUP := 26.0
 @export_range(0.1, 1.0) var meritko := 0.5
 ## Zkosení krajiny; určuje, jak vysoko v okně leží obzor.
 @export_range(0.0, 0.4) var sklon := 0.162
-@export var semeno := 1942
+@export var semeno := 7
 ## Celková světlost města, kdyby výsledná expozice bytu vyšla jinak.
 @export_range(0.1, 4.0) var jas := 1.0
 ## Směr katedrály jako podíl strana/vzdálenost: -0.07 je levý okraj okna, 0.25 pravý.
@@ -62,7 +62,7 @@ func _ready() -> void:
 func nastav_cas(hodiny: float) -> void:
 	var h := fposmod(hodiny, 24.0)
 	RenderingServer.global_shader_parameter_set("noc", _krivka(h, [Vector2(0, 1), Vector2(4.5, 1), Vector2(6.5, 0.7), Vector2(8, 0.15), Vector2(9.5, 0), Vector2(15, 0), Vector2(17.5, 0.35), Vector2(19.7, 0.7), Vector2(22, 1), Vector2(24, 1)]))
-	var podil := _krivka(h, [Vector2(0, 0.10), Vector2(2, 0.035), Vector2(4.5, 0.03), Vector2(6.3, 0.2), Vector2(8, 0.1), Vector2(15, 0.05), Vector2(18, 0.30), Vector2(19.7, 0.34), Vector2(21.5, 0.32), Vector2(24, 0.10)])
+	var podil := _krivka(h, [Vector2(0, 0.10), Vector2(2, 0.035), Vector2(4.5, 0.03), Vector2(6.3, 0.2), Vector2(8, 0.1), Vector2(15, 0.05), Vector2(18, 0.26), Vector2(19.7, 0.30), Vector2(21.5, 0.28), Vector2(24, 0.10)])
 	for m in _vsechny_materialy():
 		m.set_shader_parameter("rozsviceno", podil)
 
@@ -144,7 +144,7 @@ func _postav_zem() -> void:
 func _postav_veze() -> void:
 	var d := katedrala_vzdalenost
 	var x := katedrala_smer * d
-	var pata := _vyska(x, d) + 9.0	# katedrála stojí na mírném návrší, aby ji domy nezakryly po okna
+	var pata := _vyska(x, d) + 13.0	# katedrála stojí na mírném návrší, aby ji domy nezakryly po okna
 	var s := Stavitel.new()
 	s.katedrala()
 	material_katedraly.set_shader_parameter("pata", pata)
@@ -227,7 +227,7 @@ func _postav_dum(v: Dictionary, kde: Vector2, celo: Vector3, usporne := false) -
 	var b := Basis(Vector3.UP.cross(z), Vector3.UP, z)
 	var t := Transform3D(b, Vector3(kde.x, y, -kde.y))
 	var sem := _nahoda.randf()
-	var data := Color(sem, _nahoda.randf(), _nahoda.randf(), _nahoda.randf_range(0.45, 1.5) * (1.0 if kde.y < 270.0 else 1.35))
+	var data := Color(sem, _nahoda.randf(), _nahoda.randf(), _nahoda.randf_range(0.45, 1.5) * (1.0 if kde.y < 270.0 else (1.3 if kde.y < 1140.0 else 0.75)))
 	_do_davky(v.sit, t, data)
 	if v.tvar == 2:
 		if _nahoda.randf() < 0.8:
@@ -358,10 +358,11 @@ func _blok(c: Vector2, osa: Vector2, kolmo: Vector2, blok: Vector2, meze: Vector
 			if float(v.s) > zbyva + 3.0:
 				v = _varianty[6]
 			prvni = false
+			var p := c + podel * (s + float(v.s) * 0.5) + ven * (okraj - 6.5)
 			# Vysoké domy stojí hlavně čelem k nám, ať jsou jejich okna vidět.
-			if meze.x > 270.0 and _nahoda.randf() < (0.30 if ven.y < -0.7 else 0.05):
+			if meze.x > 270.0 and absf(p.x / p.y - katedrala_smer + 0.02) > 0.055 and _nahoda.randf() < (0.30 if ven.y < -0.7 else 0.05):
 				v = _varianty[VYSOKE_OD + _nahoda.randi() % 2]
-			var p := c + podel * (s + float(v.s) * 0.5) + ven * (okraj - float(v.h) * 0.5)
+			p = c + podel * (s + float(v.s) * 0.5) + ven * (okraj - float(v.h) * 0.5)
 			s += float(v.s) + 0.05
 			if _lze_stavet(p, meze, klin, rozsireni):
 				_postav_dum(v, p, Vector3(ven.x, 0, -ven.y), usporne)

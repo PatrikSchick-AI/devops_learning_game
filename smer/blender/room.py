@@ -28,14 +28,14 @@ def mats():
         plank=material('parkety', tex='oak_wood_planks', vcol=True),
         beam=material('trám', tex='rough_wood', tint='#6f4e36', normal=1.2),
         board=material('prkna', tex='weathered_planks', tint='#8a6a50'),
-        trim=material('lišta', tex='wood_table_worn', tint='#7a563b'),
+        trim=material('lišta', tex='wood_table_worn', tint='#94704f'),
         steel=material('ocel okna', color='#1d2226', rough=0.42, metal=0.7),
         dark=material('spára', color='#0a0705', rough=1),
         iron=material('radiátor', color='#c9c0ab', rough=0.42),
         copper=material('trubky', color='#b3a48c', rough=0.4, metal=0.0),
         brass=material('mosaz', color='#b98a45', rough=0.32, metal=1),
         chrome=material('chrom', color='#c8ccd0', rough=0.18, metal=1),
-        door=material('dveře', tex='wood_table_worn', tint='#9a6a48'),
+        door=material('dveře', tex='wood_table_worn', tint='#b9895f'),
         black=material('černý plast', color='#121417', rough=0.45),
     )
 
@@ -80,9 +80,9 @@ def floor(M):
         if (Vector((c.x, c.y, 0)) - D0).dot(DN) < -0.02 and c.y > D1.y - 0.1: return
         lift, tilt = rnd.gauss(0, 0.0007), rnd.gauss(0, 0.0022)
         hx, hy, e = w * W / 2 - 0.0008, d * W / 2 - 0.0008, 0.0022
-        shade_ = rnd.gauss(0.42, 0.055) * (0.78 if rnd.random() < 0.08 else 1)
+        shade_ = rnd.gauss(0.60, 0.07) * (0.78 if rnd.random() < 0.08 else 1)
         warm = rnd.uniform(-0.04, 0.04)
-        tint = (min(1, shade_ * (1.02 + warm)), min(1, shade_ * 0.86), min(1, shade_ * (0.74 - warm)), 1)
+        tint = (min(1, shade_ * (1.02 + warm)), min(1, shade_ * 0.88), min(1, shade_ * (0.76 - warm)), 1)
         ou, ov = rnd.random() * 5, rnd.random() * 5
         rows = []
         for inset, z in ((0, -0.012), (0, -0.0024), (e, 0)):

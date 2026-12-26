@@ -5,7 +5,7 @@ shader_type spatial;
 uniform vec3 barva : source_color = vec3(0.55, 0.38, 0.12);
 
 void vertex() {
-	VERTEX = dychej(VERTEX, NORMAL, TIME, 0.2, -0.65, 0.65);
+	VERTEX = dychej(VERTEX, vec2(0.0), TIME, 0.2, -0.65, 0.65);
 }
 
 void fragment() {

@@ -34,16 +34,16 @@ void fragment() {
 	float lesk = 0.05;
 	vec3 vlastni = vec3(0.0);
 	if (druh > 7.0) {
-		zaklad = vec3(0.045, 0.060, 0.068);
-		lesk = 0.6;
+		zaklad = vec3(0.035, 0.046, 0.052);
+		lesk = 0.12;
 	} else if (druh > 5.0) {
 		zaklad = vec3(0.9, 0.6, 0.18);
 	} else if (druh > 3.0) {
 		zaklad = vec3(0.030, 0.026, 0.028);
 		vlastni = vec3(1.0, 0.42, 0.12) * 0.09 * umele() * jas;
 	} else if (druh > 1.0) {
-		zaklad = vec3(0.060, 0.055, 0.060) * mix(0.7, 1.3, zrno);
-		lesk = 0.6;
+		zaklad = vec3(0.050, 0.046, 0.050) * mix(0.7, 1.3, zrno);
+		lesk = 0.2;
 	}
 	vec3 svetlo = svetlo_oblohy(n) * COLOR.g;
 	// Dva hlavní reflektory zepředu ze stran a slabší protisvětlo; výsledkem jsou čitelné hrany opěráků.
@@ -56,10 +56,11 @@ void fragment() {
 	zdola += 0.32 * exp(-pow((h - 60.0) / 5.0, 2.0));
 	// Na střechu a jehlanec dopadne jen zlomek světla, zůstávají tmavé proti nebi.
 	zdola *= druh > 0.5 && druh < 3.0 || druh > 7.0 ? 0.35 : 1.0;
-	svetlo += vec3(1.0, 0.63, 0.13) * 8.0 * smerove * zdola * COLOR.g * mix(0.75, 1.2, zrno) * nasviceni * umele() * jas;
+	svetlo += vec3(1.0, 0.60, 0.085) * 6.8 * smerove * zdola * COLOR.g * mix(0.75, 1.2, zrno) * nasviceni * umele() * jas;
 	vec3 c = zaklad * svetlo + vlastni * nasviceni;
 	vec3 r = reflect(v, n);
 	float fres = 0.04 + 0.96 * pow(1.0 - clamp(-dot(v, n), 0.0, 1.0), 5.0);
 	c += mix(barva_obzoru(0.2), barva_zenitu(), clamp(r.y * 1.6, 0.0, 1.0)) * fres * lesk;
-	ALBEDO = ovzdusi(c, vec3(0.0), bod, kam, prostupnost_mlhy);
+	// Věžní jehlanec drží siluetu proti světlé obloze, proto ho mlha zakryje méně než kámen.
+	ALBEDO = ovzdusi(c, vec3(0.0), bod, kam, prostupnost_mlhy * (druh > 7.0 ? 0.6 : 1.0));
 }

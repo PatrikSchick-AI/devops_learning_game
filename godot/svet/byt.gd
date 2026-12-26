@@ -5,6 +5,8 @@ extends Node3D
 const PODKLADY := "res://podklady/"
 ## Která část modelu má světlo ve kterém atlasu (stejné rozdělení je v smer/blender/bake.py).
 const ATLAS := {"byt": "a", "podlaha": "b", "dveře": "b", "židle": "b", "hráč": "b", "Karel": "b", "drobnosti": "c"}
+## Svítící povrchy, které zhasnou s lampami. Kontrolky a obrazovka svítí dál.
+const LAMPY: Array[String] = ["stínítko", "světlo linky", "světýlka", "desk_lamp_arm_01_light"]
 const VRSTVA_PODLAHY := 2
 
 var popis: Dictionary = {}
@@ -41,7 +43,8 @@ func _obleci(cast: MeshInstance3D) -> void:
 	cast.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	var atlas: String = ATLAS.get(jmeno, "")
 	if jmeno == "podlaha": cast.layers = VRSTVA_PODLAHY
-	if atlas == "": cast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Stín postav je už v předpočítaném světle. Jejich dýchání by jinak nutilo kreslit všechny stíny znovu každý snímek.
+	if atlas == "" or jmeno in ["hráč", "Karel"]: cast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in cast.mesh.get_surface_count():
 		var zdroj := cast.mesh.surface_get_material(i)
 		if zdroj: cast.set_surface_override_material(i, _povrch(zdroj.resource_name, jmeno, atlas))
@@ -81,9 +84,16 @@ func _pevna(p: Dictionary, cast: String, atlas: String) -> ShaderMaterial:
 	if cast in ["hráč", "Karel"]:
 		var kdo := "hrac" if cast == "hráč" else "karel"
 		m.set_shader_parameter("hlava", hlava(kdo).y)
+		var misto: Array = popis.postavy[kdo]
+		m.set_shader_parameter("osa", Vector2(misto[0], misto[1]))
 		m.set_shader_parameter("faze", 0.0 if kdo == "hrac" else 0.43)
 	for k: String in ["chmyri", "lak", "kuze"]: m.set_shader_parameter(k, p.get(k, 0.0))
+	if p.get("nazev", "") in LAMPY: m.set_shader_parameter("s_lampami", 1.0)
 	if p.has("svit"): m.set_shader_parameter("svit", _barva(p.svit_barva) * minf(p.svit, 12.0))
+	if String(p.get("nazev", "")).begins_with("classic_laptop_screen"):
+		# Starý notebook na stole ukazuje zelený terminál.
+		m.set_shader_parameter("t_svit", load(PODKLADY + "textury/monitor_barva.png"))
+		m.set_shader_parameter("svit", Vector3(0.22, 1.0, 0.55) * 1.6)
 	if atlas != "":
 		for v: String in ["okno", "lampy", "chodba"]:
 			var cesta := "%s%s_%s.exr" % [PODKLADY, v, atlas]
@@ -141,7 +151,6 @@ func _rozsvit() -> void:
 		l.light_color = Color(s.barva[0], s.barva[1], s.barva[2]).linear_to_srgb()
 		l.light_energy = energie
 		l.set_meta("plna", energie)
-		l.light_size = 0.05
 		l.shadow_enabled = s.jmeno in ["paprsky", "lampička", "chodba", "stolní lampa"]
 		l.shadow_blur = 1.4
 		l.light_volumetric_fog_energy = {"paprsky": 1.6, "lampička": 0.5, "chodba": 0.8, "stolní lampa": 0.6}.get(s.jmeno, 0.0)

@@ -34,7 +34,7 @@ func sleduj(zdroj: Camera3D) -> void:
 	kamera.fov = zdroj.fov
 	kamera.keep_aspect = zdroj.keep_aspect
 	kamera.near = 0.1
-	kamera.far = 120.0
+	kamera.far = 4000.0
 	if material: material.set_shader_parameter("zrcadlo", get_texture())
 
 

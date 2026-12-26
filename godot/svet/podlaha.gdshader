@@ -14,7 +14,7 @@ vec3 odraz_podlahy(vec3 zaklad, float r, float okraj, vec4 bod, vec2 uv, vec2 ro
 	for (int i = 0; i < 10; i++) {
 		float t = (float(i) + 0.5) / 10.0;
 		float a = uhel + float(i) * 2.3999632;
-		soucet += min(texture(zrcadlo, vec2(1.0 - uv.x, uv.y) + posun + vec2(cos(a), sin(a) * 1.7) * sqrt(t) * polomer).rgb, vec3(6.0));
+		soucet += min(texture(zrcadlo, vec2(1.0 - uv.x, uv.y) + posun + vec2(cos(a), sin(a) * 1.7) * sqrt(t) * polomer).rgb, vec3(1.6));
 	}
 	float f = 0.045 + 0.955 * pow(okraj, 5.0) * (1.0 - r * 0.6);
 	return soucet / 10.0 * f * mix(1.6, 0.35, r) * sila_odrazu;

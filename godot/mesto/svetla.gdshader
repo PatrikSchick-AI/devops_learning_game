@@ -21,7 +21,7 @@ void vertex() {
 			p.xz = -p.xz;
 		}
 		p.x += ulice.x + ulice.y * d + inst.y * 2.1;
-		p.y += zem;
+		p.y += zem - 40.0 * (1.0 - jede_auto(inst.x, inst.y));
 		p.z -= d;
 		VERTEX = p;
 	}

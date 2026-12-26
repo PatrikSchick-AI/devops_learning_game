@@ -61,6 +61,40 @@ Nový krok mise je objekt v `src/content/missions.js`: `check` pozná hotový st
 
 Simulátor umí jen to, co hra potřebuje. Když narazíš na příkaz nebo volbu, kterou nezná, řekne to.
 
+## 3D ukázka LOCALHOST
+
+Ukázka směru, kterým se hra vydává: garsonka v Plzni, večer, déšť a Karel s pizzou ve dveřích. Běží v [Godotu 4.8](https://godotengine.org) na Linuxu.
+
+```
+./spustit.sh          # celá obrazovka
+./spustit.sh --okno
+```
+
+| Ovládání | Co udělá |
+|---|---|
+| pravé tlačítko myši, kolečko, Home | otáčení, přiblížení, výchozí pohled |
+| E | promluví s Karlem |
+| mezerník, tlačítka nahoře | pauza a rychlost času |
+| L | zhasne nebo rozsvítí lampy |
+| N | posune čas o tři hodiny |
+| H, F11, Esc | skryje rozhraní, celá obrazovka, konec |
+
+| Složka | Obsah |
+|---|---|
+| `smer/scena.json` | rozmístění věcí, postav a kamery |
+| `smer/blender` | skripty, které z rozmístění postaví byt, spočítají světlo a vyvezou ho |
+| `godot` | scéna, shadery, město za oknem a rozhraní |
+
+Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je tři kroky v Blenderu 5.2:
+
+```
+blender -b -P smer/blender/scene.py -- .dilna/blend/byt.blend
+blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- .dilna/godot 192 4096
+blender -b .dilna/blend/byt-lm.blend -P smer/blender/export.py -- godot/podklady
+```
+
+Skripty čekají stažené podklady v `.dilna` (jinou složku nastavíš v `SMER_DATA`).
+
 ## Testy
 
 ```
@@ -73,6 +107,10 @@ npm run e2e                       # celá hra v prohlížeči
 ## Cizí části
 
 - Písma Anton, IBM Plex Sans a JetBrains Mono, licence SIL OFL 1.1 (`public/fonts`)
+- Modely a textury ve 3D ukázce: [Poly Haven](https://polyhaven.com), licence CC0
+- Postavy: [MakeHuman a MPFB](https://static.makehumancommunity.org), základní síť a doplňky CC0
+- Ikony [Lucide](https://lucide.dev), licence ISC (`godot/ikony`); písmo Caveat, licence SIL OFL 1.1 (`godot/pisma`)
+- [Godot Engine](https://godotengine.org), licence MIT
 - [js-yaml](https://github.com/nodeca/js-yaml), licence MIT (`vendor`)
 
 Ansible, Git, nginx, Ubuntu a další názvy patří svým vlastníkům. Hra je jen napodobuje pro výuku.

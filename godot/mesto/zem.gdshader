@@ -55,7 +55,7 @@ void fragment() {
 			float dy = dl * rs - VYSKA_LAMP;
 			for (float s = -1.0; s < 2.0; s += 2.0) {
 				float dx = t + rx * dl - s * (ulice.z - 1.4);
-				z += BARVA_LAMP * vec3(1.0, 0.86, 0.62) * umele() * 3.4 * odlesk(dx, dy, 0.75, 3.4) * jas;
+				z += BARVA_LAMP * vec3(1.0, 0.90, 0.75) * umele() * 2.8 * odlesk(dx, dy, 0.75, 3.4) * jas;
 			}
 		}
 		// Světla aut se v mokré vozovce táhnou k nám.
@@ -69,7 +69,7 @@ void fragment() {
 				float dx = abs(t + rx * da - s * 2.1) - 0.65;
 				float dy = da * rs - 0.7;
 				vec3 b = s < 0.0 ? vec3(1.0, 0.84, 0.58) * 9.0 : vec3(1.0, 0.06, 0.03) * 5.0;
-				z += b * odlesk(dx, dy, 0.42, 1.3) * mix(0.25, 1.0, umele()) * jas;
+				z += b * jede_auto(i, s) * odlesk(dx, dy, 0.42, 1.3) * mix(0.25, 1.0, umele()) * jas;
 			}
 		}
 		c += z * fres * mokro * v_ulici;

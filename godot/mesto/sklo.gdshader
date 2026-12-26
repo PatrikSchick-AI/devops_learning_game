@@ -15,11 +15,11 @@ uniform vec2 tabulky = vec2(5.0, 4.0);
 uniform float sklon = 0.162;
 uniform float zamlzeni : hint_range(0.0, 1.0) = 1.0;
 uniform float odraz_bytu : hint_range(0.0, 4.0) = 1.0;
-uniform vec3 barva_bytu : source_color = vec3(1.0, 0.62, 0.32);
+uniform vec3 barva_bytu : source_color = vec3(1.0, 0.72, 0.42);
 // Svítidla v bytě (x, y, z, poloměr záře). V odrazu leží zrcadlově za sklem.
-uniform vec4 lampa_1 = vec4(4.62, 1.42, -4.35, 0.085);
+uniform vec4 lampa_1 = vec4(4.62, 1.42, -4.35, 0.065);
 uniform vec4 lampa_2 = vec4(1.62, 1.55, -4.78, 0.20);
-uniform vec4 lampa_3 = vec4(5.95, 1.45, -2.60, 0.40);
+uniform vec4 lampa_3 = vec4(5.95, 1.45, -2.60, 0.16);
 
 varying vec3 svet;
 
@@ -49,7 +49,7 @@ vec2 na_obrazovku(vec2 bod, mat4 do_zaberu, float z) {
 }
 
 // Vrstva sedících kapek. Vrací směr od středu kapky (xy, v poloměrech), krytí a náhodné číslo.
-vec4 kapky(vec2 p, float bunka, float r_od, float r_do, float hustota, float pixel, float sul) {
+vec4 kapky(vec2 p, float bunka, float r_od, float r_do, float stih, float hustota, float pixel, float sul) {
 	// Mřížka každé vrstvy je pootočená, jinak se kapky rovnají do viditelných řádků.
 	float uhel = 0.45 + sul * 0.037;
 	mat2 otoc = mat2(vec2(cos(uhel), sin(uhel)), vec2(-sin(uhel), cos(uhel)));
@@ -58,11 +58,11 @@ vec4 kapky(vec2 p, float bunka, float r_od, float r_do, float hustota, float pix
 	vec2 id = floor(g);
 	vec3 h = nahoda3(id + sul);
 	float r = mix(r_od, r_do, h.z * h.z);
-	vec2 volno = vec2(0.5) - vec2(r * 1.25 / bunka);
+	vec2 volno = vec2(0.5) - vec2(r * mix(1.0 / stih, 1.25, h.z) / bunka);
 	vec2 stred = 0.5 + (h.xy - 0.5) * 2.0 * volno;
 	vec2 v = (fract(g) - stred) * bunka * otoc;	// násobení zprava otáčí zpět
 	// Větší kapky jsou tíhou protažené a nepravidelné.
-	v.y *= mix(1.0, 0.76, h.z);
+	v.y *= mix(stih, 0.78, h.z);
 	v.x *= 1.0 + 0.35 * sin(v.y / r * 1.7 + h.x * 20.0) * h.z;
 	v.y += r * 0.12 * h.z;
 	float l = length(v);
@@ -73,8 +73,8 @@ vec4 kapky(vec2 p, float bunka, float r_od, float r_do, float hustota, float pix
 }
 
 // Stékající kapky. Hlava sjíždí trhaně sloupcem, za ní zůstává čistá stopa a drobné kapičky.
-// Vrací směr, krytí kapky a krytí stopy.
-vec4 stekani(vec2 p, float sirka, float cyklus, float r, float hustota, float pixel, float sul) {
+// Vrací směr, krytí kapky a krytí stopy; `napric` je poloha napříč stopou od -1 do 1.
+vec4 stekani(vec2 p, float sirka, float cyklus, float r, float hustota, float pixel, float sul, out float napric) {
 	float sl = floor(p.x / sirka);
 	float h = nahoda(vec2(sl, sul));
 	float h2 = nahoda(vec2(sl, sul + 7.0));
@@ -95,8 +95,9 @@ vec4 stekani(vec2 p, float sirka, float cyklus, float r, float hustota, float pi
 	float l = length(v);
 	float kr = clamp((r - l) / pixel + 0.5, 0.0, 1.0) * min(1.0, r * 2.4 / pixel);
 	float nad = fy - hlava;
-	float delka = cyklus * mix(0.35, 0.8, h);
-	float sir = r * mix(0.72, 0.25, clamp(nad / delka, 0.0, 1.0));
+	float delka = cyklus * mix(0.45, 0.86, h);
+	float sir = r * mix(0.95, 0.40, clamp(nad / delka, 0.0, 1.0));
+	napric = clamp(x / sir, -1.0, 1.0);
 	float stopa = clamp((sir - abs(x)) / max(pixel, r * 0.3) + 0.5, 0.0, 1.0) * step(0.0, nad) * smoothstep(delka, delka * 0.55, nad);
 	// Zbytky vody ve stopě.
 	float kus = r * 1.9;
@@ -129,13 +130,16 @@ void fragment() {
 
 	// --- voda na skle
 	float mokro = smoothstep(0.0, 0.25, dest);
-	vec4 a = kapky(p, 0.0135, 0.0018, 0.0044, 0.85 * dest * smoothstep(0.26, 0.48, s1 + 0.10), pixel, 11.0);
-	vec4 b = kapky(p + 0.37, 0.026, 0.0034, 0.0078, 0.66 * dest, pixel, 47.0);
-	vec4 c = kapky(p + 0.71, 0.061, 0.0070, 0.0125, 0.34 * dest * smoothstep(0.32, 0.6, s1), pixel, 83.0);
-	vec4 d1 = stekani(p, 0.040, 1.05, 0.0060, 0.70 * dest, pixel, 5.0);
-	vec4 d2 = stekani(p + vec2(0.023, 0.31), 0.121, 1.7, 0.0098, 0.55 * dest, pixel, 29.0);
+	vec4 a = kapky(p, 0.0185, 0.0018, 0.0046, 0.50, 0.78 * dest * smoothstep(0.30, 0.62, s2 + 0.08), pixel, 11.0);
+	vec4 b = kapky(p + 0.37, 0.029, 0.0030, 0.0074, 0.58, 0.72 * dest * smoothstep(0.22, 0.50, s1 + 0.06), pixel, 47.0);
+	vec4 c = kapky(p + 0.71, 0.061, 0.0066, 0.0118, 0.90, 0.30 * dest * smoothstep(0.32, 0.6, s1), pixel, 83.0);
+	float n1;
+	float n2;
+	vec4 d1 = stekani(p, 0.040, 1.05, 0.0060, 0.46 * dest, pixel, 5.0, n1);
+	vec4 d2 = stekani(p + vec2(0.023, 0.31), 0.121, 1.7, 0.0098, 0.52 * dest, pixel, 29.0, n2);
 
 	float stopa = max(d1.w, d2.w);
+	float napric = d1.w > d2.w ? n1 : n2;
 	vec2 smer = vec2(0.0);
 	float kryti = 0.0;
 	float tlou = 0.0;
@@ -153,35 +157,39 @@ void fragment() {
 	float f0 = texture(sum, fp, 1.0).r;
 	float fx = texture(sum, fp + vec2(0.012, 0.0), 1.0).r - f0;
 	float fy = texture(sum, vec2(p.x * 0.7, p.y * 0.5 + t * 0.6) + 0.5, 1.5).r - 0.5;
-	vec2 film = vec2(fx * 0.075, fy * 0.012) * mokro * (0.35 + 0.65 * dest);
+	vec2 film = vec2(fx * 0.042, fy * 0.012) * mokro * (0.35 + 0.65 * dest);
 
 	// --- zamlžení: od rámu a hlavně od spodní hrany každé tabulky
 	float mlz = 0.95 * exp(-dole / (0.045 + 0.05 * s1)) + 0.55 * exp(-k_okraji.x / 0.030) + 0.35 * exp(-(rozmer.y - f.y) / 0.022);
-	mlz += 0.30 * smoothstep(0.52, 0.75, s1);
-	mlz = clamp(mlz * mix(0.7, 1.25, s2) * zamlzeni, 0.0, 1.0);
-	mlz *= 1.0 - 0.8 * stopa;
+	mlz += (0.04 + 0.20 * smoothstep(0.52, 0.78, s1)) * dest;
+	// Bez deště zůstane jen tenký srážený proužek u rámů.
+	mlz = clamp(mlz * mix(0.7, 1.25, s2) * mix(0.45, 1.0, dest) * zamlzeni, 0.0, 1.0);
+	mlz *= 1.0 - stopa;
 
 	// --- obraz města za sklem
 	vec2 zde = na_obrazovku(p, do_zaberu, z);
 	vec2 oprava = SCREEN_UV - zde;	// srovná případné chvění projekce při TAA
-	vec2 uv = na_obrazovku(p + film, do_zaberu, z) + oprava;
+	// Stopa po kapce je tenký vodní sloupec: láme do stran jako válcová čočka.
+	vec2 uv = na_obrazovku(p + film - vec2(napric * 0.045, 0.0) * stopa, do_zaberu, z) + oprava;
 	// Lom nesmí sáhnout na předmět před sklem.
 	float hz = textureLod(hloubka, uv, 0.0).r;
 	if (hz > FRAGCOORD.z + 0.00002) {
 		uv = SCREEN_UV;
 	}
-	float lod = mix(0.10 + 0.22 * dest, 4.2, mlz);
+	float lod = mix(0.12 * dest, 4.2, pow(mlz, 1.6));
 	vec3 mesto = textureLod(obraz, uv, lod).rgb;
 	// Rozptyl v mokrém skle: jasná světla se rozpijí do okolí, víc svisle po směru stékání.
 	vec2 krok = vec2(0.0, 0.012);
 	vec3 rozptyl = textureLod(obraz, uv + krok, 3.6).rgb + textureLod(obraz, uv - krok, 3.6).rgb;
 	rozptyl += textureLod(obraz, uv + krok * 2.4, 4.6).rgb + textureLod(obraz, uv - krok * 2.4, 4.6).rgb;
 	rozptyl *= 0.25;
-	mesto = mix(mesto, rozptyl, 0.12 + 0.12 * dest);
+	mesto = mix(mesto, rozptyl, 0.05 + 0.06 * dest);
 
 	// Pára na skle: rozmazaný obraz s mléčným nádechem.
-	vec3 para = rozptyl * 0.85 + vec3(0.012, 0.020, 0.036) * mix(4.0, 1.0, smoothstep(0.0, 0.7, noc));
-	mesto = mix(mesto, para, mlz * 0.62);
+	vec3 para = rozptyl * 0.85 + vec3(0.018, 0.028, 0.050) * mix(4.0, 1.0, smoothstep(0.0, 0.7, noc));
+	mesto = mix(mesto, para, mlz * 0.74);
+	// Levá hrana stopy chytá světlo oblohy, pravá je ve stínu.
+	mesto += rozptyl * stopa * (0.30 * smoothstep(0.35, 0.95, -napric) - 0.38 * smoothstep(0.35, 0.95, napric));
 
 	// --- kapka jako čočka: ukazuje převrácený široký výřez, dole nebe a nahoře tmavé střechy
 	float l2 = min(dot(smer, smer), 1.0);
@@ -198,7 +206,9 @@ void fragment() {
 	// Lesk na horní hraně od oblohy a teplá jiskra od lampy v pokoji.
 	float jiskra = exp(-dot(smer - vec2(0.30, -0.42), smer - vec2(0.30, -0.42)) * 16.0);
 	cocka += rozptyl * jiskra * 0.9;
-	cocka *= 0.8 + 0.9 * step(0.72, fract(kapka_cislo * 7.7));	// některé kapky zachytí víc nebe
+	// Část kapek zachytí přímo světlou oblohu a zableskne se skoro bíle.
+	float zablesk = step(0.70, fract(kapka_cislo * 7.7)) * (1.0 - l2 * 0.6);
+	cocka = cocka * (0.85 + 1.1 * zablesk) + vec3(0.75, 0.88, 1.0) * dot(cocka, vec3(0.2, 0.5, 0.3)) * 1.1 * zablesk;
 	float tepla = exp(-dot(smer - vec2(-0.32, 0.40), smer - vec2(-0.32, 0.40)) * 22.0);
 	cocka += barva_bytu * tepla * 0.035 * odraz_bytu * smoothstep(0.0, 0.6, noc);
 	vec3 vysl = mix(mesto, cocka, kryti);
@@ -215,7 +225,7 @@ void fragment() {
 		vec3 w = zr - oko;
 		vec2 m = oko.xy + v.xy / v.z * w.z - zr.xy + naklon * (-w.z);
 		float r = lampy[i].w;
-		odraz += barva_bytu * (2.6 * exp(-dot(m, m) / (r * r)) + 0.12 * exp(-length(m) / (r * 1.8)));
+		odraz += barva_bytu * (2.2 * exp(-dot(m, m) / (r * r)) + 0.06 * exp(-length(m) / (r * 1.8)));
 	}
 	vysl += odraz * fres * 1.3 * odraz_bytu * mix(0.25, 1.0, smoothstep(0.0, 0.7, noc)) * (1.0 - 0.5 * kryti);
 	ALBEDO = vysl;

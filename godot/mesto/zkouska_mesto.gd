@@ -78,6 +78,33 @@ func lupa() -> void:
 	$Kamera.look_at(Vector3(3.6, 1.72, -5.09))
 
 
+func obloukem(uhel: float) -> void:
+	# Hráč smí kameru pootočit kolem středu pokoje; okraj okna pak nesmí ukázat konec města.
+	var stred := Vector3(2.9, 1.2, -1.95)
+	var od: Vector3 = $Kamera.position - stred
+	$Kamera.position = stred + od.rotated(Vector3.UP, deg_to_rad(uhel))
+	$Kamera.look_at(stred)
+
+
+func vlevo() -> void:
+	obloukem(-10.0)
+
+
+func vpravo() -> void:
+	obloukem(10.0)
+
+
+func poledne_bez_deste() -> void:
+	poledne()
+	bez_deste()
+
+
+func prazdno() -> void:
+	# Jen zeď a dodatečné efekty: srovnání pro měření času grafiky.
+	$Mesto.visible = false
+	$Sklo.visible = false
+
+
 func priblizit() -> void:
 	$KameraOkno.current = true
 

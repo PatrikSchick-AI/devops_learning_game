@@ -75,8 +75,8 @@ vec3 obloha(vec3 smer) {
 	vec2 p = vec2(az * 1.5 + t, el * 3.4);
 	// Kladný posun mipmapy mraky změkčí; ostré okraje by v dešti nebyly vidět.
 	float kr = texture(sum, p * vec2(0.55, 0.9), 2.5).r;
-	float mrak = texture(sum, p + vec2(kr * 0.30, kr * 0.16 - t), 2.5).r;
-	mrak = mix(mrak, texture(sum, p * 2.3 + vec2(-t * 2.0, kr * 0.5), 2.0).r, 0.30);
+	float mrak = texture(sum, p + vec2(kr * 0.30, kr * 0.16 - t), 3.4).r;
+	mrak = mix(mrak, texture(sum, p * 2.3 + vec2(-t * 2.0, kr * 0.5), 2.8).r, 0.30);
 	vec3 obzor = barva_obzoru(az + (kr - 0.5) * 0.16);
 	vec3 c = mix(obzor, barva_zenitu() * 1.5, smoothstep(0.02, 0.42, el));
 	c *= mix(1.40, 0.46, smoothstep(0.28, 0.74, mrak));
@@ -104,16 +104,16 @@ float provazy(vec3 smer, float vzdal) {
 		}
 		vec2 p = vec2(az, el) * l;
 		p.x += p.y * (0.10 + 0.03 * float(i));
-		vec2 b = vec2(0.16 + 0.05 * float(i), 2.6);
+		vec2 b = vec2(0.10 + 0.04 * float(i), 1.5);
 		float sloupec = floor(p.x / b.x);
 		float h = nahoda(vec2(sloupec, float(i) * 17.0));
-		float y = p.y / b.y + TIME * (3.1 + h * 0.8) + h * 31.0;
+		float y = p.y / b.y + TIME * (5.6 + h * 1.2) + h * 31.0;
 		float h2 = nahoda(vec2(sloupec + 91.0, floor(y)));
 		float px = (fract(p.x / b.x) - 0.25 - h2 * 0.5) * b.x;
 		float w = max(fwidth(az) * l, 0.0005);
 		float s = pruh(px, 0.0032, w);
 		float fy = fract(y);
-		s *= smoothstep(0.0, 0.25, fy) * smoothstep(0.62, 0.5, fy);
+		s *= smoothstep(0.0, 0.25, fy) * smoothstep(0.50, 0.40, fy);
 		soucet += s * step(h2, dest * 0.72) * (0.55 + 0.45 * h);
 	}
 	return soucet;
@@ -132,7 +132,7 @@ vec3 ovzdusi(vec3 barva, vec3 zdroj, vec3 bod, vec3 kam, float prostup) {
 	float hust = abs(dy) < 0.5 ? exp(-y0 / vyska) : vyska * (exp(-y0 / vyska) - exp(-y1 / vyska)) / dy;
 	float chomac = texture(sum, bod.xz * 0.0011 + vec2(TIME * 0.002, 0.0)).r;
 	// Blízké střechy zůstanou tmavé a ostré, závoj houstne až za prvními bloky.
-	float tau = d * d / (d + 340.0) * (1.0 / 2100.0 + hust / 760.0) * (0.55 + 0.45 * dest) * (0.45 + 1.1 * chomac) * prostup;
+	float tau = d * d / (d + 700.0) * (1.0 / 1750.0 + hust / 640.0) * (0.55 + 0.45 * dest) * (0.45 + 1.1 * chomac) * prostup;
 	float T = exp(-tau);
 	float az = s.x / max(-s.z, 0.05);
 	vec3 mlha = mix(barva_obzoru(az), barva_zenitu(), 0.25) * 0.72;
@@ -146,9 +146,14 @@ vec3 ovzdusi(vec3 barva, vec3 zdroj, vec3 bod, vec3 kam, float prostup) {
 // takže průčelí k nám zůstávají v siluetě a střechy lehce svítí modře.
 vec3 svetlo_oblohy(vec3 n) {
 	float nahoru = n.y * 0.5 + 0.5;
-	vec3 e = barva_zenitu() * mix(0.24, 0.98, nahoru);
+	vec3 e = barva_zenitu() * mix(0.17, 0.74, nahoru);
 	e += barva_obzoru(0.25) * 0.55 * max(dot(n, normalize(vec3(0.42, 0.45, -0.78))), 0.0);
 	return e;
+}
+
+// Jen část pořadí má auto, ať doprava působí večerně a ne jako kolona.
+float jede_auto(float i, float pruh_jizdy) {
+	return step(nahoda(vec2(i * 3.0 + 1.0, 21.0 + pruh_jizdy)), 0.62);
 }
 
 float poloha_auta(float i, float pruh_jizdy) {
@@ -157,4 +162,4 @@ float poloha_auta(float i, float pruh_jizdy) {
 	return ZACATEK_JIZDY + mod((i + skok) * ROZESTUP_AUT + smer * TIME * 8.5, DELKA_JIZDY);
 }
 
-const vec3 BARVA_LAMP = vec3(1.0, 0.585, 0.165);
+const vec3 BARVA_LAMP = vec3(1.0, 0.53, 0.105);

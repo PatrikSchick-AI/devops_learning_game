@@ -11,7 +11,7 @@ def spot(name): return V[name]['x'], V[name]['y'], math.radians(V[name].get('oto
 
 def fabric():
     return dict(
-        duvet=material('peřina', tex='cotton_jersey', tint='#a0522f', sheen=0.12),
+        duvet=material('peřina', tex='cotton_jersey', tint='#8c4a34', sheen=0.12),
         sheet=material('prostěradlo', tex='cotton_jersey', tint='#d9d2c4'),
         pillow=material('povlak', tex='cotton_jersey', tint='#cfc3ae'),
         couch=material('gauč', tex='poly_wool_herringbone', tint='#8f9a80', normal=1.4, sheen=0.3),
@@ -270,17 +270,17 @@ def sneaker(M, F, at, rot, tip=0.0):
 def bed(M, F):
     """Postel čelem k západní stěně, peřina odhrnutá, jak z ní někdo vylezl."""
     cx, cy = V['postel']['x'], V['postel']['y']; L, W = V['postel']['delka'], V['postel']['sirka']
-    frame = material('rám postele', tex='wood_table_worn', tint='#8f6244')
-    for s in (-1, 1): box((L, 0.04, 0.2), (cx, cy + s * (W / 2 + 0.01), 0.27), frame, bevel=0.007, uv=1.3, name='bočnice', bake='lm')
+    frame = material('rám postele', tex='wood_table_worn', tint='#b98a63')
+    rails = [box((L, 0.04, 0.2), (cx, cy + s * (W / 2 + 0.01), 0.27), frame, bevel=0.007, uv=1.3, name='bočnice', bake='lm') for s in (-1, 1)]
     for x, h in ((cx - L / 2 - 0.02, 0.98), (cx + L / 2 + 0.02, 0.44)):
         box((0.045, W + 0.06, h - 0.14), (x, cy, 0.14 + (h - 0.14) / 2), frame, bevel=0.009, uv=1.3, uvrot=True, name='čelo postele', bake='lm')
         for y in (cy - W / 2, cy + W / 2): box((0.07, 0.07, h + 0.02), (x, y, h / 2 + 0.01), frame, bevel=0.01, uv=1.3, name='noha postele', bake='lm')
     mattress = cushion((L - 0.04, W - 0.04, 0.26), (cx, cy, 0.45), F['sheet'], puff=0.4, name='matrace', seed=3)
     p = [cushion((0.5, 0.7, 0.24), (cx - 0.7, cy + 0.34, 0.68), F['pillow'], name='polštář', seed=8, sag=0.05, edge=0.1, puff=1.5, euler=(0.03, -0.3, 0.1)), cushion((0.5, 0.7, 0.24), (cx - 0.72, cy - 0.34, 0.67), F['pillow'], name='polštář', seed=15, sag=0.04, edge=0.1, puff=1.5, euler=(-0.03, -0.26, -0.16))]
-    d = sheet(F['duvet'], 1.95, 1.8, (cx + 0.2, cy + 0.02, 1.0), 0.12, 110, 112, 'peřina', 0.42, wave=0.13, fold=0.22)
+    d = sheet(F['duvet'], 1.95, 1.98, (cx + 0.2, cy + 0.02, 1.0), 0.12, 110, 112, 'peřina', 0.42, wave=0.13, fold=0.22)
     ground = box((4, 4, 0.02), (cx, cy, -0.012), M['dark'], bevel=0, name='dočasná zem')
-    cloth_drop(d, [mattress, *p, ground], frames=80, thickness=0.055, stiffness=3, mass=0.5)
-    folds(d, 0.042, 2.6, 3); smooth(d, 0.5, 2); shade(d, 180)
+    cloth_drop(d, [mattress, *p, *rails, ground], frames=80, thickness=0.055, stiffness=3, mass=0.5)
+    folds(d, 0.036, 2.6, 3); smooth(d, 0.5, 3); shade(d, 180)
     k = sheet(F['plaid'], 0.62, 1.9, (cx + 0.66, cy - 0.12, 1.02), -0.12, 56, 130, 'deka', 0.5, wave=0.03)
     cloth_drop(k, [mattress, d, ground], frames=80, thickness=0.008, stiffness=6, mass=0.35); smooth(k, 0.6, 7); shade(k, 180)
     bpy.data.objects.remove(ground)
@@ -318,7 +318,7 @@ def sheet(mat, lx, ly, at, rot, nx, ny, name, uv, wave=0.05, fold=0.0):
 def workstation(M, F):
     cx, cy, w = V['stul']['x'], V['stul']['y'], V['stul']['sirka']
     top = 0.755
-    wood = material('stůl', tex='oak_wood_planks', tint='#a4754c'); legs = material('ocelové nohy', color='#17191c', rough=0.5, metal=0.5)
+    wood = material('stůl', tex='oak_wood_planks', tint='#cfa06a'); legs = material('ocelové nohy', color='#17191c', rough=0.5, metal=0.5)
     for i in range(4): box((w, 0.178, 0.04), (cx + rnd.gauss(0, 0.003), cy - 0.27 + i * 0.18, top - 0.02), wood, bevel=0.005, uv=1.5, name='deska stolu', bake='lm')
     for sx in (-1, 1):
         for sy in (-0.31, 0.31): box((0.05, 0.05, top - 0.04), (cx + sx * (w / 2 - 0.07), cy + sy, (top - 0.04) / 2), legs, bevel=0.003, name='noha stolu', bake='lm')
@@ -382,7 +382,7 @@ def table(M, F):
     """Konferenční stolek se spodní policí plnou desek a knih."""
     x, y, r = spot('stolek')
     e = bpy.data.objects.new('stolek', None); collect('byt').objects.link(e); e.location = (x, y, 0.012); e.rotation_euler = (0, 0, r)
-    wood = material('stolek', tex='wood_table_worn', tint='#a87850'); L, W, h = 1.24, 0.64, 0.44; P = []
+    wood = material('stolek', tex='oak_wood_planks', tint='#d6ab78'); L, W, h = 1.24, 0.64, 0.44; P = []
     for k in range(4): P.append(box((L, W / 4 - 0.003, 0.036), (0, (k - 1.5) * W / 4, h - 0.018), wood, bevel=0.005, uv=1.2, name='deska stolku', bake='lm'))
     P.append(box((L - 0.08, W - 0.06, 0.024), (0, 0, 0.1), wood, bevel=0.004, uv=1.2, name='police stolku', bake='lm'))
     for sx in (-1, 1):

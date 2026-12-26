@@ -80,25 +80,41 @@ def islands(o):
         np.add.at(votes, (fa, lab[fb]), 1); np.add.at(votes, (fb, lab[fa]), 1); votes[np.arange(nf), lab] += 0.6
         votes[score < 0.3] = -1
         new = votes.argmax(1); ok = votes.max(1) > 0; lab = np.where(ok & (plan == 0), new, lab)
-    parent = list(range(nf))
-    def find(a):
-        while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
-        return a
-    same = (lab[fa] == lab[fb]) | ((plan[fa] > 0) & (plan[fa] == plan[fb]))
-    for a, b in zip(fa[same].tolist(), fb[same].tolist()):
-        ra, rb = find(a), find(b)
-        if ra != rb: parent[rb] = ra
-    first = {}
-    for k in np.flatnonzero(plan).tolist():       # podlaha a koberec zůstávají v jednom kuse
-        r = find(k); q = first.setdefault(int(plan[k]), r)
-        if q != r: parent[r] = q
-    root = np.array([find(k) for k in range(nf)]); _, isl = np.unique(root, return_inverse=True); n = isl.max() + 1
+    U, V = np.array([1, 1, 0, 0, 0, 0]), np.array([2, 2, 2, 2, 1, 1]); p = co[lv]
+
+    def pieces(key):
+        parent = list(range(nf))
+        def find(a):
+            while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
+            return a
+        same = (key[fa] == key[fb]) | ((plan[fa] > 0) & (plan[fa] == plan[fb]))
+        for a, b in zip(fa[same].tolist(), fb[same].tolist()):
+            ra, rb = find(a), find(b)
+            if ra != rb: parent[rb] = ra
+        first = {}
+        for k in np.flatnonzero(plan).tolist():       # podlaha a koberec zůstávají v jednom kuse
+            r = find(k); q = first.setdefault(int(plan[k]), r)
+            if q != r: parent[r] = q
+        _, isl = np.unique(np.array([find(k) for k in range(nf)]), return_inverse=True)
+        return isl
+
+    # Ohnutý rukáv se do roviny promítne dvakrát přes sebe. Spodní vrstva dostane vlastní ostrov, jinak by se vrstvám slilo světlo.
+    layer = np.zeros(nf, np.int64); steep = np.clip(score[np.arange(nf), lab], 0.2, 1); steep = np.sqrt(1 - steep ** 2) / steep
+    for _ in range(4):
+        isl = pieces(lab + 6 * layer); ll = lab[lf]; cell = 1.5 * h[lf]
+        q = p * 0.75 + ctr[lf] * 0.25; r = np.arange(nl); depth = (q * axes[ll]).sum(1)
+        cu, cv = np.floor(q[r, U[ll]] / cell).astype(np.int64) + 8192, np.floor(q[r, V[ll]] / cell).astype(np.int64) + 8192
+        _, inv = np.unique(isl[lf].astype(np.int64) << 30 | cu << 15 | cv, return_inverse=True)
+        top = np.full(inv.max() + 1, -1e9, np.float32); np.maximum.at(top, inv, depth)
+        bad = np.zeros(nf, bool); bad[lf[(top[inv] - depth) > 1.6 * cell * steep[lf] + 0.0035]] = True; bad &= plan == 0
+        if not bad.any(): break
+        layer[bad] += 1
+    isl = pieces(lab + 6 * layer); n = isl.max() + 1
     # Plochy odvrácené od kamery stačí hrubě.
     view = ctr - np.array(CAM, np.float32); view /= np.linalg.norm(view, axis=1, keepdims=True)
     away = (nrm * view).sum(1); w = np.zeros(n); np.add.at(w, isl, 1); aw = np.zeros(n); np.add.at(aw, isl, away); aw /= w
     hi = np.zeros(n, np.float32); np.maximum.at(hi, isl, h); hi *= np.where(aw > 0.45, 3.2, np.where(aw > 0.2, 1.7, 1.0))
-    U, V = np.array([1, 1, 0, 0, 0, 0]), np.array([2, 2, 2, 2, 1, 1])
-    p = co[lv]; li = isl[lf]; ll = lab[lf]
+    li = isl[lf]; ll = lab[lf]
     uv = np.stack([p[np.arange(nl), U[ll]], p[np.arange(nl), V[ll]]], 1) / hi[li][:, None]
     lo = np.full((n, 2), 1e9); np.minimum.at(lo, li, uv); up = np.full((n, 2), -1e9); np.maximum.at(up, li, uv)
     return dict(obj=o, uv=uv - lo[li], li=li, size=up - lo, n=n)

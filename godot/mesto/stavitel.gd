@@ -169,8 +169,8 @@ func dum(s: float, h: float, okap: float, hreben: float, tvar: int) -> void:
 			stena3(d, a, e, TASKY)
 			kvadr(Vector3(x, okap - 0.75, -z), Vector3(x + 0.28, okap - 0.12, z), RIMSA)
 			kvadr(Vector3(-x - 0.28, okap - 0.75, -z), Vector3(-x, okap - 0.12, z), RIMSA)
-			for h: Array in [[a, e], [d, e], [b, f], [c, f], [e, f]]:
-				_hreben(h[0], h[1])
+			for hrana: Array in [[a, e], [d, e], [b, f], [c, f], [e, f]]:
+				_hreben(hrana[0], hrana[1])
 			for q: Vector3 in [e, f]:
 				kvadr(q + Vector3(-0.05, 0, -0.05), q + Vector3(0.05, 1.6, 0.05), PLECH)
 		2:

@@ -1,0 +1,135 @@
+<!doctype html><meta charset="utf-8">
+<!-- Potištěné věci v bytě: obrazovky, lepíky, hřbety knih, vzkazy, obaly desek, koberec. Každý blok se vyfotí jako textura. -->
+<style>
+@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../fonts/jetbrains-mono-latin-400-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../fonts/jetbrains-mono-latin-ext-400-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../fonts/jetbrains-mono-latin-700-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../fonts/jetbrains-mono-latin-ext-700-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:Caveat;font-weight:400 700;src:url(../fonts/caveat.ttf)}
+*{box-sizing:border-box;margin:0}body{background:#222;font-family:"JetBrains Mono",Mono,monospace}
+section{position:relative;overflow:hidden;margin:10px}
+.ed{background:#0d1420;color:#c5d3e6}.k{color:#c792ea}.s{color:#9ee6a4}.n{color:#f5a97f}.c{color:#5b6f88}.f{color:#7cc7ff}.y{color:#ffd479}.g{color:#7ff0c0}.r{color:#ff7a85}
+#monitor{width:1920px;height:1080px;display:grid;grid-template:44px 1fr 32px/290px 1fr 640px;background:#0a101a;color:#c5d3e6;font-size:21px;line-height:31px}
+#monitor header{grid-column:1/4;background:#121b2a;display:flex;align-items:center;gap:26px;padding:0 20px;font-size:17px;color:#8ba0bc}
+#monitor header b{color:#7ff0c0}#monitor aside{background:#0e1624;padding:16px 18px;font-size:18px;line-height:33px;color:#8ba0bc;white-space:pre}
+#monitor .code{padding:14px 20px;white-space:pre;overflow:hidden;background:#0d1420}#monitor .code i{display:inline-block;width:44px;color:#3a4a62;font-style:normal}
+#monitor .right{display:grid;grid-template-rows:1fr 430px;border-left:2px solid #1d2a3f}#monitor .term{padding:16px 18px;white-space:pre;background:#070c14;font-size:17.5px;line-height:27px}
+#monitor .dash{background:#0c1422;border-top:2px solid #1d2a3f;padding:16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;grid-template-rows:90px 1fr}
+.tile{background:#121d2f;border-radius:8px;padding:10px 14px;font-size:15px;line-height:20px;color:#7f95b3}.tile b{display:block;font-size:29px;line-height:38px;color:#7ff0c0}
+#monitor footer{grid-column:1/4;background:#12806a;color:#dffcf2;font-size:16px;line-height:32px;padding:0 20px;display:flex;gap:34px}
+#laptop{width:1280px;height:800px;background:#070b12;color:#b9c9dd;font-size:22px;line-height:33px;padding:26px 30px;white-space:pre}
+.note{width:256px;height:256px;padding:26px 20px;font:700 34px/40px "Segoe Print","Comic Neue","Caveat","Patrick Hand",cursive;color:#2a2a33;display:inline-block}
+#spines{width:2560px;height:1024px;background:#333}
+</style>
+<section id="monitor"><header><b>&gt;_ localhost</b><span>karel-rezervace</span><span>app.py</span><span>deploy.yml</span><span>nginx.conf</span></header>
+<aside>▾ karel-rezervace
+  ▾ app
+      __init__.py
+      <span class="g">app.py</span>
+      db.py
+      models.py
+  ▾ deploy
+      deploy.yml
+      inventory.ini
+      nginx.conf
+  ▸ static
+  ▸ templates
+  ▸ tests
+    .gitignore
+    Dockerfile
+    <span class="y">README.md  M</span>
+    requirements.txt</aside>
+<div class="code" id="kod"></div>
+<div class="right"><div class="term" id="term"></div><div class="dash"><div class="tile">CPU<b>23 %</b></div><div class="tile">RAM<b>61 %</b></div><div class="tile">Disk<b style="color:#ffb454">87 %</b></div><canvas id="graf" width="606" height="290" style="grid-column:1/4"></canvas></div></div>
+<footer><span>⎇ main*</span><span>0 ⚠ 2</span><span style="margin-left:auto">Ř 27, sl 14</span><span>UTF-8</span><span>Python 3.12</span></footer></section>
+<section id="laptop"></section>
+<section id="spines"><canvas width="2560" height="1024"></canvas></section>
+<section id="rug" style="width:1536px;height:1024px"><canvas width="1536" height="1024"></canvas></section>
+<section id="labels" style="width:2048px;height:2048px"><canvas width="2048" height="2048"></canvas></section>
+<section id="sesit" style="width:1024px;height:724px"><canvas width="1024" height="724"></canvas></section>
+<script type="module">
+await Promise.all(['400 20px "JetBrains Mono"','700 20px "JetBrains Mono"','600 20px Caveat'].map((f)=>document.fonts.load(f,'Aěščřž')));
+const h=(t)=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const paint=(line)=>h(line).replace(/(#.*)$|("[^"]*"|'[^']*')|\b(from|import|def|return|if|not|with|as|for|in|raise|class|None|True)\b|\b(\d+)\b|(@\w[\w.]*)|\b([a-z_]+)(?=\()/g,(m,c,s,k,n,d,f)=>c?`<span class=c>${c}</span>`:s?`<span class=s>${s}</span>`:k?`<span class=k>${k}</span>`:n?`<span class=n>${n}</span>`:d?`<span class=y>${d}</span>`:`<span class=f>${f}</span>`);
+document.querySelector('#kod').innerHTML=`from flask import Flask, jsonify, request
+from .db import session
+from .models import Booking, Chair
+
+app = Flask(__name__)
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
+
+
+@app.post("/rezervace")
+def create_booking():
+    data = request.get_json()
+    chair = session.get(Chair, data["kreslo"])
+    if not chair:
+        return jsonify(error="Křeslo neexistuje"), 404
+
+    # TODO: co když si dva lidi vyberou stejný čas?
+    if chair.is_taken(data["cas"]):
+        return jsonify(error="Obsazeno"), 409
+
+    booking = Booking(chair=chair, at=data["cas"])
+    session.add(booking)
+    session.commit()
+    return jsonify(id=booking.id), 201
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=8080)`.split('\n').map((l,i)=>`<i>${i+1}</i>${paint(l)}`).join('\n');
+const P='<span class=g>patrik@localhost</span>:<span class=f>~/karel</span>$ ';
+document.querySelector('#term').innerHTML=P+'git status -s\n <span class=y>M</span> README.md\n<span class=r>??</span> deploy/nginx.conf\n'+P+'docker compose up -d\n <span class=g>✔</span> Network karel_default  Created\n <span class=g>✔</span> Container karel-db-1   Started\n <span class=g>✔</span> Container karel-app-1  Started\n'+P+'curl -s localhost:8080/health\n{"status":"ok"}\n'+P+'df -h /\n<span class=c>Filesystem  Size  Used Avail Use%</span>\n/dev/sda1    40G   35G  5.2G  <span class=y>87%</span>\n'+P+'<span style="background:#7ff0c0">&nbsp;</span>';
+{const c=document.querySelector('#graf').getContext('2d');c.fillStyle='#121d2f';c.beginPath();c.roundRect(0,0,606,290,8);c.fill();c.font='15px "JetBrains Mono"';c.fillStyle='#7f95b3';c.fillText('Odezva aplikace (ms)',16,28);c.strokeStyle='#1f2f49';for(let i=1;i<5;i++){c.beginPath();c.moveTo(16,40+i*46);c.lineTo(590,40+i*46);c.stroke()}
+for(const [col,base,amp,seed] of [['#7ff0c0',190,34,1],['#5fc7ff',130,46,5]]){c.beginPath();for(let x=0;x<=574;x+=7){const y=base-amp*(Math.sin(x*.021+seed)+.5*Math.sin(x*.073+seed*2)+.35*Math.sin(x*.19+seed*7));x?c.lineTo(16+x,y+30):c.moveTo(16,y+30)}c.lineWidth=3;c.strokeStyle=col;c.stroke();c.lineTo(590,275);c.lineTo(16,275);c.globalAlpha=.12;c.fillStyle=col;c.fill();c.globalAlpha=1}}
+document.querySelector('#laptop').innerHTML=`<span class=g>root@vps-01</span>:<span class=f>/var/log</span># tail -f nginx/access.log
+<span class=c>10.0.0.4</span> - [19:41:07] "GET / HTTP/1.1" <span class=g>200</span> 5120
+<span class=c>10.0.0.9</span> - [19:41:12] "GET /rezervace" <span class=g>200</span> 812
+<span class=c>10.0.0.4</span> - [19:41:20] "POST /rezervace" <span class=g>201</span> 64
+<span class=c>10.0.0.7</span> - [19:41:26] "GET /favicon.ico" <span class=y>404</span> 153
+<span class=c>10.0.0.4</span> - [19:41:31] "POST /rezervace" <span class=r>409</span> 48
+<span class=c>10.0.0.2</span> - [19:41:44] "GET /health" <span class=g>200</span> 15
+^C
+<span class=g>root@vps-01</span>:<span class=f>/var/log</span># du -sh * | sort -h | tail -4
+212M    journal
+1.4G    nginx
+<span class=y>9.8G    app.log</span>
+<span class=r>21G     app.log.1</span>
+<span class=g>root@vps-01</span>:<span class=f>/var/log</span># <span style="background:#7ff0c0">&nbsp;</span>`;
+let seed=7;const R=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+{const c=document.querySelector('#spines canvas').getContext('2d');const t=['LINUX','BASH bez slz','Docker v praxi','TCP/IP','Git','Ansible','Python 3','Sítě pro lidi','Kubernetes','SQL','Regulární výrazy','C','YAML','Bezpečnost webu','Algoritmy','HTTP','Terraform','Vim','Nginx','Databáze','Systémy','Kryptografie','DNS','Java','Operační systémy','Clean code?','Debian','Embedded','Assembler','Statistika','Matematika','Hacker','JavaScript','PHP 4','Rust','Go','Monitoring','Cloud','Incidenty','Startupy'];
+const pal=['#16324f','#7b2d26','#e8e0cf','#d98e04','#2f5d50','#1b1b1f','#5a3e85','#b23a48','#3b6ea5','#ece7db','#40514e','#c8553d','#264653','#f0c808'];
+t.forEach((name,i)=>{const x=i%40*64;const bg=pal[(i*5+3)%pal.length];const light=['#e8e0cf','#ece7db','#f0c808','#d98e04'].includes(bg);c.fillStyle=bg;c.fillRect(x,0,64,1024);c.fillStyle=light?'#22242a':'#f1ead9';const band=['#39c6a0','#f2a541','#e5e5e5','#ff6b57'][i%4];c.save();c.fillStyle=band;if(i%3===0){c.fillRect(x,60,64,16);c.fillRect(x,940,64,16)}else if(i%3===1)c.fillRect(x,820,64,120);c.restore();c.save();c.translate(x+43,i%2?110:130);c.rotate(Math.PI/2);c.font=`${i%4===2?'400':'700'} ${i%5===0?40:33}px "JetBrains Mono"`;c.fillText(name,0,0,680);c.restore();for(let k=0;k<260;k++){c.fillStyle=`rgba(${light?'60,40,20':'255,240,220'},${R()*.09})`;c.fillRect(x+R()*64,R()*1024,R()*6,R()*30)}const g=c.createLinearGradient(x,0,x+64,0);g.addColorStop(0,'rgba(0,0,0,.35)');g.addColorStop(.18,'rgba(255,255,255,.08)');g.addColorStop(.85,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.35)');c.fillStyle=g;c.fillRect(x,0,64,1024)})}
+{// Koberec: orientální vzor souměrný podle obou os, prošoupaný.
+const cv=document.querySelector('#rug canvas'),c=cv.getContext('2d'),W=1536,H=1024;const base='#6b2226',navy='#1d2a3c',cream='#c9b48f',teal='#2f5a5a',rust='#a8502d';
+c.fillStyle=navy;c.fillRect(0,0,W,H);c.fillStyle=cream;c.fillRect(22,22,W-44,H-44);c.fillStyle=navy;c.fillRect(32,32,W-64,H-64);
+const flower=(x,y,r,a,b)=>{for(let k=0;k<8;k++){c.save();c.translate(x,y);c.rotate(k*Math.PI/4);c.fillStyle=k%2?a:b;c.beginPath();c.ellipse(0,-r*.55,r*.2,r*.46,0,0,7);c.fill();c.restore()}c.fillStyle=cream;c.beginPath();c.arc(x,y,r*.2,0,7);c.fill()};
+for(let i=0;i<22;i++){const x=80+i*(W-160)/21;for(const y of [82,H-82])flower(x,y,30,rust,i%2?teal:base)}for(let i=1;i<13;i++){const y=82+i*(H-164)/13;for(const x of [82,W-82])flower(x,y,30,rust,i%2?teal:base)}
+c.fillStyle=cream;c.fillRect(128,128,W-256,H-256);c.fillStyle=base;c.fillRect(138,138,W-276,H-276);
+c.save();c.beginPath();c.rect(138,138,W-276,H-276);c.clip();for(let q=0;q<4;q++){c.save();c.translate(W/2,H/2);c.scale(q&1?-1:1,q&2?-1:1);seed=99;c.lineWidth=5;for(let i=0;i<26;i++){const x=R()*620,y=R()*370;c.strokeStyle=[cream,teal,rust][i%3];c.globalAlpha=.75;c.beginPath();c.moveTo(x,y);c.bezierCurveTo(x+60*R(),y-80*R(),x+120*R(),y+90*R(),x+90,y+20);c.stroke();c.globalAlpha=1;flower(x,y,15+R()*20,[cream,rust,teal][i%3],[navy,rust,cream][(i+1)%3])}
+c.fillStyle=navy;c.beginPath();c.moveTo(0,-20);c.lineTo(340,0);c.quadraticCurveTo(260,90,200,120);c.quadraticCurveTo(120,170,0,250);c.lineTo(-20,250);c.lineTo(-20,-20);c.fill();c.strokeStyle=cream;c.lineWidth=7;c.beginPath();c.moveTo(340,0);c.quadraticCurveTo(260,90,200,120);c.quadraticCurveTo(120,170,0,250);c.stroke();c.restore()}
+for(let k=0;k<4;k++)for(let i=0;i<14;i++)flower(W/2+Math.cos(i/14*6.283)*(60+k*62),H/2+Math.sin(i/14*6.283)*(42+k*42),15+k*2,[cream,rust,teal,rust][k],[teal,cream,rust,base][k]);flower(W/2,H/2,52,cream,rust);c.restore();
+const im=c.getImageData(0,0,W,H),d=im.data;for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;const wear=.5+.5*Math.sin(x*.006+1.3)*Math.sin(y*.008+.4)+.25*Math.sin(x*.021+y*.013);const w=Math.max(0,wear-.45)*.55;const thread=((y%4<2)?.93:1.05)*((x%3===0)?.94:1.02)*(.9+R()*.2);for(let k=0;k<3;k++)d[i+k]=Math.min(255,(d[i+k]*(1-w)+[150,126,100][k]*w)*thread)}c.putImageData(im,0,0)}
+{// Štítky 8×8 po 256 px: lepíky, vzkazy, obaly desek, fotky, etikety.
+const c=document.querySelector('#labels canvas').getContext('2d');const cell=(i)=>[i%8*256,Math.floor(i/8)*256];const hand='"Caveat","Segoe Print","Comic Neue","DejaVu Sans"';
+const note=(i,bg,lines,size=46)=>{const [x,y]=cell(i);const g=c.createLinearGradient(x,y,x+60,y+256);g.addColorStop(0,bg);g.addColorStop(1,bg);c.fillStyle=g;c.fillRect(x,y,256,256);c.fillStyle='rgba(0,0,0,.08)';c.fillRect(x,y,256,26);c.fillStyle='#23263a';c.font=`600 ${size}px ${hand}`;lines.forEach((l,k)=>c.fillText(l,x+18,y+72+k*(size*1.05),222))};
+note(0,'#ffe26a',['restart','není řešení']);note(1,'#ff9fb2',['zálohy?!','(fakt.)']);note(2,'#9be8c4',['nájem','do 15.!'],54);note(3,'#ffd05a',['pivo PÁ','Karel 19:30']);note(4,'#8fd3ff',['chmod 777','= NE'],50);note(5,'#ffe26a',['zavolat','mámě'],56);note(6,'#f4f0e4',['mlíko','rohlíky','kafe!!!'],52);note(7,'#ffb27a',['nejdřív','logy'],58);
+const lp=(i,f)=>{const [x,y]=cell(i);c.save();c.beginPath();c.rect(x,y,256,256);c.clip();c.translate(x,y);f();c.restore()};
+const cols=[['#e4572e','#17bebb','#ffc914'],['#2e282a','#e4572e','#f4e9cd'],['#134074','#eef4ed','#8da9c4'],['#6a994e','#f2e8cf','#bc4749'],['#f7b267','#5c1a33','#f4845f'],['#22223b','#9a8c98','#f2e9e4'],['#0b3c49','#fffdf7','#f58f29'],['#3d5a80','#ee6c4d','#e0fbfc']];
+const band=['NOČNÍ LINKA','PANELÁK','TICHO PO DEŠTI','KOTEL 77','BASIC','SEGFAULT','ŠKVRŇANY','UPTIME'];
+cols.forEach((p,k)=>lp(8+k,()=>{c.fillStyle=p[0];c.fillRect(0,0,256,256);for(let j=0;j<7;j++){c.fillStyle=p[1+j%2];c.beginPath();if(k%3===0)c.arc(128,150,110-j*16,0,7);else if(k%3===1)c.rect(20+j*30,60+j*14,20,150-j*8);else{c.moveTo(0,90+j*26);c.quadraticCurveTo(128,30+j*34,256,110+j*22);c.lineTo(256,120+j*26);c.quadraticCurveTo(128,50+j*34,0,104+j*26)}c.fill()}c.fillStyle=p[2];c.font='700 27px "JetBrains Mono"';c.fillText(band[k],14,36,228)}));
+const photo=(i,sky,land,extra)=>lp(i,()=>{c.fillStyle='#f3efe6';c.fillRect(0,0,256,256);const g=c.createLinearGradient(0,16,0,190);g.addColorStop(0,sky[0]);g.addColorStop(1,sky[1]);c.fillStyle=g;c.fillRect(16,16,224,180);c.fillStyle=land;c.beginPath();c.moveTo(16,196);for(let x=16;x<=240;x+=14)c.lineTo(x,140+18*Math.sin(x*.05+i)+10*Math.sin(x*.13));c.lineTo(240,196);c.fill();extra?.()});
+photo(16,['#4c6f9c','#f2b880'],'#23352e');photo(17,['#87b7d9','#e8eef0'],'#5a7a45');photo(18,['#23304a','#d4715a'],'#15181f',()=>{c.fillStyle='#15181f';c.fillRect(120,60,16,100);c.beginPath();c.moveTo(116,62);c.lineTo(128,24);c.lineTo(140,62);c.fill()});photo(19,['#b9cfd8','#f5efe2'],'#8b7355');
+lp(20,()=>{c.fillStyle='#fff';c.fillRect(0,0,256,256);c.fillStyle='#c22';c.font='900 50px "JetBrains Mono"';c.fillText('PIZZA',46,60);c.font='700 20px "JetBrains Mono"';c.fillStyle='#222';['Margherita   129','Šunková      149','Hawai (fuj)  159','Čtyři sýry   169','','rozvoz do 23:00'].forEach((l,k)=>c.fillText(l,20,100+k*27))});
+lp(21,()=>{c.fillStyle='#f7f7f2';c.fillRect(0,0,256,256);c.fillStyle='#b33';c.font='800 26px "JetBrains Mono"';c.fillText('ELEKTŘINA',18,44);c.fillStyle='#333';c.font='500 19px "JetBrains Mono"';['nedoplatek','2 340 Kč','splatno 28. 11.'].forEach((l,k)=>c.fillText(l,18,90+k*32));c.save();c.translate(90,210);c.rotate(-.25);c.strokeStyle='#c22';c.lineWidth=5;c.strokeRect(0,-30,140,40);c.fillStyle='#c22';c.font='900 26px "JetBrains Mono"';c.fillText('UPOMÍNKA',7,0,128);c.restore()});
+lp(22,()=>{c.fillStyle='#f4e9d4';c.fillRect(0,0,256,256);c.strokeStyle='#e25';c.lineWidth=9;c.beginPath();c.arc(128,120,66,0,7);c.stroke();c.fillStyle='#fc3';c.beginPath();c.arc(128,120,60,0,7);c.fill();c.fillStyle='#222';c.beginPath();c.arc(108,104,7,0,7);c.arc(148,104,7,0,7);c.fill();c.lineWidth=6;c.strokeStyle='#222';c.beginPath();c.arc(128,122,32,.3,2.85);c.stroke();c.font=`600 32px ${hand}`;c.fillText('od Aničky, 5 let',26,232)});
+const sticker=(i,bg,fg,txt,size=44)=>lp(i,()=>{c.fillStyle=bg;c.fillRect(0,0,256,256);c.fillStyle=fg;c.font=`800 ${size}px "JetBrains Mono"`;txt.forEach((l,k)=>{c.textAlign='center';c.fillText(l,128,128-(txt.length-1)*size*.55+k*size*1.15+size*.35,236)})});
+sticker(23,'#17a37f','#eafff8',['sudo','make me','a sandwich'],36);sticker(24,'#101418','#7ff0c0',['>_'],120);sticker(25,'#f04e30','#fff',['404']);sticker(26,'#fff','#111',['127.0.0.1','domov'],36);sticker(27,'#2b6cb0','#fff',['root'],72);sticker(28,'#c98a52','#4b2c12',['KNÍŽKY'],52);sticker(29,'#c98a52','#4b2c12',['KABELY','(všechny)'],42);sticker(30,'#c98a52','#4b2c12',['KŘEHKÉ','— asi'],46);sticker(31,'#c98a52','#4b2c12',['KUCHYŇ'],52);
+// Pizza (32), víko krabice (33), klávesy (34), plakát (40 a dál, 2×3 buňky).
+lp(32,()=>{c.fillStyle='#e9b465';c.beginPath();c.arc(128,128,126,0,7);c.fill();c.fillStyle='#d2552b';c.beginPath();c.arc(128,128,108,0,7);c.fill();c.fillStyle='#f3cf7a';for(let k=0;k<260;k++){const a=R()*6.28,r=Math.sqrt(R())*104;c.globalAlpha=.75;c.beginPath();c.ellipse(128+Math.cos(a)*r,128+Math.sin(a)*r,4+R()*10,3+R()*7,a,0,7);c.fill()}c.globalAlpha=1;for(let k=0;k<16;k++){const a=k*2.4,r=24+k*5;c.fillStyle='#a8281c';c.beginPath();c.arc(128+Math.cos(a)*r,128+Math.sin(a)*r,14,0,7);c.fill();c.fillStyle='#c8432f';c.beginPath();c.arc(126+Math.cos(a)*r,126+Math.sin(a)*r,11,0,7);c.fill()}for(let k=0;k<14;k++){const a=k*1.9+1,r=20+k*6;c.save();c.translate(128+Math.cos(a)*r,128+Math.sin(a)*r);c.rotate(a);c.fillStyle='#3f6b2c';c.beginPath();c.ellipse(0,0,10,4,0,0,7);c.fill();c.restore()}});
+lp(33,()=>{c.fillStyle='#cda06a';c.fillRect(0,0,256,256);c.fillStyle='#a3221b';c.font='900 58px "JetBrains Mono"';c.textAlign='center';c.fillText('PIZZA',128,118);c.font='700 25px "JetBrains Mono"';c.fillText('U ZTRACENÉHO',128,156);c.fillText('PAKETU',128,184);c.strokeStyle='#a3221b';c.lineWidth=6;c.beginPath();c.arc(128,132,108,0,7);c.stroke()});
+{const [x,y]=cell(40);c.save();c.translate(x,y);const g=c.createLinearGradient(0,0,0,768);g.addColorStop(0,'#0f2a3a');g.addColorStop(.55,'#1f5a63');g.addColorStop(1,'#e0843a');c.fillStyle=g;c.fillRect(0,0,512,768);c.fillStyle='#f3c06b';c.beginPath();c.arc(256,430,120,0,7);c.fill();for(let l=0;l<4;l++){c.fillStyle=['#1b4a55','#153c47','#0f2e38','#0a2029'][l];let xx=-10;while(xx<520){const w=34+R()*46,hh=90+R()*110;c.fillRect(xx,768-(4-l)*66-hh+150,w,700);if(R()<.4){c.beginPath();c.moveTo(xx-4,768-(4-l)*66-hh+151);c.lineTo(xx+w/2,768-(4-l)*66-hh+118);c.lineTo(xx+w+4,768-(4-l)*66-hh+151);c.fill()}xx+=w+3}}c.fillStyle='#0a2029';c.fillRect(240,250,34,400);c.beginPath();c.moveTo(232,254);c.lineTo(257,120);c.lineTo(282,254);c.fill();c.fillStyle='#f7ecd2';c.font='900 78px "JetBrains Mono"';c.textAlign='center';c.fillText('PLZEŇ',256,88);c.font='600 23px "JetBrains Mono"';c.fillText('49.7477 N  13.3776 E',256,742);c.restore()}
+{const [x,y]=cell(42);c.save();c.translate(x,y);c.fillStyle='#efe6d2';c.fillRect(0,0,512,768);c.fillStyle='#16181d';c.font='900 96px "JetBrains Mono"';c.textAlign='center';['IT','WORKS','ON MY','MACHINE'].forEach((l,k)=>c.fillText(l,256,190+k*118,440));c.fillStyle='#d6452b';c.fillRect(56,620,400,14);c.font='600 26px "JetBrains Mono"';c.fillText('(prosím nesahat)',256,690);c.restore()}}
+{const c=document.querySelector('#sesit canvas').getContext('2d');c.fillStyle='#f6f1e3';c.fillRect(0,0,1024,724);c.strokeStyle='#c4d5e3';c.lineWidth=1.5;for(let i=0;i<1024;i+=32){c.beginPath();c.moveTo(i,0);c.lineTo(i,724);c.stroke();if(i<724){c.beginPath();c.moveTo(0,i);c.lineTo(1024,i);c.stroke()}}const g=c.createLinearGradient(470,0,554,0);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.5,'rgba(0,0,0,.35)');g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(470,0,84,724);c.strokeStyle=c.fillStyle='#1d2f6f';c.lineWidth=5;c.font='600 40px "Caveat","Comic Neue","DejaVu Sans"';const b=(x,y,w,hh,t)=>{c.strokeRect(x,y,w,hh);c.fillText(t,x+16,y+hh/2+13,w-24)};b(60,80,150,80,'web');b(290,60,170,70,'app 1');b(290,180,170,70,'app 2');b(60,300,150,80,'DB');const a=(x1,y1,x2,y2)=>{c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke();const t=Math.atan2(y2-y1,x2-x1);c.beginPath();c.moveTo(x2,y2);c.lineTo(x2-18*Math.cos(t-.5),y2-18*Math.sin(t-.5));c.moveTo(x2,y2);c.lineTo(x2-18*Math.cos(t+.5),y2-18*Math.sin(t+.5));c.stroke()};a(210,110,288,95);a(210,130,288,210);a(330,250,205,320);c.fillStyle='#b8291f';c.fillText('co když umře?',60,460);c.fillStyle='#1d2f6f';['Karel: rezervace','- křesla, časy','- SMS?','- kolik si říct?','','1) VPS  2) doména','3) https !!!'].forEach((l,k)=>c.fillText(l,590,110+k*64))}
+document.body.dataset.ok='1';
+</script>

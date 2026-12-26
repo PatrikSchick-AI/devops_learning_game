@@ -1,0 +1,109 @@
+// Most mezi 3D hrou a hrou PRODUCTION: jeden dotaz na řádku vstupu, jedna odpověď na řádku výstupu, obojí JSON.
+// Pravidla hry zůstávají v src/engine, tady je jen předávání, čas a ukládání do souboru.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import * as game from '../src/engine/game.js';
+import { START_CLOCK } from '../src/engine/world.js';
+import { pohled, rada, zalozky } from './pohled.js';
+
+const DEN = 86400;
+const PRVNI_PULNOC = Math.floor(START_CLOCK / DEN) * DEN;
+
+export class Most {
+  constructor(soubor, seminko = Math.floor(Math.random() * 1e6) + 1) {
+    this.soubor = soubor;
+    this.seminko = seminko;
+    this.S = game.newGame(seminko);
+    this.zacatek = null; // stav před misí, sem vrací „tuhle misi od začátku“
+    this.#nacti();
+  }
+
+  #nacti() {
+    let text;
+    try {
+      text = readFileSync(this.soubor, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error; // postup existuje, jen nejde přečíst: začít znovu by ho přepsalo
+    }
+    let S = null;
+    try {
+      const data = JSON.parse(text);
+      S = game.restore(data.hra);
+      this.zacatek = typeof data.zacatek === 'string' ? data.zacatek : null;
+    } catch { /* nečitelný soubor řeší další řádky */ }
+    if (S) this.S = S;
+    else {
+      const stranou = `${this.soubor}.necitelny-${Date.now()}`;
+      renameSync(this.soubor, stranou);
+      this.S.term.push({ k: 'note', s: `Uložený postup nejde načíst, takže hra začíná znovu. Původní zůstal v souboru ${stranou}.\n` });
+    }
+  }
+
+  /** Zápis vedle a přejmenování, aby pád uprostřed nezničil předchozí postup. */
+  #uloz() {
+    mkdirSync(dirname(this.soubor), { recursive: true });
+    writeFileSync(`${this.soubor}.nove`, JSON.stringify({ hra: game.serialize(this.S), zacatek: this.zacatek }), { mode: 0o600 });
+    renameSync(`${this.soubor}.nove`, this.soubor);
+  }
+
+  /** Hodiny serverů jdou podle hodin v bytě, ale nikdy zpátky. */
+  #cas({ den, minuty } = {}) {
+    if (!Number.isFinite(den) || !Number.isFinite(minuty)) return;
+    const ted = PRVNI_PULNOC + (den - 1) * DEN + Math.floor(minuty * 60);
+    if (ted > this.S.clock) this.S.clock = ted;
+  }
+
+  #zacatekMise() {
+    const zpet = this.S.stage === 'intro' ? null : game.restore(this.zacatek ?? '');
+    return zpet?.mission === this.S.mission ? zpet : null;
+  }
+
+  #proved({ co, text = '', id, jaky }) {
+    const { S } = this;
+    switch (co) {
+      case 'stav': return {};
+      case 'radek': return game.accepts(S, text) ? { udalosti: game.run(S, text) } : { odmitnuto: true };
+      case 'odpoved': return { udalosti: game.answer(S, text) };
+      case 'preruseni': return { udalosti: ['app', 'hostkey'].includes(S.mode?.type) ? game.interrupt(S) : [] };
+      case 'vycisti': S.term = []; return {};
+      case 'dopln': return { doplneni: S.mode ? { line: text, options: [] } : game.complete(S, text) };
+      case 'uloz_soubor': return { chyba_souboru: game.saveFile(S, text) };
+      case 'zavri_editor': return { udalosti: game.closeEditor(S) };
+      case 'start': return { udalosti: game.startMission(S) };
+      case 'dalsi': return { udalosti: game.nextMission(S) };
+      case 'vyber': return { udalosti: game.choose(S, id).events };
+      case 'napoveda': if (id && game.currentStep(S)?.id === id) game.takeHint(S, id); return {};
+      case 'spat': {
+        const noc = game.goToSleep(S);
+        return noc ? { udalosti: noc.events, rada: rada(S, noc.report) } : { udalosti: [], beze_zpravy: true };
+      }
+      case 'pohled': if (!Object.hasOwn(zalozky, jaky)) throw new Error(`neznámá záložka ${jaky}`); return { zalozka: zalozky[jaky](S) };
+      case 'od_zacatku_mise': {
+        const zpet = this.#zacatekMise();
+        if (zpet) this.S = zpet;
+        return { vraceno: Boolean(zpet) };
+      }
+      case 'nova_hra': this.S = game.newGame(this.seminko += 1); this.zacatek = null; return {};
+      default: throw new Error(`neznámý dotaz ${co}`);
+    }
+  }
+
+  /** Vyřídí dotaz. Chyba uprostřed vrátí svět do stavu před ním, aby se neuložila půlka změny. */
+  vyrid(dotaz) {
+    const pred = game.serialize(this.S);
+    const predZacatek = this.zacatek;
+    const uvod = this.S.stage === 'intro';
+    try {
+      this.#cas(dotaz.cas);
+      const vysledek = this.#proved(dotaz);
+      if (uvod && this.S.stage !== 'intro' && dotaz.co !== 'nova_hra' && dotaz.co !== 'od_zacatku_mise') this.zacatek = pred;
+      if (!['stav', 'pohled', 'dopln'].includes(dotaz.co)) this.#uloz();
+      return { ok: true, udalosti: [], ...vysledek, stav: { ...pohled(this.S), jde_vratit: Boolean(this.#zacatekMise()) } };
+    } catch (error) {
+      this.S = JSON.parse(pred);
+      this.zacatek = predZacatek;
+      return { ok: false, chyba: error.message };
+    }
+  }
+}

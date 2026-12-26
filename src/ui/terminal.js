@@ -3,7 +3,7 @@ import { h, swap } from './dom.js';
 import * as game from '../engine/game.js';
 
 /** Barva řádku podle toho, co znamená. Skutečné nástroje ji mívají taky. */
-function tone(line) {
+export function tone(line) {
   if (/^(fatal|error|ERROR)|\[ERROR\]|\[emerg\]|Permission denied|command not found|No such file|No space left|UNREACHABLE|FAILED|refused|timed out/.test(line)) return 'bad';
   if (/^changed: /.test(line)) return 'changed';
   if (/^(ok: |PLAY RECAP)|\| SUCCESS|test is successful|^\{"status":"ok"/.test(line)) return 'good';
@@ -16,7 +16,7 @@ const promptParts = ({ user, host, place }) => [
 ];
 
 /** Příkazy hry, které se zrovna hodí. */
-const STAGE_HINT = {
+export const STAGE_HINT = {
   intro: 'Misi spustíš příkazem start.',
   done: 'Další misi otevře příkaz dalsi, noc pustí spat.',
   free: 'Noc pustí příkaz spat.',

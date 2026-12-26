@@ -4,7 +4,7 @@ import * as game from '../engine/game.js';
 import { MISSIONS, trouble } from '../content/missions.js';
 import { SKILLS } from '../content/skills.js';
 
-const LEVELS = ['Kde hledat', 'Princip', 'Nástroj', 'Příkaz', 'Celé řešení'];
+export const LEVELS = ['Kde hledat', 'Princip', 'Nástroj', 'Příkaz', 'Celé řešení'];
 
 export const stars = (got, big = false) => h('span', { class: `stars ${big ? 'big' : ''}`, role: 'img', 'aria-label': `${got.filter(Boolean).length} ze 3 hvězd` },
   got.map((yes) => h('i', { class: yes ? 'on' : '' }, yes ? '★' : '☆')));

@@ -15,11 +15,19 @@ const promptParts = ({ user, host, place }) => [
   h('span', { class: `who ${host === 'notebook' ? '' : 'remote'}` }, `${user}@${host}`), ':', h('span', { class: 'place' }, place), '$ ',
 ];
 
+/** Příkazy hry, které se zrovna hodí. */
+const STAGE_HINT = {
+  intro: 'Misi spustíš příkazem start.',
+  done: 'Další misi otevře příkaz dalsi, noc pustí spat.',
+  free: 'Noc pustí příkaz spat.',
+};
+
 export function createTerminal({ act, onEditor }) {
   let S;
   let back = 0;
   let draft = '';
   let offers = [];
+  let refused = false;
   const log = h('div', { class: 'term-log', role: 'log', 'aria-label': 'Výstup terminálu', tabindex: 0 });
   const label = h('label', { class: 'term-prompt', for: 'term-input' });
   const input = h('textarea', {
@@ -42,16 +50,21 @@ export function createTerminal({ act, onEditor }) {
     back = 0;
     draft = '';
     offers = [];
+    refused = false;
     set('');
   };
   const bottom = () => { screen.scrollTop = screen.scrollHeight; };
 
   function submit() {
     const text = input.value;
-    const { mode } = S;
-    if (mode?.type === 'app') return;
+    const asked = S.mode?.type === 'hostkey';
+    if (!asked && !game.accepts(S, text)) {
+      refused = true;
+      paintHint();
+      return;
+    }
     reset();
-    act(() => (mode?.type === 'hostkey' ? game.answer(S, text) : game.run(S, text)));
+    act(() => (asked ? game.answer(S, text) : game.run(S, text)));
     if (S.mode?.type === 'editor') onEditor();
     bottom();
   }
@@ -75,7 +88,7 @@ export function createTerminal({ act, onEditor }) {
     paintHint();
   };
 
-  input.addEventListener('input', () => { offers = []; grow(); paintHint(); });
+  input.addEventListener('input', () => { offers = []; refused = false; grow(); paintHint(); });
   input.addEventListener('keydown', (event) => {
     const single = !input.value.includes('\n');
     const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
@@ -116,9 +129,11 @@ export function createTerminal({ act, onEditor }) {
   const root = h('section', { class: 'panel terminal', 'aria-label': 'Terminál' }, h('header', { class: 'panel-head' }, title, quick), help, screen);
 
   function paintHint() {
-    let text = '';
-    if (S.mode?.type === 'app') text = 'Program běží a drží ti terminál. Ukončí ho Ctrl+C.';
-    else if (offers.length) text = offers.slice(0, 24).join('   ') + (offers.length > 24 ? '   …' : '');
+    const app = S.mode?.type === 'app';
+    let text = STAGE_HINT[S.stage] ?? '';
+    if (offers.length) text = offers.slice(0, 24).join('   ') + (offers.length > 24 ? '   …' : '');
+    else if (S.mode && !app) text = '';
+    else if (app) text = `${refused ? 'Tenhle příkaz by teď nikdo nepřečetl. ' : ''}Hra běží na popředí a drží ti terminál, ukončí ji Ctrl+C. ${text}`;
     hint.textContent = text;
   }
 
@@ -131,7 +146,6 @@ export function createTerminal({ act, onEditor }) {
         : row.s.replace(/\n$/, '').split('\n').map((text) => h('span', { class: `text ${tone(text)}` }, `${text}\n`)))));
     if (mode === 'hostkey') label.replaceChildren(S.mode.prompt);
     else label.replaceChildren(...(mode ? [''] : promptParts(game.prompt(S))));
-    input.readOnly = mode === 'app';
     line.classList.toggle('busy', mode === 'app');
     paintHint();
     bottom();
@@ -149,5 +163,6 @@ export function createTerminal({ act, onEditor }) {
       root.scrollIntoView({ block: 'nearest' });
     },
     focus: () => input.focus({ preventScroll: true }),
+    focused: () => document.activeElement === input,
   };
 }

@@ -1,26 +1,22 @@
 // Herní smyčka nad simulací: spouští řádky terminálu, hlídá úkoly, hvězdy a dovednosti a ukládá postup.
 import * as vfs from './fs.js';
-import { makeContext, remember, runText } from './shell.js';
-import { COMMANDS, changed } from './commands.js';
-import { enter, trust } from './net.js';
-import { stopProcess } from './services.js';
-import { growLogs, sleepNight } from './night.js';
-import { GB, appOf, gameHosts, newWorld } from './world.js';
+import { makeContext, runText } from './shell.js';
+import { COMMANDS } from './commands.js';
+import { enter, syncZone, trust } from './net.js';
+import { showsDeath, stopProcess } from './services.js';
+import { growLogs, rollout, sleepNight } from './night.js';
+import { GB, SAVE_VERSION, appOf, clockText, gameHosts, newWorld } from './world.js';
 import { remoteVersion } from './git.js';
 import { MISSIONS } from '../content/missions.js';
 import { SKILLS } from '../content/skills.js';
 
 const TERM_LIMIT = 400;
-export const SAVE_VERSION = 1;
+const LINE_LIMIT = 4096;
 
 export const missionOf = (S, id = S.mission) => MISSIONS.find((m) => m.id === id);
 export const currentStep = (S) => (S.stage === 'run' ? missionOf(S)?.steps.find((step) => !S.steps[`${S.mission}.${step.id}`]) ?? null : null);
 
-export const newGame = (seed) => {
-  const S = newWorld(seed);
-  S.mode = null;
-  return S;
-};
+export const newGame = newWorld;
 
 export function say(S, who, text) {
   S.discord.push({ who, text, at: S.clock });
@@ -43,12 +39,12 @@ function print(S, kind, text) {
   while (size > 2 * vfs.TEXT_LIMIT && S.term.length > 1) size -= S.term.shift().s.length;
 }
 
-function contextFor(S, frame, seen = () => {}) {
+function contextFor(S, frame) {
   const ctx = makeContext(S, {
     host: frame.host, user: frame.user, cwd: frame.cwd, sid: frame.sid, tty: true, env: frame.env,
     emit: (kind, text) => {
       if (!text) return;
-      seen(text);
+      if (showsDeath(S, text)) S.facts.seenDeath = true;
       print(S, kind, text);
     },
   });
@@ -56,29 +52,41 @@ function contextFor(S, frame, seen = () => {}) {
   return ctx;
 }
 
-const running = (S) => new Map(gameHosts(S).map((h) => [h.name, appOf(h)?.pid]));
-
 /** Otevřený režim po příkazu: program na popředí, dotaz na otisk klíče nebo editor. */
 function settle(S, mode) {
   if (mode?.type === 'clear') S.term = [];
   S.mode = ['app', 'hostkey', 'editor'].includes(mode?.type) ? mode : null;
+  if (mode?.type === 'editor' && showsDeath(S, mode.content)) S.facts.seenDeath = true;
 }
+
+const gameVerb = (line) => Object.hasOwn(COMMANDS, line.split(/\s+/)[0]) && COMMANDS[line.split(/\s+/)[0]].game;
+/** Příkazy hry jdou napsat, i když terminál drží hra na popředí. Přesně tak totiž končí mise 01. */
+export const accepts = (S, line) => !S.mode || (S.mode.type === 'app' && gameVerb(line.trim()));
 
 /** Spustí jeden řádek terminálu. */
 export function run(S, input) {
-  if (S.mode) return [];
+  if (!accepts(S, input)) return [];
   const frame = S.shell.at(-1);
-  const line = input.replaceAll('!!', S.history.at(-1) ?? '').trim();
+  const line = input.replaceAll('!!', () => S.history.at(-1) ?? '').trim();
+  if (Math.max(input.length, line.length) > LINE_LIMIT) {
+    print(S, 'err', `bash: řádek je moc dlouhý, vejde se ${LINE_LIMIT} znaků\n`);
+    frame.last = 1;
+    return [];
+  }
+  if (S.mode) {
+    const [verb, arg = ''] = line.split(/\s+/);
+    S.term.push({ k: 'ask', s: input });
+    return perform(S, { verb, arg });
+  }
   S.term.push({ k: 'cmd', s: input, p: prompt(S) });
   if (!line) return [];
   S.history.push(line);
-  if (S.history.length > 200) S.history.shift();
+  let size = S.history.reduce((sum, item) => sum + item.length, 0);
+  while (S.history.length > 200 || size > vfs.TEXT_LIMIT) size -= S.history.shift().length;
   S.clock += 8;
   if (frame.host !== 'notebook') S.work += 1;
   if (S.facts.diskEater) growLogs(S, 0.03 * GB);
-  let text = '';
-  const ctx = contextFor(S, frame, (part) => { text += part; });
-  const before = running(S);
+  const ctx = contextFor(S, frame);
   runText(ctx, line);
   frame.cwd = ctx.cwd;
   frame.last = ctx.last;
@@ -86,19 +94,53 @@ export function run(S, input) {
   frame.env = { ...own, ...(OLDPWD ? { OLDPWD } : {}) };
   void [HOME, USER, SHELL, PATH];
   settle(S, ctx.mode);
-  if (/(SIGHUP|SIGINT|SIGTERM) received|FATAL/.test(text)) S.facts.seenDeath = true;
-  if (frame.host === 'notebook') noteScript(S, line, before);
-  return progress(S);
+  noteScripts(S, ctx.budget.scripts);
+  return [...(ctx.mode?.type === 'game' ? perform(S, ctx.mode) : []), ...progress(S)];
 }
 
-/** Skript ze souboru, který sám aktualizoval víc serverů, se počítá jako nasazení skriptem. */
-function noteScript(S, line, before) {
-  const word = line.split(/\s+/).find((w) => !w.startsWith('-') && !['bash', 'sh', 'time'].includes(w)) ?? '';
-  const node = S.hosts.notebook.fs[vfs.resolve(S.shell[0].cwd, word, '/home/dev')];
-  if (node?.t !== 'f' || !/\bfor\b/.test(node.c) || !/\bssh\b/.test(node.c)) return;
-  const hosts = gameHosts(S);
-  const restarted = hosts.filter((h) => appOf(h) && appOf(h).pid !== before.get(h.name)).length;
-  if (restarted > 1 && hosts.every((h) => appOf(h)?.ver === remoteVersion(S))) S.facts.scriptDeploy = true;
+/** Příkazy hry dělají totéž co tlačítka, takže celá hra jde dohrát jen z terminálu. */
+function perform(S, { verb, arg }) {
+  const tell = (text) => {
+    print(S, 'out', `${text}\n`);
+    return [];
+  };
+  const { stage } = S;
+  if (verb === 'start') {
+    if (stage === 'intro') return startMission(S);
+    return tell({ run: 'Mise už běží. Co je potřeba udělat, píše panel mise.', done: 'Tahle mise je hotová, další otevřeš příkazem dalsi.', free: 'Všechny mise máš hotové. Zbývá spat.' }[stage]);
+  }
+  if (verb === 'dalsi') {
+    if (stage === 'intro') return tell('Tahle mise ještě nezačala, spustíš ji příkazem start.');
+    if (stage === 'run') return tell(`Nejdřív dodělej tenhle krok: ${currentStep(S).title}.`);
+    if (stage === 'free') return tell('To byla poslední mise první kapitoly. Zbývá spat.');
+    const events = nextMission(S);
+    tell(S.stage === 'free' ? 'To byla poslední mise první kapitoly.' : `Další mise: ${missionOf(S).title}. Spustíš ji příkazem start.`);
+    return events;
+  }
+  if (verb === 'spat') {
+    const night = goToSleep(S);
+    return night ? night.events : tell('Spát můžeš jít až po první misi. Teď by se nemělo o co starat ani bez tebe.');
+  }
+  const step = currentStep(S);
+  if (!step?.options) return tell('Teď není z čeho vybírat.');
+  if (!arg) return tell(`${step.options.map((option, i) => `  ${i + 1}  ${option.name} (${option.cost ? `$${option.cost}` : 'zadarmo'})\n     ${option.text}`).join('\n')}\nVybereš třeba takhle: vyber 1`);
+  const option = step.options[Number(arg) - 1];
+  if (!option) return tell(`Možnost ${arg} tu není. Napiš vyber a uvidíš všechny.`);
+  if (S.choices[step.id]?.includes(option.id)) return tell('Tohle už máš.');
+  if (S.money < option.cost) return tell(`Na tohle nemáš. Stojí to $${option.cost} a na účtu je $${S.money}.`);
+  const { result, events } = choose(S, option.id);
+  tell(result);
+  return events;
+}
+
+/**
+ * Nasazovací skript je ten, po kterém mají všechny servery nejnovější verzi a dokázal by to i s příští.
+ * Jestli ano, ukáže zkouška na kopii světa. Jak ho hráč napsal a spustil, na tom nezáleží.
+ */
+function noteScripts(S, scripts) {
+  if (S.facts.scriptDeploy || !scripts.length || gameHosts(S).length < 2) return;
+  if (!gameHosts(S).every((host) => appOf(host)?.ver === remoteVersion(S))) return;
+  if (scripts.slice(0, 3).some((script) => rollout(S, script))) S.facts.scriptDeploy = true;
 }
 
 export function answer(S, text) {
@@ -113,13 +155,15 @@ export function answer(S, text) {
   S.mode = null;
   if (word === 'no') {
     print(S, 'err', 'Host key verification failed.\n');
+    S.shell.at(-1).last = 255;
     return [];
   }
   const host = S.hosts[mode.host];
   trust(S, host);
   print(S, 'err', `Warning: Permanently added '${host.ip}' (ED25519) to the list of known hosts.\n`);
-  const ctx = contextFor(S, S.shell.at(-1));
-  enter(ctx, host, { user: mode.user }, mode.command);
+  const frame = S.shell.at(-1);
+  const ctx = contextFor(S, frame);
+  frame.last = enter(ctx, host, { user: mode.user }, mode.command);
   settle(S, ctx.mode);
   return progress(S);
 }
@@ -141,17 +185,29 @@ export function interrupt(S) {
 export function saveFile(S, content) {
   const { mode } = S;
   if (mode?.type !== 'editor') return null;
-  const ctx = contextFor(S, { ...S.shell.at(-1), user: mode.user });
+  const text = content.endsWith('\n') || !content ? content : `${content}\n`;
   try {
-    vfs.write(ctx.fs, mode.path, content.endsWith('\n') || !content ? content : `${content}\n`, mode.user);
+    vfs.write(S.hosts[mode.host].fs, mode.path, text, mode.user);
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;
     return `Error writing ${mode.path}: ${error.message}`;
   }
-  Object.assign(mode, { content, isNew: false });
-  remember(ctx, mode.path);
-  changed(ctx, mode.path);
+  Object.assign(mode, { content: text, isNew: false });
+  syncZone(S, (note) => print(S, 'out', note));
   return null;
+}
+
+/**
+ * Přenese otevřený editor do stavu, který mezitím uložilo druhé okno. Vrací { gone } nebo { changed },
+ * když soubor už nemá kam uložit nebo ho druhé okno přepsalo. O rozepsaný text se stará editor sám.
+ */
+export function reopenEditor(S, mode) {
+  const host = S.hosts[mode.host];
+  if (!host || S.mode) return { gone: true };
+  const now = host.fs[mode.path];
+  const content = now?.t === 'f' ? now.c : '';
+  S.mode = { ...mode, content, isNew: !now };
+  return { changed: content !== mode.content };
 }
 
 export function closeEditor(S) {
@@ -174,7 +230,8 @@ export function complete(S, line) {
   else {
     const slash = word.lastIndexOf('/') + 1;
     const folder = vfs.resolve(frame.cwd, word.slice(0, slash) || '.', `/home/${frame.user}`);
-    options = vfs.children(host.fs, folder)
+    const visible = new Set(vfs.walk(host.fs, '/', frame.user).found);
+    options = vfs.children(host.fs, folder).filter((n) => visible.has(vfs.resolve(folder, n)))
       .filter((n) => word.slice(slash).startsWith('.') || !n.startsWith('.'))
       .map((n) => word.slice(0, slash) + n + (host.fs[folder === '/' ? `/${n}` : `${folder}/${n}`].t === 'd' ? '/' : ' '));
   }
@@ -260,6 +317,7 @@ export function progress(S) {
 
 export const canSleep = (S) => Boolean(S.stars.m1?.done);
 
+/** Noc bez hráče. Vrací report a události, první z nich ukáže report na obrazovce. */
 export function goToSleep(S) {
   if (!canSleep(S)) return null;
   const report = sleepNight(S);
@@ -268,7 +326,8 @@ export function goToSleep(S) {
   } else say(S, 'MamaVolalaKObedu', 'Celá noc bez jedinýho výpadku. Komu mám poděkovat?');
   if (!report.manual && S.stars.boss?.done) S.achievements.obsolete = true;
   S.term.push({ k: 'note', s: `Dobré ráno, den ${S.day}. SSH spojení z včerejška už nežijí.\n` });
-  return { report, events: progress(S) };
+  S.term.push({ k: 'note', s: `Noc ${report.day} (${clockText(S.clock)}): výpadky ${report.outages}, ruční zásahy ${report.manual}. Podrobnosti jsou v Nočních reportech.\n` });
+  return { report, events: [{ type: 'night', report }, ...progress(S)] };
 }
 
 // ---------------------------------------------------------------- ukládání
@@ -282,7 +341,8 @@ export function restore(text) {
     if (S?.v !== SAVE_VERSION || !S.hosts?.notebook?.fs || !Array.isArray(S.shell) || !S.shell.length) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host]) || !Array.isArray(S.term) || !Array.isArray(S.discord)) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;
-    if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
+    // Rozepsaný text se neukládá, ale uložený soubor už mohl krok splnit.
+    if (S.mode?.type === 'editor') closeEditor(S);
     return S;
   } catch {
     return null;

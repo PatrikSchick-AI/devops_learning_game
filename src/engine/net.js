@@ -1,8 +1,8 @@
 // Síť: ssh, scp, curl, ping, dig, ip, ss a zónový soubor DNS.
 import * as vfs from './fs.js';
-import { makeContext, runText } from './shell.js';
-import { GAME_NAME, PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hostByAddress, listensOutside, resolveName, stamp } from './world.js';
-import { hangup } from './services.js';
+import { Exit, makeContext, runText } from './shell.js';
+import { PORT, ZONE, DOMAIN, answers, appOf, balancerBackends, diskFull, hears, hostByAddress, listensOutside, resolveName, stamp } from './world.js';
+import { hangup, reboot } from './services.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
@@ -106,7 +106,6 @@ export function enter(ctx, host, { user, denied, address }, command) {
     S.facts.sshDenied = ctx.host === 'notebook' ? user : S.facts.sshDenied;
     return 255;
   }
-  S.facts[`ssh:${host.name}`] = true;
   if (command) {
     const remote = makeContext(S, { host: host.name, user, emit: ctx.emit, budget: ctx.budget });
     return runText(remote, command);
@@ -142,7 +141,28 @@ export function dropSessions(S) {
   S.shell = [S.shell[0]];
 }
 
+/** `sudo reboot`: server naběhne jen s tím, co má zapnutý start, a všechna spojení na něj spadnou. */
+export function restartServer(ctx) {
+  const { S, H: host } = ctx;
+  if (ctx.user !== 'root') {
+    ctx.err('Call to Reboot failed: Interactive authentication required.\n');
+    return 1;
+  }
+  const at = S.shell.findIndex((frame) => frame.host === host.name);
+  if (at > 0) for (const gone of S.shell.splice(at)) hangup(S, S.hosts[gone.host], (proc) => proc.sid === gone.sid);
+  reboot(S, host);
+  S.clock += 30;
+  S.shell.at(-1).last = 255;
+  ctx.err(`Connection to ${host.ip} closed by remote host.\n`);
+  throw new Exit(255);
+}
+
 export function scp(ctx, args) {
+  const strange = args.find((a) => a.startsWith('-') && !/^-[pqCv]+$/.test(a));
+  if (strange) {
+    ctx.err(`simulátor: scp neumí volbu ${strange}, nic se nezkopírovalo\n`);
+    return 1;
+  }
   const words = args.filter((a) => !a.startsWith('-'));
   if (words.length !== 2) {
     ctx.err('usage: scp ODKUD KAM, vzdálená cesta je server:/cesta\n');
@@ -189,9 +209,9 @@ function reach(ctx, name) {
   return { host, ip, local: host === ctx.H };
 }
 
-function answer(S, host, port, local) {
+function answer(S, host, port, address) {
   const app = appOf(host);
-  if (app && app.port === port && (local || listensOutside(app))) {
+  if (app?.port === port && hears(host, address)) {
     if (diskFull(host)) return { code: 503, text: 'Service Unavailable', body: '{"status":"chyba","duvod":"No space left on device"}' };
     return { code: 200, text: 'OK', body: `{"status":"ok","verze":"${app.ver}","server":"${host.name}"}` };
   }
@@ -199,10 +219,10 @@ function answer(S, host, port, local) {
     const ports = Object.values(host.nginx.loaded).flatMap((c) => c.servers.map((s) => s.port));
     if (ports.includes(port)) {
       if (port !== PORT) return { code: 200, text: 'OK', body: 'nginx' };
-      const alive = (balancerBackends(S, host) ?? []).filter((h) => h.up && listensOutside(appOf(h)));
+      const alive = (balancerBackends(S, host) ?? []).filter(answers);
       if (!alive.length) return { code: 502, text: 'Bad Gateway', body: '<h1>502 Bad Gateway</h1>' };
       S.turn = ((S.turn ?? -1) + 1) % alive.length;
-      return answer(S, alive[S.turn], PORT, false);
+      return answer(S, alive[S.turn].host, PORT, alive[S.turn].address);
     }
     if (port === 80) return { code: 200, text: 'OK', body: 'Welcome to nginx!' };
   }
@@ -234,13 +254,14 @@ export function curl(ctx, args) {
     ctx.err(`curl: (28) Failed to connect to ${match[2]} port ${port} after 5000 ms: Timeout was reached\n`);
     return 28;
   }
-  const got = answer(S, target.host, port, target.local);
+  const got = answer(S, target.host, port, target.ip);
   if (!got) {
-    if (target.host.role === 'app' && port === PORT) S.facts[`refused:${target.host.name}`] = true;
+    if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
     ctx.err(`curl: (7) Failed to connect to ${match[2]} port ${port} after 1 ms: Couldn't connect to server (Connection refused)\n`);
     return 7;
   }
   if (target.host.role === 'app' && got.code === 200) S.facts[`curl:${ctx.host}:${target.host.name}`] = true;
+  if (target.host.role === 'app' && got.code === 503) S.facts[`disk:${target.host.name}`] = true;
   if (flags.has('I') || flags.has('i') || flags.has('v') || flags.has('--head')) ctx.out(`HTTP/1.1 ${got.code} ${got.text}\ncontent-type: application/json\n\n`);
   if (!flags.has('I') && !flags.has('--head')) ctx.out(`${got.body}\n`);
   return flags.has('f') && got.code >= 400 ? 22 : 0;
@@ -283,7 +304,6 @@ export function dig(ctx, args) {
     return 9;
   }
   const record = !direct ? resolveName(S, name) : Object.hasOwn(S.dns.records, name) ? S.dns.records[name] : null;
-  if (name === GAME_NAME) S.facts[direct ? 'dig:direct' : 'dig'] = true;
   if (!record) {
     if (!short) ctx.out(`;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN\n;; QUESTION SECTION:\n;${name}.\t\tIN\tA\n`);
     return 0;
@@ -323,7 +343,7 @@ export function ss(ctx, args) {
   if (host.role === undefined) rows.length = 0;
   if (app) {
     rows.push(['LISTEN', `${app.bind}:${app.port}`, '0.0.0.0:*', owner(`krypta-server",pid=${app.pid}`)]);
-    if (!flags.includes('l') && listensOutside(app)) for (let n = 4; n < 7; n += 1) rows.push(['ESTAB', `${host.ip}:${app.port}`, `198.51.100.${n * 9}:5${n}210`, '']);
+    if (!flags.includes('l') && listensOutside(host)) for (let n = 4; n < 7; n += 1) rows.push(['ESTAB', `${host.ip}:${app.port}`, `198.51.100.${n * 9}:5${n}210`, '']);
   }
   if (host.nginx?.active) {
     const ports = new Set([80, ...Object.values(host.nginx.loaded).flatMap((c) => c.servers.map((s) => s.port))]);
@@ -331,7 +351,7 @@ export function ss(ctx, args) {
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);
-  if (app) ctx.S.facts[`ss:${host.name}`] = true;
+  if (!app && host.role === 'app') ctx.S.facts.seenDown = true;
   return 0;
 }
 
@@ -364,15 +384,24 @@ export function parseZone(text) {
   return { records };
 }
 
+/** Zónový soubor se zveřejní, jakmile se změní, ať ho přepsal editor, sed nebo přesměrování. */
+export function syncZone(S, tell) {
+  const text = S.hosts.notebook.fs[ZONE]?.c;
+  if (text === undefined || text === S.dns.source) return;
+  S.dns.source = text;
+  tell(`${publishZone(S)}\n`);
+}
+
+/** Déle než den si odpověď nenechávají ani skutečné resolvery (výchozí strop programu unbound). */
+const CACHE_LIMIT = 86400;
+
 /** Uložený zónový soubor se zveřejní hned. Staré odpovědi ale žijí v cache, dokud nevyprší jejich TTL. */
-export function publishZone(S) {
-  const source = S.hosts.notebook.fs[ZONE];
-  if (!source) return null;
-  const parsed = parseZone(source.c);
+function publishZone(S) {
+  const parsed = parseZone(S.dns.source);
   if (parsed.error) return `DNS: zóna se nezveřejnila, ${parsed.error}. Platí dál stará.`;
   for (const [name, old] of Object.entries(S.dns.records)) {
     const cached = S.dns.cache[name];
-    if (parsed.records[name]?.ip !== old.ip && !(cached && cached.until > S.clock)) S.dns.cache[name] = { ip: old.ip, until: S.clock + old.ttl };
+    if (parsed.records[name]?.ip !== old.ip && !(cached && cached.until > S.clock)) S.dns.cache[name] = { ip: old.ip, until: S.clock + Math.min(old.ttl, CACHE_LIMIT) };
   }
   S.dns.records = parsed.records;
   return `DNS: zóna ${DOMAIN} je zveřejněná. Kdo má starou odpověď v cache, uvidí změnu až po vypršení TTL.`;

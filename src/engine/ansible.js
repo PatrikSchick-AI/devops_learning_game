@@ -1,17 +1,19 @@
 // Ansible: inventář v INI, příkaz `ansible` a playbooky. YAML čte skutečný parser js-yaml.
 import yaml from '../../vendor/js-yaml.mjs';
 import * as vfs from './fs.js';
-import { makeContext, runText } from './shell.js';
+import { derive, makeContext, runText } from './shell.js';
 import { hostByAddress, rehearsal } from './world.js';
 import { sshConfig } from './net.js';
-import { changes, cloneRepo, pullRepo } from './git.js';
-import { systemctl } from './services.js';
+import { changes, dubious, git, pullRepo } from './git.js';
+import { erase, systemctl } from './services.js';
 
 class AnsibleError extends Error {}
 
-const TASK_WORDS = new Set(['name', 'become', 'become_user', 'notify', 'register', 'tags', 'ignore_errors', 'changed_when', 'vars', 'args', 'delegate_to', 'run_once', 'no_log', 'listen']);
-const UNSUPPORTED = { when: 'when', loop: 'loop', with_items: 'with_items', block: 'block', import_tasks: 'import_tasks', include_tasks: 'include_tasks', until: 'until' };
-const PLAY_WORDS = new Set(['name', 'hosts', 'become', 'vars', 'tasks', 'handlers', 'serial', 'gather_facts', 'remote_user', 'pre_tasks', 'post_tasks', 'any_errors_fatal', 'strategy', 'max_fail_percentage']);
+const TASK_WORDS = new Set(['name', 'become', 'become_user', 'notify', 'register', 'tags', 'ignore_errors', 'changed_when', 'vars', 'args', 'no_log', 'listen']);
+const PLAY_WORDS = new Set(['name', 'hosts', 'become', 'become_user', 'vars', 'tasks', 'handlers', 'serial', 'gather_facts', 'remote_user', 'pre_tasks', 'post_tasks', 'tags']);
+/** Skutečný Ansible tohle umí, simulátor ne. Kdyby to přeskočil, úloha by udělala něco jiného, než co v ní stojí. */
+const UNSUPPORTED = new Set(['when', 'loop', 'loop_control', 'with_items', 'block', 'rescue', 'always', 'import_tasks', 'include_tasks', 'import_role', 'include_role', 'until', 'retries', 'delay', 'failed_when', 'check_mode', 'delegate_to', 'run_once', 'environment', 'async', 'poll', 'throttle',
+  'roles', 'vars_files', 'vars_prompt', 'any_errors_fatal', 'max_fail_percentage', 'strategy', 'force_handlers']);
 
 function hostRange(text) {
   const match = /^(.*)\[(\d+):(\d+)\](.*)$/.exec(text);
@@ -75,10 +77,10 @@ function pick(inventory, pattern) {
   return [...picked];
 }
 
-function connect(S, name, vars) {
+function connect(S, name, vars, login) {
   const config = sshConfig(S, name);
   const address = vars.ansible_host ?? config.hostname ?? name;
-  const user = vars.ansible_user ?? config.user ?? 'dev';
+  const user = vars.ansible_user ?? login ?? config.user ?? 'dev';
   const host = /^\d+\.\d+\.\d+\.\d+$/.test(address) ? hostByAddress(S, address) : null;
   const fail = (msg) => ({ error: `Failed to connect to the host via ssh: ${msg}` });
   if (!host) return fail(`ssh: Could not resolve hostname ${address}: Name or service not known`);
@@ -90,56 +92,71 @@ function connect(S, name, vars) {
 
 // ---------------------------------------------------------------- moduly
 
-const yes = (value) => value === true || ['yes', 'true', 'on', '1'].includes(String(value).toLowerCase());
-const fileMode = (value) => (value === undefined ? undefined : vfs.chmodMode(0, String(value).padStart(4, '0')) ?? undefined);
+const yes = (value) => ['yes', 'true', 'on', '1'].includes(String(value).toLowerCase());
 
-function runContext(S, host, user) {
-  const made = { out: '', err: '' };
-  const ctx = makeContext(S, { host: host.name, user, emit: (kind, text) => { made[kind] += text; } });
-  return { ctx, made };
+/** Práva z parametru mode. Zápis jako u+x mění ta, která soubor už má. */
+function fileMode(value, now) {
+  const mode = value === undefined ? now : vfs.chmodMode(now, value.padStart(4, '0'));
+  if (mode === null) throw new AnsibleError(`mode must be in octal or symbolic form: ${value}`);
+  return mode;
+}
+function fileOwner(value, now, { host, user }) {
+  const owner = value ?? now;
+  if (!['root', host.user].includes(owner)) throw new AnsibleError(`chown failed: failed to look up user ${owner}`);
+  if (owner !== now && user !== 'root') throw new AnsibleError('chown failed: Operation not permitted (chybí become: true?)');
+  return owner;
 }
 
-function putFile({ host, user }, path, content, args) {
-  const node = host.fs[path];
-  const mode = fileMode(args.mode);
-  const owner = args.owner ?? (node ? node.o : user);
-  const same = node && node.t === 'f' && node.c === content && (mode === undefined || node.m === mode) && node.o === owner;
-  if (same) return { changed: false };
+function runContext(task) {
+  const made = { out: '', err: '' };
+  const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, emit: (kind, text) => { made[kind] += text; } });
+  return { ctx, made };
+}
+const onServer = (path) => vfs.resolve('/home/deploy', path, '/home/deploy');
+
+function putFile(task, path, content, args) {
+  const { host, user } = task;
+  const node = vfs.at(host.fs, path, user);
+  if (node && args.force !== undefined && !yes(args.force)) return { changed: false };
+  const mode = fileMode(args.mode, node?.m ?? 0o644);
+  const owner = fileOwner(args.owner, node?.o ?? user, task);
+  if (node?.t === 'f' && node.c === content && node.m === mode && node.o === owner) return { changed: false };
   const folder = host.fs[vfs.parent(path)];
-  if (!folder) return { failed: `Destination directory ${vfs.parent(path)} does not exist` };
+  if (folder?.t !== 'd') return { failed: `Destination directory ${vfs.parent(path)} does not exist` };
   if (!vfs.can(folder, user, 2) && !(node && vfs.can(node, user, 2))) return { failed: `Destination ${vfs.parent(path)} not writable (chybí become: true?)` };
-  if (owner !== user && user !== 'root') return { failed: 'chown failed: Operation not permitted' };
-  host.fs[path] = { ...vfs.file(content, owner, mode ?? node?.m ?? 0o644) };
+  host.fs[path] = vfs.file(content, owner, mode, node?.mine ? { mine: true } : {});
   return { changed: true };
 }
 
 const copyLike = (folder) => (task, args) => {
   if (!args.dest) return { failed: 'missing required arguments: dest' };
-  let content = args.content;
-  if (content !== undefined && typeof content !== 'string') content = JSON.stringify(content);
+  let { content } = args;
   let name = '';
   if (content === undefined) {
     if (!args.src) return { failed: 'src (or content) is required' };
     const here = task.S.hosts.notebook.fs;
-    const source = [`${task.folder}/${folder}/${args.src}`, `${task.folder}/${args.src}`, vfs.resolve(task.folder, args.src, '/home/dev')].find((p) => here[p]?.t === 'f');
+    const source = [`${task.folder}/${folder}/${args.src}`, vfs.resolve(task.folder, args.src, '/home/dev')].map((p) => vfs.resolve('/', p)).find((p) => here[p]?.t === 'f');
     if (!source) return { failed: `Could not find or access '${args.src}' on the Ansible Controller.` };
-    content = here[source].c;
+    content = vfs.read(here, source, 'dev');
     name = vfs.base(source);
     if (folder === 'templates') content = task.render(content);
   }
-  let dest = vfs.resolve('/home/deploy', args.dest, '/home/deploy');
-  if (args.dest.endsWith('/') || task.host.fs[dest]?.t === 'd') dest = `${dest}/${name}`;
+  let dest = onServer(args.dest);
+  if (args.dest.endsWith('/') || task.host.fs[dest]?.t === 'd') {
+    if (!name) return { failed: 'can not use content with a dir as dest' };
+    dest = vfs.resolve(dest, name);
+  }
   return putFile(task, dest, content, args);
 };
 
 function service(task, args) {
   if (!args.name) return { failed: 'missing required arguments: name' };
-  const { ctx, made } = runContext(task.S, task.host, task.user);
+  const { ctx, made } = runContext(task);
   const name = /\.\w+$/.test(args.name) ? args.name : `${args.name}.service`;
   let changed = false;
   const call = (...words) => systemctl(ctx, words) === 0;
   const unit = () => (name === 'nginx.service' ? task.host.nginx : task.host.units[name]);
-  if (yes(args.daemon_reload ?? false) && !call('daemon-reload')) return { failed: made.err.trim() };
+  if (yes(args.daemon_reload) && !call('daemon-reload')) return { failed: made.err.trim() };
   if (args.enabled !== undefined && yes(args.enabled) !== Boolean(unit()?.enabled)) {
     if (!call(yes(args.enabled) ? 'enable' : 'disable', name)) return { failed: made.err.trim() };
     changed = true;
@@ -157,99 +174,156 @@ function service(task, args) {
 }
 
 const command = (shell) => (task, args) => {
-  const text = String(args.cmd ?? args._raw ?? '');
+  const text = args.cmd ?? args._raw ?? '';
   if (!text) return { failed: 'no command given' };
   if (!shell && /[|&;<>]/.test(text)) return { failed: `modul command nejde přes shell, takže roury a && nezná. Použij modul shell: ${text}` };
   if (task.check) return { skipped: true };
-  if (args.creates && task.host.fs[vfs.resolve('/home/deploy', args.creates, '/home/deploy')]) return { changed: false };
-  const { ctx, made } = runContext(task.S, task.host, task.user);
+  const { ctx, made } = runContext(task);
   if (args.chdir) ctx.cwd = ctx.path(args.chdir);
+  if (args.creates && ctx.fs[ctx.path(args.creates)]) return { changed: false };
+  if (args.removes && !ctx.fs[ctx.path(args.removes)]) return { changed: false };
   const code = runText(ctx, text);
   if (code) return { failed: `non-zero return code (${code}): ${(made.err || made.out).trim()}` };
   return { changed: true, out: made.out };
 };
 
+function fileState(task, args) {
+  const target = args.path ?? args.dest ?? args.name;
+  if (!target) return { failed: 'missing required arguments: path' };
+  const { host, user } = task;
+  const path = onServer(target);
+  const node = vfs.at(host.fs, path, user);
+  const state = args.state ?? 'file';
+  if (!['absent', 'directory', 'file', 'touch'].includes(state)) return { failed: `value of state must be one of: absent, directory, file, touch, got: ${state} (víc simulátor neumí)` };
+  if (state === 'absent') {
+    if (!node) return { changed: false };
+    if (vfs.essential(path)) return { failed: 'tohle ti simulátor dovolit nemůže. Skutečný server by dovolil.' };
+    erase(host, path, user);
+    return { changed: true };
+  }
+  if (!node && state === 'file') return { failed: `file (${path}) is absent, cannot continue` };
+  if (node && (state === 'directory') !== (node.t === 'd') && state !== 'touch') return { failed: `${path} already exists as a ${node.t === 'd' ? 'directory' : 'file'}` };
+  if (!node && state === 'directory') vfs.mkdir(host.fs, path, user, true);
+  if (!node && state === 'touch') host.fs[path] = { ...vfs.write(host.fs, path, '', user), mine: undefined };
+  let changed = !node || state === 'touch';
+  for (const key of yes(args.recurse) ? vfs.subtree(host.fs, path) : [path]) {
+    const item = host.fs[key];
+    const next = { m: fileMode(args.mode, item.m), o: fileOwner(args.owner, item.o, task) };
+    if (next.m === item.m && next.o === item.o) continue;
+    if (user !== 'root' && item.o !== user) return { failed: `chmod failed: ${key}: Operation not permitted (chybí become: true?)` };
+    Object.assign(item, next);
+    changed = true;
+  }
+  return { changed };
+}
+
+function checkout(task, args) {
+  if (!args.repo || !args.dest) return { failed: 'missing required arguments: repo, dest' };
+  if (args.version !== undefined && !['main', 'HEAD', 'origin/main'].includes(args.version)) return { failed: `Failed to checkout ${args.version}: hra má jen větev main` };
+  const { S, host, user } = task;
+  const dest = onServer(args.dest);
+  const { ctx, made } = runContext(task);
+  if (!host.git[dest]) {
+    if (git(ctx, ['clone', args.repo, dest])) return { failed: made.err.trim() };
+    return { changed: true };
+  }
+  const foreign = dubious(host, dest, user);
+  if (foreign) return { failed: `${foreign.trim()}, úloze dej become: ${host.fs[`${dest}/.git`]?.o === 'root'}` };
+  const local = changes(S, host, dest);
+  const edited = [...new Set([...local.modified, ...local.staged])];
+  if (edited.length && !yes(args.force)) return { failed: `Local modifications exist in the destination: ${dest} (force=no).` };
+  if (edited.length && git(derive(ctx, { cwd: dest }), ['restore', '--staged', '--worktree', '.'])) return { failed: made.err.trim() };
+  const pulled = pullRepo(S, host, dest, user);
+  return pulled.ok ? { changed: pulled.changed || edited.length > 0 } : { failed: pulled.text.trim() };
+}
+
+function packages(task, args) {
+  if (!args.name && !args.pkg && !args.update_cache) return { failed: 'missing required arguments: name' };
+  if (task.user !== 'root') return { failed: 'Could not get lock /var/lib/dpkg/lock-frontend (chybí become: true?)' };
+  return ['present', 'latest', undefined].includes(args.state) ? { changed: false } : { failed: `simulátor balíčky jen „instaluje“, state: ${args.state} neumí` };
+}
+
+/** Moduly a parametry, které u nich simulátor opravdu umí. */
 const MODULES = {
-  ping: () => ({ changed: false, pong: true }),
-  setup: () => ({ changed: false }),
-  git(task, args) {
-    if (!args.repo || !args.dest) return { failed: 'missing required arguments: repo, dest' };
-    if (args.version !== undefined && !['main', 'HEAD', 'origin/main'].includes(String(args.version))) return { failed: `Failed to checkout ${args.version}: hra má jen větev main` };
-    const { S, host } = task;
-    const dest = vfs.resolve('/home/deploy', args.dest, '/home/deploy');
-    const { ctx, made } = runContext(S, host, task.user);
-    if (host.git[dest] && host.fs[dest]?.o !== task.user) {
-      return { failed: `fatal: detected dubious ownership in repository at '${dest}' (složka patří uživateli ${host.fs[dest]?.o}, úloze dej become: ${host.fs[dest]?.o === 'root'})` };
-    }
-    if (!host.git[dest]) {
-      if (host.fs[dest] && vfs.children(host.fs, dest).length) return { failed: `${dest} already exists and is not a git repository` };
-      if (runText(ctx, `git clone ${args.repo} ${dest}`)) return { failed: made.err.trim() };
-      return { changed: true };
-    }
-    if (changes(S, host, dest).modified.length && !yes(args.force ?? false)) return { failed: `Local modifications exist in the destination: ${dest} (force=no).` };
-    if (yes(args.force ?? false)) for (const name of changes(S, host, dest).modified) runText(Object.assign(ctx, { cwd: dest }), `git restore ${name}`);
-    const pulled = pullRepo(S, host, dest, task.user);
-    return pulled.ok ? { changed: pulled.changed } : { failed: pulled.text.trim() };
-  },
-  copy: copyLike('files'),
-  template: copyLike('templates'),
-  file(task, args) {
-    const target = args.path ?? args.dest ?? args.name;
-    if (!target) return { failed: 'missing required arguments: path' };
-    const { host, user } = task;
-    const path = vfs.resolve('/home/deploy', target, '/home/deploy');
-    const node = host.fs[path];
-    const state = args.state ?? 'file';
-    const mode = fileMode(args.mode);
-    let changed = false;
-    try {
-      if (state === 'absent') {
-        if (!node) return { changed: false };
-        vfs.remove(host.fs, path, user);
-        return { changed: true };
-      }
-      if (state === 'directory' && !node) {
-        vfs.mkdir(host.fs, path, user, true);
-        changed = true;
-      } else if (state === 'touch' && !node) {
-        vfs.write(host.fs, path, '', user);
-        changed = true;
-      } else if (!node) return { failed: `file (${path}) is absent, cannot continue` };
-    } catch (error) {
-      if (error instanceof vfs.FsError) return { failed: `${error.message}: ${path} (chybí become: true?)` };
-      throw error;
-    }
-    if (mode !== undefined && host.fs[path].m !== mode) {
-      if (user !== 'root' && host.fs[path].o !== user) return { failed: `chmod failed: ${path}: Operation not permitted` };
-      host.fs[path].m = mode;
-      changed = true;
-    }
-    return { changed };
-  },
-  systemd: service, systemd_service: service, service,
-  command: command(false), shell: command(true),
-  apt: (task, args) => (task.user !== 'root' ? { failed: 'Could not get lock /var/lib/dpkg/lock-frontend (chybí become: true?)' } : args.name || args.update_cache ? { changed: false } : { failed: 'missing required arguments: name' }),
-  debug: (task, args) => ({ changed: false, out: `${args.msg ?? 'Hello world!'}\n`, show: true }),
+  ping: { run: () => ({ changed: false, pong: true }), params: ['data'] },
+  setup: { run: () => ({ changed: false }), params: ['filter', 'gather_subset'] },
+  git: { run: checkout, params: ['repo', 'dest', 'version', 'force', 'depth', 'single_branch', 'accept_hostkey', 'accept_newhostkey'] },
+  copy: { run: copyLike('files'), params: ['src', 'content', 'dest', 'mode', 'owner', 'group', 'force'] },
+  template: { run: copyLike('templates'), params: ['src', 'dest', 'mode', 'owner', 'group', 'force'] },
+  file: { run: fileState, params: ['path', 'dest', 'name', 'state', 'mode', 'owner', 'group', 'recurse'] },
+  systemd: { run: service, params: ['name', 'state', 'enabled', 'daemon_reload'] },
+  command: { run: command(false), params: ['cmd', 'chdir', 'creates', 'removes'] },
+  shell: { run: command(true), params: ['cmd', 'chdir', 'creates', 'removes'] },
+  apt: { run: packages, params: ['name', 'pkg', 'state', 'update_cache', 'cache_valid_time'] },
+  debug: { run: (task, args) => ({ changed: false, out: `${args.msg ?? 'Hello world!'}\n`, show: true }), params: ['msg'] },
 };
-MODULES.package = MODULES.apt;
+Object.assign(MODULES, { systemd_service: MODULES.systemd, service: MODULES.systemd, package: MODULES.apt });
+
+const plain = (value) => value === null || value === undefined || typeof value !== 'object' || value instanceof Date;
+const textOf = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : plain(value) ? String(value) : JSON.stringify(value));
+
+/** Spustí modul. Parametry převede na text jako Ansible, takže `dest: 123` je cesta „123“ a ne pád hry. */
+function callModule(name, task, given) {
+  const { run, params } = MODULES[name];
+  try {
+    const args = {};
+    for (const [key, value] of Object.entries(given)) {
+      if (key !== '_raw' && !params.includes(key)) throw new AnsibleError(`Unsupported parameters for (${name}) module: ${key}. Simulátor u něj umí: ${params.join(', ')}`);
+      if (value === null || value === undefined) continue;
+      if (!plain(value) && !['content', 'msg'].includes(key) && !(key === 'name' && Array.isArray(value))) throw new AnsibleError(`argument '${key}' is of type ${Array.isArray(value) ? 'list' : 'dict'} and we were unable to convert to str`);
+      args[key] = textOf(value);
+    }
+    return run(task, args);
+  } catch (error) {
+    if (error instanceof vfs.FsError) return { failed: `${error.message} (chybí become: true?)` };
+    if (error instanceof AnsibleError) return { failed: error.message };
+    throw error;
+  }
+}
 
 const moduleName = (key) => key.replace(/^ansible\.(builtin|legacy)\./, '');
 
+/** Parametry úlohy: slovník z YAML, zápis klíč=hodnota, nebo u command a shell rovnou příkaz. */
 function moduleArgs(name, value) {
   if (value === null || value === undefined) return {};
-  if (typeof value === 'object') return value;
-  const text = String(value);
-  if (['command', 'shell'].includes(name)) return { _raw: text };
+  if (typeof value === 'object' && !(value instanceof Date)) {
+    if (Array.isArray(value)) throw new AnsibleError(`parametry modulu ${name} mají být klíče s hodnotami, ne seznam`);
+    return value;
+  }
+  let text = textOf(value).trim();
   const args = {};
-  for (const match of text.matchAll(/(\w+)=("[^"]*"|'[^']*'|\S+)/g)) args[match[1]] = match[2].replace(/^["']|["']$/g, '');
+  if (['command', 'shell'].includes(name)) {
+    for (let match = /^(chdir|creates|removes)=(\S+)\s*/.exec(text); match; match = /^(chdir|creates|removes)=(\S+)\s*/.exec(text)) {
+      args[match[1]] = match[2];
+      text = text.slice(match[0].length);
+    }
+    return { ...args, _raw: text };
+  }
+  const rest = text.replace(/(\w+)=("[^"]*"|'[^']*'|\S+)/g, (_, key, found) => {
+    args[key] = found.replace(/^(["'])(.*)\1$/s, '$2');
+    return '';
+  }).trim();
+  if (rest) throw new AnsibleError(`parametrům modulu ${name} nerozumím: „${rest}“. Píšou se klíč=hodnota bez mezer kolem rovnítka.`);
   return args;
 }
 
 // ---------------------------------------------------------------- playbook
 
+const mapping = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
+
+/** Hlídá tvar hodnot, ať se s čímkoliv z YAML dá dál zacházet jako s textem. */
+function checkShape(item, where, { maps = [], lists = [] }) {
+  for (const [key, value] of Object.entries(item)) {
+    if (UNSUPPORTED.has(key) || key.startsWith('with_')) throw new AnsibleError(`simulátor neumí "${key}", v téhle misi není potřeba`);
+    if (maps.includes(key) && value !== null && !mapping(value)) throw new AnsibleError(`${where}: ${key} mají být klíče s hodnotami`);
+    if (lists.includes(key) && ![value].flat().every(plain)) throw new AnsibleError(`${where}: ${key} má být jméno nebo seznam jmen`);
+  }
+}
+
 function checkTask(task, where) {
-  if (!task || typeof task !== 'object' || Array.isArray(task)) throw new AnsibleError(`${where}: úloha má být seznam klíčů, třeba "- name: …"`);
-  for (const key of Object.keys(task)) if (Object.hasOwn(UNSUPPORTED, key)) throw new AnsibleError(`simulátor neumí "${key}", v téhle misi není potřeba`);
+  if (!mapping(task)) throw new AnsibleError(`${where}: úloha má být seznam klíčů, třeba "- name: …"`);
+  checkShape(task, where, { maps: ['vars', 'args'], lists: ['name', 'notify', 'listen', 'become', 'become_user', 'ignore_errors'] });
+  if (![undefined, null, true, false].includes(task.changed_when)) throw new AnsibleError('simulátor u changed_when umí jen true a false');
   const modules = Object.keys(task).filter((key) => !TASK_WORDS.has(key));
   if (!modules.length) throw new AnsibleError(`${where} "${task.name ?? ''}": no module/action detected in task.`);
   if (modules.length > 1) throw new AnsibleError(`${where} "${task.name ?? ''}": conflicting action statements: ${modules.join(', ')} (nesedí odsazení?)`);
@@ -267,10 +341,19 @@ function readPlaybook(text) {
     const at = error.mark ? ` (řádek ${error.mark.line + 1}, sloupec ${error.mark.column + 1})` : '';
     throw new AnsibleError(`YAML nejde přečíst: ${error.reason ?? error.message}${at}`);
   }
+  // Odkazy v YAML umí z pár řádků udělat miliony položek nebo smyčku.
+  let left = 5000;
+  const measure = (value, depth) => {
+    if ((left -= 1) < 0 || depth > 40) throw new AnsibleError('playbook je moc velký, nebo v něm odkaz ukazuje sám na sebe');
+    if (!plain(value)) for (const inner of Object.values(value)) measure(inner, depth + 1);
+  };
+  measure(plays, 0);
   if (!Array.isArray(plays)) throw new AnsibleError('A playbook must be a list of plays, got a ' + (plays === null || plays === undefined ? 'null' : typeof plays) + ' instead (první řádek má začínat "- ")');
   for (const play of plays) {
-    if (!play || typeof play !== 'object') throw new AnsibleError('Každý play má mít aspoň hosts a tasks');
+    if (!mapping(play)) throw new AnsibleError('Každý play má mít aspoň hosts a tasks');
+    checkShape(play, 'play', { maps: ['vars'], lists: ['name', 'hosts', 'become', 'become_user', 'remote_user', 'gather_facts'] });
     if (!play.hosts) throw new AnsibleError("the field 'hosts' is required but was not set");
+    if (![undefined, null].includes(play.serial) && !/^[1-9]\d*%?$/.test(textOf(play.serial))) throw new AnsibleError('serial má být počet serverů nebo procenta, třeba 2 nebo 20%');
     for (const key of Object.keys(play)) if (!PLAY_WORDS.has(key)) throw new AnsibleError(`'${key}' is not a valid attribute for a Play`);
     for (const list of ['pre_tasks', 'tasks', 'post_tasks', 'handlers']) {
       if (play[list] !== undefined && play[list] !== null && !Array.isArray(play[list])) throw new AnsibleError(`${list} má být seznam úloh`);
@@ -284,10 +367,12 @@ function renderer(vars, name) {
   const all = { inventory_hostname: name, ...vars };
   const render = (value) => {
     if (typeof value === 'string') {
-      return value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
+      const text = value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
         if (!Object.hasOwn(all, key)) throw new AnsibleError(`'${key}' is undefined`);
-        return String(all[key]);
+        return textOf(all[key]);
       });
+      if (/\{[{%]/.test(text)) throw new AnsibleError(`simulátor umí v šablonách jen {{ promenna }}: ${text.slice(0, 80)}`);
+      return text;
     }
     if (Array.isArray(value)) return value.map(render);
     if (value && typeof value === 'object') {
@@ -301,20 +386,21 @@ function renderer(vars, name) {
 
 const title = (text) => `${text} ${'*'.repeat(Math.max(3, 70 - text.length))}\n`;
 
-function playRun(S, plays, inventory, { out, folder, limit, check, become }) {
+function playRun(S, plays, inventory, { out, folder, limit, check, become, login, budget }) {
   const stats = new Map();
   const stat = (name) => {
-    if (!stats.has(name)) stats.set(name, { ok: 0, changed: 0, unreachable: 0, failed: 0, skipped: 0 });
+    if (!stats.has(name)) stats.set(name, { host: null, ok: 0, changed: 0, unreachable: 0, failed: 0, skipped: 0 });
     return stats.get(name);
   };
   for (const play of plays) {
-    const picked = pick(inventory, play.hosts).filter((h) => !limit || limit.includes(h));
+    const picked = pick(inventory, [play.hosts].flat().join(',')).filter((h) => !limit || limit.includes(h));
     out(`\n${title(`PLAY [${play.name ?? play.hosts}]`)}`);
     if (!picked.length) {
       out('skipping: no hosts matched\n');
       continue;
     }
-    const size = typeof play.serial === 'number' && play.serial > 0 ? play.serial : /^\d+%$/.test(play.serial ?? '') ? Math.max(1, Math.floor((picked.length * parseInt(play.serial, 10)) / 100)) : picked.length;
+    const share = parseInt(play.serial ?? picked.length, 10);
+    const size = String(play.serial).endsWith('%') ? Math.max(1, Math.floor((picked.length * share) / 100)) : share;
     for (let from = 0; from < picked.length; from += size) {
       let active = picked.slice(from, from + size);
       const notified = new Map();
@@ -330,26 +416,32 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become }) {
         if (!hosts.length) return;
         for (const target of hosts) {
           const vars = inventory.hosts.get(target);
-          const link = connect(S, target, vars);
+          const link = connect(S, target, vars, play.remote_user ?? login);
           if (link.error) {
             drop(target, 'unreachable', link.error);
             continue;
           }
+          stat(target).host = link.host.name;
           const render = renderer({ ...play.vars, ...vars, ...task.vars }, target);
+          const user = yes(task.become ?? play.become ?? become) ? textOf(task.become_user ?? play.become_user ?? 'root') : link.host.user;
           let result;
           try {
-            const args = render({ ...moduleArgs(name, task[key]), ...(task.args ?? {}) });
-            result = MODULES[name]({ S, host: link.host, user: yes(task.become ?? play.become ?? become ?? false) ? 'root' : 'deploy', folder, render, check }, args);
+            const args = render({ ...moduleArgs(name, task[key]), ...task.args });
+            if (!['root', link.host.user].includes(user)) throw new AnsibleError(`become_user: uživatel ${user} na serveru není`);
+            result = callModule(name, { S, host: link.host, user, folder, render, check, budget }, args);
           } catch (error) {
             if (!(error instanceof AnsibleError)) throw error;
             result = { failed: error.message };
           }
-          if (result.failed && !yes(task.ignore_errors ?? false)) drop(target, 'failed', result.failed);
+          if (result.failed && yes(task.ignore_errors)) {
+            stat(target).ok += 1;
+            out(`fatal: [${target}]: FAILED! => ${result.failed}\n...ignoring\n`);
+          } else if (result.failed) drop(target, 'failed', result.failed);
           else if (result.skipped) {
             stat(target).skipped += 1;
             out(`skipping: [${target}]\n`);
           } else {
-            const changed = result.changed && !(task.changed_when === false);
+            const changed = task.changed_when ?? result.changed;
             stat(target).ok += 1;
             if (changed) {
               stat(target).changed += 1;
@@ -368,14 +460,18 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become }) {
         out(`\n${title(`TASK [${task.name ?? moduleName(checkTask(task, 'tasks'))}]`)}`);
         runTask(task);
         for (const wanted of notified.keys()) {
-          if (!(play.handlers ?? []).some((h) => h.name === wanted || h.listen === wanted)) throw new AnsibleError(`The requested handler '${wanted}' was not found in either the main handlers list nor in the listening handlers list`);
+          if (!(play.handlers ?? []).some((h) => h.name === wanted || [h.listen].flat().includes(wanted))) throw new AnsibleError(`The requested handler '${wanted}' was not found in either the main handlers list nor in the listening handlers list`);
         }
       }
       for (const handler of play.handlers ?? []) {
-        const hosts = new Set([...(notified.get(handler.name) ?? []), ...(notified.get(handler.listen) ?? [])]);
+        const hosts = new Set([handler.name, handler.listen].flat().flatMap((name) => [...(notified.get(name) ?? [])]));
         if (!hosts.size) continue;
         out(`\n${title(`RUNNING HANDLER [${handler.name}]`)}`);
         runTask(handler, hosts);
+      }
+      if (!active.length && from + size < picked.length) {
+        out('\nNO MORE HOSTS LEFT (celá dávka selhala, na další už se nesahá)\n');
+        break;
       }
     }
   }
@@ -386,105 +482,123 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become }) {
 
 // ---------------------------------------------------------------- příkazy
 
-function options(args, valued) {
+/** Volby příkazu. Neznámou odmítne: kdyby --check nebo --limit potichu přeskočil, změní servery, které neměl. */
+function options(args, valued, known) {
   const found = { words: [], flags: new Set() };
   for (let i = 0; i < args.length; i += 1) {
-    const equal = /^(--[\w-]+)=(.*)$/.exec(args[i]);
-    const key = equal ? equal[1] : args[i];
-    const name = valued[key];
-    if (name) found[name] = equal ? equal[2] : args[(i += 1)];
-    else if (key.startsWith('-')) found.flags.add(key);
-    else found.words.push(args[i]);
+    const arg = args[i];
+    const [, key = arg, joined] = /^(--[\w-]+)=(.*)$/s.exec(arg) ?? [];
+    const short = /^-\w./.test(arg) ? arg.slice(0, 2) : '';
+    if (Object.hasOwn(valued, key)) {
+      found[valued[key]] = joined ?? args[(i += 1)];
+      if (found[valued[key]] === undefined) throw new AnsibleError(`volbě ${key} chybí hodnota`);
+    } else if (Object.hasOwn(valued, short)) found[valued[short]] = arg.slice(2);
+    else if (known.includes(arg)) found.flags.add(arg);
+    else if (short && [...arg.slice(1)].every((letter) => known.includes(`-${letter}`))) for (const letter of arg.slice(1)) found.flags.add(`-${letter}`);
+    else if (arg.startsWith('-')) throw new AnsibleError(`simulátor neumí volbu ${arg}, nic se nespustilo`);
+    else found.words.push(arg);
   }
+  found.check = found.flags.has('--check') || found.flags.has('-C');
+  found.become = found.flags.has('-b') || found.flags.has('--become');
   return found;
 }
+const VALUED = { '-i': 'inventory', '--inventory': 'inventory', '-l': 'limit', '--limit': 'limit', '-u': 'login', '--user': 'login', '-f': 'forks', '--forks': 'forks' };
+const KNOWN = ['-b', '--become', '-C', '--check', '-D', '--diff', '-v'];
 
 function openInventory(ctx, path) {
-  const config = ctx.fs[ctx.path('ansible.cfg')]?.c ?? '';
+  const config = ctx.fs[ctx.path('ansible.cfg')]?.t === 'f' ? ctx.read('ansible.cfg') : '';
   const wanted = path ?? /^\s*inventory\s*=\s*(\S+)/m.exec(config)?.[1];
   if (!wanted) throw new AnsibleError('Nevím, na kterých serverech pracovat. Přidej -i inventory.ini');
   if (wanted.endsWith(',')) return parseInventory(wanted.split(',').filter(Boolean).join('\n'));
-  const node = ctx.fs[ctx.path(wanted)];
-  if (node?.t !== 'f') throw new AnsibleError(`Unable to parse ${ctx.path(wanted)} as an inventory source`);
-  return parseInventory(node.c);
+  if (ctx.fs[ctx.path(wanted)]?.t !== 'f') throw new AnsibleError(`Unable to parse ${ctx.path(wanted)} as an inventory source`);
+  return parseInventory(ctx.read(wanted));
 }
 
 function guarded(ctx, work) {
   try {
     return work();
   } catch (error) {
-    if (!(error instanceof AnsibleError)) throw error;
+    if (!(error instanceof AnsibleError || error instanceof vfs.FsError)) throw error;
     ctx.err(`[ERROR]: ${error.message}\n`);
     return 4;
   }
 }
 
+/** S --check běží všechno nad kopií světa, takže se na serverech opravdu nic nezmění. */
+const target = (ctx, { check }) => (check ? rehearsal(ctx.S) : ctx.S);
+
 export function ansible(ctx, args) {
   return guarded(ctx, () => {
-    const opts = options(args, { '-i': 'inventory', '--inventory': 'inventory', '-m': 'module', '--module-name': 'module', '-a': 'args', '--args': 'args', '-u': 'user' });
-    if (!opts.words[0]) {
-      ctx.err('usage: ansible SKUPINA -i inventory.ini -m MODUL [-a "parametry"] [-b]\n');
+    const opts = options(args, { ...VALUED, '-m': 'module', '--module-name': 'module', '-a': 'args', '--args': 'args' }, [...KNOWN, '-o', '--one-line']);
+    if (opts.words.length !== 1) {
+      ctx.err('usage: ansible SKUPINA -i inventory.ini -m MODUL [-a "parametry"] [-b] [--check]\n');
       return 2;
     }
     const inventory = openInventory(ctx, opts.inventory);
-    const hosts = pick(inventory, opts.words[0]);
-    if (!hosts.length) {
+    const allowed = opts.limit === undefined ? null : pick(inventory, opts.limit);
+    const names = pick(inventory, opts.words[0]).filter((name) => !allowed || allowed.includes(name));
+    if (!names.length) {
       ctx.err(`[WARNING]: Could not match supplied host pattern, ignoring: ${opts.words[0]}\n`);
       return 0;
     }
     const name = moduleName(opts.module ?? 'command');
     if (!Object.hasOwn(MODULES, name)) throw new AnsibleError(`The module ${name} was not found in configured module paths`);
+    const given = moduleArgs(name, opts.args);
+    const S = target(ctx, opts);
+    const reached = [];
     let code = 0;
-    let good = 0;
-    for (const target of hosts) {
-      const vars = inventory.hosts.get(target);
-      const link = connect(ctx.S, target, vars);
-      const result = link.error ? null : MODULES[name]({ S: ctx.S, host: link.host, user: opts.flags.has('-b') || opts.flags.has('--become') ? 'root' : 'deploy', folder: ctx.cwd, render: renderer(vars, target) }, moduleArgs(name, opts.args));
+    for (const alias of names) {
+      const vars = inventory.hosts.get(alias);
+      const { host, error } = connect(S, alias, vars, opts.login);
+      const task = host && { S, host, user: opts.become ? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget };
+      const result = host ? callModule(name, task, given) : null;
       if (!result) {
-        ctx.err(`${target} | UNREACHABLE! => ${link.error}\n`);
+        ctx.err(`${alias} | UNREACHABLE! => ${error}\n`);
         code = 4;
       } else if (result.failed) {
-        ctx.err(`${target} | FAILED! => ${result.failed}\n`);
+        ctx.err(`${alias} | FAILED! => ${result.failed}\n`);
         code ||= 2;
       } else {
-        good += 1;
-        if (result.pong) ctx.out(`${target} | SUCCESS => {"changed": false, "ping": "pong"}\n`);
-        else ctx.out(`${target} | ${result.changed ? 'CHANGED' : 'SUCCESS'}${result.out !== undefined ? ` | rc=0 >>\n${result.out}` : '\n'}`);
+        reached.push(host.name);
+        if (result.pong) ctx.out(`${alias} | SUCCESS => {"changed": false, "ping": "pong"}\n`);
+        else if (result.skipped) ctx.out(`${alias} | SKIPPED\n`);
+        else ctx.out(`${alias} | ${result.changed ? 'CHANGED' : 'SUCCESS'}${result.out !== undefined ? ` | rc=0 >>\n${result.out}` : '\n'}`);
       }
     }
-    if (name === 'ping') ctx.S.facts.ansiblePing = Math.max(ctx.S.facts.ansiblePing ?? 0, good);
+    if (name === 'ping') ctx.S.facts.ansiblePing = reached;
     return code;
   });
 }
 
 export function ansiblePlaybook(ctx, args) {
   return guarded(ctx, () => {
-    const opts = options(args, { '-i': 'inventory', '--inventory': 'inventory', '-l': 'limit', '--limit': 'limit', '-u': 'user', '-f': 'forks', '--forks': 'forks' });
-    const file = opts.words[0];
-    if (!file) {
-      ctx.err('usage: ansible-playbook -i inventory.ini site.yml [--check] [--syntax-check] [--limit SERVER]\n');
+    const opts = options(args, VALUED, [...KNOWN, '--syntax-check']);
+    if (opts.words.length !== 1) {
+      ctx.err('usage: ansible-playbook -i inventory.ini site.yml [--check] [--syntax-check] [--limit SERVER] (vždycky jeden playbook)\n');
       return 2;
     }
+    const [file] = opts.words;
     const path = ctx.path(file);
     if (ctx.fs[path]?.t !== 'f') throw new AnsibleError(`the playbook: ${file} could not be found`);
-    const plays = readPlaybook(ctx.fs[path].c);
+    const plays = readPlaybook(ctx.read(file));
     if (opts.flags.has('--syntax-check')) {
       ctx.out(`\nplaybook: ${file}\n`);
       return 0;
     }
     const inventory = openInventory(ctx, opts.inventory);
-    const check = opts.flags.has('--check') || opts.flags.has('-C');
-    // --check proběhne nad kopií světa, takže se na serverech opravdu nic nezmění.
-    const S = check ? rehearsal(ctx.S) : ctx.S;
-    const stats = playRun(S, plays, inventory, {
-      out: (text) => ctx.out(text), folder: vfs.parent(path), check,
-      limit: opts.limit ? pick(inventory, opts.limit) : null, become: opts.flags.has('-b') || opts.flags.has('--become'),
-    });
-    const totals = [...stats.values()];
-    const bad = totals.some((s) => s.failed || s.unreachable);
-    if (!check) {
-      ctx.S.facts.playbook = { file, ok: !bad, cwd: ctx.cwd, cmd: ['ansible-playbook', ...args], hosts: [...stats].filter(([, s]) => s.ok && !s.failed && !s.unreachable).map(([name]) => name), changed: totals.reduce((sum, s) => sum + s.changed, 0) };
+    const stats = [...playRun(target(ctx, opts), plays, inventory, {
+      out: (text) => ctx.out(text), folder: vfs.parent(path), limit: opts.limit === undefined ? null : pick(inventory, opts.limit),
+      check: opts.check, become: opts.become, login: opts.login, budget: ctx.budget,
+    }).values()];
+    const bad = stats.some((s) => s.failed || s.unreachable);
+    if (!opts.check) {
+      const { facts } = ctx.S;
+      facts.playbook = {
+        path, cwd: ctx.cwd, cmd: ['ansible-playbook', ...args], ok: !bad, repeated: Boolean(facts.ran?.includes(path)),
+        hosts: stats.filter((s) => s.host && !s.failed && !s.unreachable).map((s) => s.host), changed: stats.reduce((sum, s) => sum + s.changed, 0),
+      };
+      if (!bad) facts.ran = [...new Set([...(facts.ran ?? []), path])];
     }
-    return bad ? (totals.some((s) => s.unreachable) ? 4 : 2) : 0;
+    return bad ? (stats.some((s) => s.unreachable) ? 4 : 2) : 0;
   });
 }

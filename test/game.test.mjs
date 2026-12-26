@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as game from '../src/engine/game.js';
 import { MISSIONS } from '../src/content/missions.js';
 import { BRANCHES, SKILLS } from '../src/content/skills.js';
-import { appOf, serves, traffic } from '../src/engine/world.js';
+import { appOf, inventory, serves, traffic } from '../src/engine/world.js';
 import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
 
 const starsOf = (S) => Object.fromEntries(MISSIONS.map((m) => [m.id, S.stars[m.id]?.got.filter(Boolean).length ?? 0]));
@@ -12,14 +12,14 @@ test('celá hra jde dohrát řešeními z nápovědy a jdou získat všechny hv�
   for (const seed of [1, 2, 3, 77, 4242]) {
     const S = game.newGame(seed);
     for (const mission of MISSIONS) {
-      game.startMission(S);
+      game.run(S, 'start');
       for (let i = 0; i < 20 && game.currentStep(S); i += 1) {
         const step = solve(S);
         assert.ok(S.steps[`${mission.id}.${step.id}`], `${mission.id}.${step.id} nesplněno, seed ${seed}: ${step.nudge?.(S) ?? ''}`);
       }
       assert.equal(S.stage, 'done');
-      game.goToSleep(S);
-      game.nextMission(S);
+      assert.ok(game.run(S, 'spat').some(({ type }) => type === 'night'), 'noc jde pustit příkazem');
+      game.run(S, 'dalsi');
     }
     assert.equal(S.stage, 'free');
     assert.deepEqual(starsOf(S), { m1: 3, m2: 3, m3: 3, m4: 3, boss: 3 });
@@ -163,8 +163,9 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
 test('inventář sbírá soubory hráče, ale ne klíče a logy', () => {
   const S = game.newGame(1);
   finish(S, 'boss');
-  for (const name of ['krypta.service', 'krypta.conf', 'deploy.sh', 'inventory.ini', 'site.yml']) assert.ok(S.inventory[name]?.content.length > 20, name);
-  assert.ok(!Object.values(S.inventory).some(({ path }) => /\.ssh|logs\//.test(path)));
+  const files = inventory(S);
+  for (const name of ['krypta.service', 'krypta.conf', 'deploy.sh', 'inventory.ini', 'site.yml']) assert.ok(files.find((file) => file.name === name)?.content.length > 20, name);
+  assert.ok(!files.some(({ path }) => /\.ssh|logs\//.test(path)));
 });
 
 test('strom: 26 témat v 9 větvích, 14 k odemčení, každé se zdrojem', () => {

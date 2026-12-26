@@ -3,6 +3,7 @@ import { parse, ParseError } from './parse.js';
 import * as vfs from './fs.js';
 import { COMMANDS, INSTEAD, LATER } from './commands.js';
 import { startApp } from './services.js';
+import { syncZone } from './net.js';
 
 const STEP_LIMIT = 4000;
 const DEPTH_LIMIT = 50;
@@ -25,7 +26,8 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, v
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
     emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin: null, mode: null,
     options: { e: false, u: false, x: false, pipefail: false },
-    budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0 },
+    // Společné pro celý řádek hráče: limity a skripty, které z něj na notebooku běžely.
+    budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0, scripts: [] },
     get H() { return S.hosts[this.host]; },
     get fs() { return S.hosts[this.host].fs; },
     out(text) {
@@ -34,6 +36,7 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, v
     },
     err(text) { this.emit('err', text); },
     path(text) { return vfs.resolve(this.cwd, text, this.home); },
+    read(text) { return vfs.read(this.fs, this.path(text), this.user); },
   };
 }
 
@@ -60,7 +63,8 @@ function braces(text) {
   let values;
   if (range) {
     const [from, to] = [Number(range[1]), Number(range[2])];
-    if (Math.abs(to - from) > 500) return [text];
+    // Za hranicí přesných celých čísel by přičtení jedničky nic nezměnilo a smyčka by neskončila.
+    if (![from, to].every(Number.isSafeInteger) || Math.abs(to - from) > 500) return [text];
     const padded = /^-?0\d/.test(range[1]) || /^-?0\d/.test(range[2]);
     const width = padded ? Math.max(range[1].length, range[2].length) : 0;
     values = [];
@@ -197,8 +201,9 @@ export function runText(ctx, text) {
   } catch (error) {
     if (!(error instanceof ParseError)) throw error;
     ctx.err(`${ctx.name}: ${error.message}\n`);
-    return 2;
+    return (ctx.last = 2);
   }
+  if (!tree.length) return ctx.last; // prázdný řádek a komentář návratový kód nemění
   // Skript, který volá sám sebe: hloubka se utne dřív, než dojde zásobník prohlížeči.
   if (ctx.budget.depth >= DEPTH_LIMIT) ctx.budget.left = 0;
   ctx.budget.depth += 1;
@@ -207,9 +212,9 @@ export function runText(ctx, text) {
   } catch (error) {
     if (error instanceof ParseError) {
       ctx.err(`${ctx.name}: ${error.message}\n`);
-      return 2;
+      return (ctx.last = 2);
     }
-    if (error instanceof Exit) return error.code;
+    if (error instanceof Exit) return (ctx.last = error.code);
     throw error;
   } finally {
     ctx.budget.depth -= 1;
@@ -281,7 +286,9 @@ function runCommand(ctx, node, background, guarded) {
     if (runList(ctx, node.test, true) === 0) return runList(ctx, node.yes, guarded);
     return node.no ? runList(ctx, node.no, guarded) : 0;
   }
-  return runSimple(ctx, node, background);
+  const code = runSimple(ctx, node, background);
+  syncZone(ctx.S, (text) => ctx.err(text));
+  return code;
 }
 
 function runSimple(ctx, node, background) {
@@ -320,7 +327,6 @@ function runSimple(ctx, node, background) {
     if (file?.path && file.key === key && file.path !== '/dev/null') {
       try {
         vfs.write(ctx.fs, file.path, collected[key], ctx.user, { append: true });
-        remember(ctx, file.path);
       } catch (error) {
         if (!(error instanceof vfs.FsError)) throw error;
         ctx.err(`bash: ${file.path}: ${error.message}\n`);
@@ -342,7 +348,7 @@ function openRedirect(ctx, run, files, op, path) {
   }
   try {
     if (op === '<') {
-      run.stdin = vfs.read(ctx.fs, path, ctx.user);
+      run.stdin = ctx.read(path);
       return;
     }
     // Soubor vznikne nebo se vyprázdní hned, ještě než příkaz poběží.
@@ -358,16 +364,8 @@ function openRedirect(ctx, run, files, op, path) {
   else files.out = { path, key: 'out' };
 }
 
-/** Soubory, které hráč sám napsal, zůstávají v inventáři napořád. */
-export function remember(ctx, path) {
-  const node = ctx.fs[path];
-  if (!node || node.t !== 'f' || node.size !== undefined) return;
-  if (path.includes('/.ssh/') || path.includes('/logs/') || path.startsWith('/tmp/') || node.c.length < 12) return;
-  if (path.startsWith('/home/dev/krypta-server/') || /\/(README|CHANGELOG)\.md$|\/VERSION$/.test(path)) return;
-  ctx.S.inventory[vfs.base(path)] = { path, host: ctx.host, content: node.c };
-}
-
 export function execute(ctx, words, background = false) {
+  if (!words.length) return 0;
   const [name, ...args] = words;
   const run = background ? derive(ctx, { background: true, tty: false }) : ctx;
   let code;
@@ -386,21 +384,45 @@ export function execute(ctx, words, background = false) {
   return background ? 0 : code;
 }
 
+/** Příkaz mimo řádek hráče, třeba noční playbook. Vyčerpaný limit znamená jen nenulový návratový kód. */
+export function runWords(ctx, words) {
+  try {
+    return execute(ctx, words);
+  } catch (error) {
+    if (error instanceof Exit) return error.code;
+    throw error;
+  }
+}
+
 export function executeFile(ctx, name, args) {
-  const path = ctx.path(name);
-  const node = ctx.fs[path];
-  if (!node) {
-    ctx.err(`${ctx.name}: ${name}: No such file or directory\n`);
-    return 127;
-  }
-  if (node.t === 'd') {
-    ctx.err(`${ctx.name}: ${name}: Is a directory\n`);
-    return 126;
-  }
-  if (!(node.m & 0o111) || !vfs.can(node, ctx.user === 'root' ? node.o : ctx.user, 1)) {
-    ctx.err(`${ctx.name}: ${name}: Permission denied\n`);
-    return 126;
-  }
+  const refuse = (code, reason) => {
+    ctx.err(`${ctx.name}: ${name}: ${reason}\n`);
+    return code;
+  };
+  const { node, problem } = look(ctx, name);
+  if (!node) return refuse(problem === 'Permission denied' ? 126 : 127, problem);
+  if (node.t === 'd') return refuse(126, 'Is a directory');
+  // Rootovi stačí, když smí soubor spustit aspoň někdo. Skript musí jít i přečíst, protože ho čte bash.
+  const runs = node.m & 0o111 && vfs.can(node, ctx.user === 'root' ? node.o : ctx.user, 1);
+  if (!runs || (!node.bin && !vfs.can(node, ctx.user, 4))) return refuse(126, 'Permission denied');
   if (node.bin === 'krypta') return startApp(ctx, args);
-  return runScript(ctx, node.c, name, args);
+  return runFile(ctx, name, args);
+}
+
+/** Uzel pro příkazy, které si chybu vypisují samy: { node }, nebo { problem: proč ne }. */
+export function look(ctx, text) {
+  try {
+    const node = vfs.at(ctx.fs, ctx.path(text), ctx.user);
+    return node ? { node } : { problem: 'No such file or directory' };
+  } catch (error) {
+    if (!(error instanceof vfs.FsError)) throw error;
+    return { problem: error.message };
+  }
+}
+
+/** Spustí skript ze souboru. Skripty z notebooku si zapíše, aby hra poznala ten nasazovací. */
+export function runFile(ctx, name, args, options = '') {
+  const path = ctx.path(name);
+  if (ctx.host === 'notebook') ctx.budget.scripts.push({ cwd: ctx.cwd, cmd: ['bash', path, ...args], env: { ...ctx.env } });
+  return runScript(ctx, options + vfs.read(ctx.fs, path, ctx.user), name, args);
 }

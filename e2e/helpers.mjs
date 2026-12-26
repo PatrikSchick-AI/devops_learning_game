@@ -42,12 +42,6 @@ export async function type(page, text) {
 /** Provede akci z řešení jen klávesnicí. */
 export async function perform(page, action) {
   if (action.keys) return page.keyboard.press('Control+c');
-  if (action.pick) {
-    const choice = page.locator(`[data-key="pick-${action.pick}"]`);
-    await choice.focus();
-    await page.keyboard.press('Enter');
-    return page.locator('#term-input').focus();
-  }
   await type(page, action.cmd ?? action.say);
   if (!action.edit) return undefined;
   const editor = page.getByRole('dialog', { name: action.edit });

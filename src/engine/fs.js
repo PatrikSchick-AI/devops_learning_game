@@ -47,30 +47,50 @@ export function can(node, user, bit) {
 export const sizeOf = (node) =>
   node.t === 'd' ? 4096 : node.size ?? new TextEncoder().encode(node.c).length;
 
+/** Uzel na cestě. K souboru se uživatel dostane, jen když smí projít každou nadřazenou složkou. */
+export function at(fs, path, user) {
+  for (let up = path; up !== '/';) {
+    up = parent(up);
+    if (fs[up]?.t === 'd' && !can(fs[up], user, 1)) throw new FsError('Permission denied');
+  }
+  return fs[path];
+}
+
+/** Složka i s podsložkami. Kam uživatel nesmí nahlédnout, to v `found` chybí a složka je v `denied`. */
+export function walk(fs, path, user) {
+  const all = subtree(fs, path);
+  const closed = all.filter((key) => fs[key].t === 'd' && !(can(fs[key], user, 4) && can(fs[key], user, 1)));
+  const inside = (key) => closed.some((up) => key !== up && key.startsWith(prefix(up)));
+  return { found: all.filter((key) => !inside(key)), denied: closed.filter((key) => !inside(key)) };
+}
+
 function writableParent(fs, path, user) {
+  at(fs, path, user);
   const up = fs[parent(path)];
   if (!up || up.t !== 'd') throw new FsError('No such file or directory');
   if (!can(up, user, 2)) throw new FsError('Permission denied');
 }
 
 export function read(fs, path, user) {
-  const node = fs[path];
+  const node = at(fs, path, user);
   if (!node) throw new FsError('No such file or directory');
   if (node.t === 'd') throw new FsError('Is a directory');
   if (!can(node, user, 4)) throw new FsError('Permission denied');
   return node.c;
 }
 
+/** Zápis hráče. Značka `mine` pozná jeho soubory pro inventář. */
 export function write(fs, path, content, user, { append = false, mode = 0o644 } = {}) {
-  const node = fs[path];
+  const node = at(fs, path, user);
   if (node?.t === 'd') throw new FsError('Is a directory');
   if (content.length + (append && node ? node.c.length : 0) > TEXT_LIMIT) throw new FsError('File too large');
   if (!node) {
     writableParent(fs, path, user);
-    fs[path] = file(content, user, mode);
+    fs[path] = file(content, user, mode, { mine: true });
     return fs[path];
   }
   if (!can(node, user, 2)) throw new FsError('Permission denied');
+  node.mine = true;
   node.c = append ? node.c + content : content;
   // Soubor s předstíranou velikostí (log): přepsání ho vyprázdní, přidání řádku na ní nic nezmění.
   if (!append && node.size !== undefined) node.size = content.length;
@@ -91,7 +111,11 @@ export function remove(fs, path, user) {
   if (!fs[path]) throw new FsError('No such file or directory');
   if (path === '/') throw new FsError('Permission denied');
   writableParent(fs, path, user);
-  for (const key of subtree(fs, path)) delete fs[key];
+  const keys = subtree(fs, path);
+  // Obsah složky smí smazat jen ten, kdo do ní smí psát, i když je složka sama v jeho domovské.
+  const locked = keys.some((key) => fs[key].t === 'd' && !(can(fs[key], user, 2) && can(fs[key], user, 1)) && children(fs, key).length);
+  if (locked) throw new FsError('Permission denied');
+  for (const key of keys) delete fs[key];
 }
 
 export function copy(fs, from, to, user, targetFs = fs) {
@@ -99,6 +123,7 @@ export function copy(fs, from, to, user, targetFs = fs) {
     const node = fs[key];
     const target = to + key.slice(from.length);
     if (node.t === 'd') {
+      if (!can(node, user, 4)) throw new FsError('Permission denied');
       if (!targetFs[target]) mkdir(targetFs, target, user);
     } else {
       const made = write(targetFs, target, read(fs, key, user), user);
@@ -127,6 +152,9 @@ export function modeText(node) {
   });
   return (node.t === 'd' ? 'd' : '-') + bits.join('');
 }
+
+/** Složky, bez kterých by se simulovaný stroj rozpadl. Mazat ani přesouvat je nejde ani se sudo. */
+export const essential = (path) => path === '/' || parent(path) === '/' || parent(path) === '/home';
 
 /** Práva po `chmod výraz`, nebo null, když výraz nedává smysl. */
 export function chmodMode(mode, text) {

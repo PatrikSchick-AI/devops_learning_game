@@ -1,45 +1,44 @@
 import { readFile } from 'node:fs/promises';
 import { finish, startOf, reach } from '../test/helpers.mjs';
+import { inventory } from '../src/engine/world.js';
 import { MISSIONS } from '../src/content/missions.js';
 import { expect, game, openWith, perform, playMission, state, test, type } from './helpers.mjs';
 
 const tab = (page, name) => page.getByRole('navigation', { name: 'Části hry' }).getByRole('button', { name }).click();
 
-test('celá první část jde dohrát klávesnicí: pět misí, dvě noci, strom, inventář', async ({ page }) => {
+test('celá první část jde dohrát jen psaním do terminálu: pět misí, dvě noci, strom, inventář', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('tím míň děláš');
   await expect(page.getByRole('button', { name: 'Jdu spát' })).toBeDisabled();
-  for (let i = 0; i < 12; i += 1) {
-    await page.keyboard.press('Tab');
-    if (await page.getByRole('button', { name: 'Začít' }).evaluate((node) => node === document.activeElement)) break;
-  }
-  await page.keyboard.press('Enter');
-  await playMission(page);
-
-  // První noc bez automatizace.
-  await page.getByRole('button', { name: 'Nejdřív spát' }).press('Enter');
+  const input = page.locator('#term-input');
   const report = page.getByRole('dialog', { name: 'Dobré ráno' });
-  await expect(report).toContainText('Notebook usnul, SSH spojení spadlo');
-  await expect(report.getByRole('row', { name: /Nutné ruční zásahy/ })).not.toContainText(/zásahy\s*0/);
-  await expect(report).toContainText('mise 02');
-  await page.keyboard.press('Enter');
-  await expect(report).toBeHidden();
-
-  for (const mission of MISSIONS.slice(1)) {
-    await page.locator('[data-key="next"]').press('Enter');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(mission.title);
-    await expect(page.getByRole('button', { name: 'Jdu na to' })).toBeFocused();
-    await page.keyboard.press('Enter');
+  for (const mission of MISSIONS) {
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(mission.id === 'm1' ? /tím míň děláš/ : mission.title);
+    await expect(page.getByText('Misi spustíš příkazem start.')).toBeVisible();
+    await type(page, 'start');
     await playMission(page);
     await expect(page.getByRole('region', { name: 'Mise' }).getByRole('heading', { name: mission.title })).toBeVisible();
+    if (mission.id === 'm1') {
+      // První noc bez automatizace. Hra ještě drží terminál a příkazy hry přesto berou.
+      await type(page, 'spat');
+      await expect(report).toContainText('Notebook usnul, SSH spojení spadlo');
+      await expect(report.getByRole('row', { name: /Nutné ruční zásahy/ })).not.toContainText(/zásahy\s*0/);
+      await expect(report).toContainText('mise 02');
+      await page.keyboard.press('Enter');
+      await expect(report).toBeHidden();
+      await expect(input).toBeFocused();
+    }
+    if (mission.id !== 'boss') await type(page, 'dalsi');
   }
 
   // Poslední noc se všemi poruchami.
-  await page.getByRole('button', { name: 'Nejdřív spát' }).press('Enter');
+  await type(page, 'spat');
   await expect(report.getByRole('row', { name: 'Nutné ruční zásahy 0' })).toBeVisible();
   await expect(report.getByRole('row', { name: 'Dostupnost 100 %' })).toBeVisible();
   await expect(report).toContainText('Udělal jsem sám sebe zbytečným');
   await page.keyboard.press('Enter');
+  await type(page, 'dalsi');
+  await expect(page.getByRole('heading', { name: 'Už tě nepotřebují' })).toBeVisible();
 
   await tab(page, 'Strom');
   await expect(page.getByText('Odemčeno 14 z 26.')).toBeVisible();
@@ -49,14 +48,38 @@ test('celá první část jde dohrát klávesnicí: pět misí, dvě noci, strom
   await expect(page.getByRole('img', { name: '3 ze 3 hvězd' })).toHaveCount(5);
 
   await tab(page, 'Inventář');
-  const saved = (await state(page)).inventory;
+  const saved = inventory(await state(page));
   for (const name of ['krypta.service', 'krypta.conf', 'deploy.sh', 'inventory.ini', 'site.yml']) {
+    const { host, path, content } = saved.find((item) => item.name === name);
     const waiting = page.waitForEvent('download');
-    await page.getByRole('button', { name: `Stáhnout ${name}`, exact: true }).click();
+    await page.getByRole('button', { name: `Stáhnout ${name} (${host}:${path})`, exact: true }).click();
     const file = await waiting;
     expect(file.suggestedFilename()).toBe(name);
-    expect(await readFile(await file.path(), 'utf8')).toBe(saved[name].content);
+    expect(await readFile(await file.path(), 'utf8')).toBe(content);
   }
+});
+
+test('tlačítka dělají totéž co příkazy a jdou ovládat klávesnicí', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#term-input')).toBeFocused();
+  const begin = page.getByRole('button', { name: 'Začít' });
+  for (let i = 0; i < 12 && !await begin.evaluate((node) => node === document.activeElement); i += 1) await page.keyboard.press('Shift+Tab');
+  await expect(begin).toBeFocused();
+  await page.keyboard.press('Enter');
+  await playMission(page);
+  await page.getByRole('button', { name: 'Nejdřív spát' }).press('Enter');
+  const report = page.getByRole('dialog', { name: 'Dobré ráno' });
+  await expect(report).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(report).toBeHidden();
+  await page.locator('[data-key="next"]').press('Enter');
+  await expect(page.getByRole('button', { name: 'Jdu na to' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#term-input')).toBeFocused();
+
+  await openWith(page, reach(startOf('m3'), 'choose'));
+  await page.getByRole('button', { name: /^4\. Koupit druhý server/ }).press('Enter');
+  await expect(page.locator('.step.now h3')).toHaveText(MISSIONS[2].steps[2].title);
 });
 
 test('postup přežije obnovení stránky, misi i celou hru jde začít znovu', async ({ page }) => {
@@ -103,6 +126,50 @@ test('druhé okno převezme postup a nepřepíše ho starým stavem', async ({ p
   await other.reload();
   await type(other, 'ls');
   await expect(other.getByRole('log', { name: 'Výstup terminálu' })).toContainText('apps/');
+});
+
+test('inventář ukáže i krátké soubory, stejná jména zvlášť a vždy poslední podobu', async ({ page }) => {
+  await openWith(page, startOf('m1'));
+  await type(page, 'mkdir a b; echo ahoj > a/x; echo 123456789012 > b/x; echo oprava > b/x');
+  await tab(page, 'Inventář');
+  const items = page.locator('.inventory > li');
+  await expect(items).toHaveCount(2);
+  for (const [path, content] of [['a/x', 'ahoj'], ['b/x', 'oprava']]) {
+    const item = items.filter({ hasText: `notebook:/home/dev/${path}` });
+    await item.locator('summary').click();
+    await expect(item.locator('pre')).toHaveText(`${content}\n`);
+  }
+});
+
+test('druhé okno nezahodí rozepsaný soubor a neuložený text hlídá i zavření stránky', async ({ page, context }) => {
+  await openWith(page, startOf('m1'));
+  const other = await context.newPage();
+  await other.goto('/');
+  await type(page, 'nano plan.txt');
+  const editor = page.getByRole('dialog', { name: '/home/dev/plan.txt' });
+  await page.keyboard.type('první věta');
+
+  await type(other, 'pwd');
+  await expect(page.locator('.term-log')).toContainText('/home/dev');
+  await expect(editor.getByRole('textbox')).toHaveValue('první věta');
+  await page.keyboard.press('Control+s');
+  await expect(editor.getByRole('status')).toHaveText('Uloženo.');
+  await expect.poll(async () => (await state(other)).hosts.notebook.fs['/home/dev/plan.txt']?.c).toBe('první věta\n');
+
+  // Druhé okno přepíše ten samý soubor: nezměněný text se obnoví, rozepsaný zůstane s varováním.
+  await type(other, 'echo druhá > plan.txt');
+  await expect(editor.getByRole('textbox')).toHaveValue('druhá\n');
+  await page.keyboard.type('X');
+  await type(other, 'echo třetí > plan.txt');
+  await expect(editor.getByRole('status')).toContainText('Soubor mezitím změnilo druhé okno');
+  await expect(editor.getByRole('textbox')).toHaveValue(/X/);
+
+  const asked = page.waitForEvent('dialog');
+  const leaving = page.reload();
+  const dialog = await asked;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.accept();
+  await leaving;
 });
 
 test('nápověda má pět stupňů, řešení se do terminálu vloží, ale nespustí', async ({ page }) => {
@@ -197,6 +264,14 @@ for (const width of [390, 768, 1024, 1440]) {
         });
         expect(found, `${name}, ${place}`).toEqual({ over: 0, out: [], small: [] });
       }
+      if (S.stage !== 'intro') continue;
+      // Úvod mise: text i terminál mají rozumnou šířku, vedle sebe jen když se tam opravdu vejdou.
+      await tab(page, 'Provoz');
+      const text = await page.locator('.briefing').boundingBox();
+      const terminal = await page.getByRole('region', { name: 'Terminál' }).boundingBox();
+      expect(text.width).toBeGreaterThan(Math.min(600, width * 0.8));
+      expect(terminal.width).toBeGreaterThan(Math.min(390, width * 0.8));
+      expect(width > 1240 ? terminal.x : terminal.y).toBeGreaterThanOrEqual(width > 1240 ? text.x + text.width : text.y + text.height);
     }
   });
 }

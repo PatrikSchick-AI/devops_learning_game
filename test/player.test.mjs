@@ -1,0 +1,434 @@
+// Co všechno může hráč napsat jinak než vzorové řešení. Každý test je jedna chyba, která se už jednou stala.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as game from '../src/engine/game.js';
+import * as world from '../src/engine/world.js';
+import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
+
+const step = (S) => game.currentStep(S)?.id;
+const editOf = (S) => game.currentStep(S).solution(S).find((action) => action.edit);
+const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
+const last = (S) => S.shell[0].last;
+
+// ---------------------------------------------------------------- ovládání z terminálu
+
+test('misi spustí start, další otevře dalsi, noc pustí spat', () => {
+  const S = game.newGame(1);
+  assert.match(output(S, 'dalsi'), /start/);
+  assert.match(output(S, 'spat'), /až po první misi/);
+  game.run(S, 'start');
+  assert.equal(S.stage, 'run');
+  assert.match(output(S, 'start'), /už běží/);
+  assert.match(output(S, 'dalsi'), /Nejdřív dodělej/);
+  assert.match(output(S, 'vyber 1'), /není z čeho/);
+  finish(S, 'm1');
+  assert.equal(S.mode.type, 'app', 'hra drží terminál a příkazy hry přesto fungují');
+  assert.equal(output(S, 'pwd'), '', 'příkaz pro shell by teď nikdo nepřečetl');
+  assert.equal(game.run(S, 'spat')[0].type, 'night');
+  game.run(S, 'dalsi');
+  assert.deepEqual([S.mission, S.stage], ['m2', 'intro']);
+});
+
+test('mise 03: možnosti ukáže a koupí příkaz vyber', () => {
+  const shop = reach(startOf('m3'), 'choose');
+  assert.match(output(shop, 'vyber'), /4 {2}.*\$/);
+  assert.match(output(shop, 'vyber 9'), /tu není/);
+  const { money } = shop;
+  shop.money = 0;
+  assert.match(output(shop, 'vyber 4'), /nemáš/);
+  assert.equal(step(shop), 'choose');
+  shop.money = money;
+  output(shop, 'vyber 4');
+  assert.equal(step(shop), 'second');
+  assert.equal(shop.money, money - 30);
+});
+
+test('dalsi, spat ani vyber nejdou schovat do řetězu příkazů, který selhal', () => {
+  const S = game.newGame(1);
+  output(S, 'false && start');
+  assert.equal(S.stage, 'intro');
+  output(S, 'echo start');
+  assert.equal(S.stage, 'intro');
+});
+
+// ---------------------------------------------------------------- co krok uzná a co ne
+
+test('mise 01: odmítnuté SSH není přihlášení', () => {
+  const S = startOf('m1');
+  output(S, 'for i in 1; do ssh -o StrictHostKeyChecking=accept-new vps-01; done');
+  assert.equal(last(S), 255);
+  assert.equal(step(S), 'login');
+  output(S, 'ssh vps-01 uptime');
+  assert.equal(step(S), 'login', 'jeden příkaz přes SSH ještě neznamená být přihlášený');
+});
+
+test('mise 02: neexistující operace systemctl nic nezjistila', () => {
+  const S = startOf('m2');
+  output(S, 'ssh vps-01 systemctl blbost');
+  assert.equal(step(S), 'look');
+  output(S, 'ssh vps-01 "ps aux"');
+  assert.equal(step(S), 'why');
+});
+
+test('mise 02: příčinu pádu ukáže jen skutečný log, ne vypsané slovo', () => {
+  const S = reach(startOf('m2'), 'why');
+  output(S, 'echo FATAL; echo "java.lang.OutOfMemoryError"');
+  assert.equal(step(S), 'why');
+  assert.equal(S.skills['logs-and-metrics'], undefined);
+  output(S, 'tail -n 3 ~/apps/server/logs/server.log');
+  assert.equal(step(S), 'service');
+});
+
+test('mise 03: na nesmyslné adrese hra nenaslouchá', () => {
+  const S = reach(startOf('m3'), 'second');
+  run(S, 'exit', 'ssh -o StrictHostKeyChecking=accept-new vps-02');
+  output(S, 'echo bind=nesmysl > apps/server/config.ini; sudo systemctl restart krypta');
+  assert.equal(step(S), 'second');
+  output(S, 'echo bind=0.0.0.0 > apps/server/config.ini; sudo systemctl restart krypta');
+  assert.equal(step(S), 'balancer');
+});
+
+test('mise 03: zónu jde změnit jakkoliv, třeba přesměrováním', () => {
+  const S = reach(startOf('m3'), 'dns');
+  output(S, 'exit');
+  const said = output(S, 'echo "play IN A 203.0.113.5" > dns/krypta.example.zone');
+  assert.match(said, /zóna .* je zveřejněná/, 'hra řekne, že změna vyšla ven');
+  assert.equal(output(S, 'dig +short @ns1.krypta.example play.krypta.example').trim(), '203.0.113.5');
+  output(S, 'sleep 300');
+  assert.equal(S.steps['m3.dns'], true);
+});
+
+test('mise 04: vydat se dá jen verze 1.1 i se seznamem změn', () => {
+  const S = startOf('m4');
+  run(S, 'cd krypta-server', 'echo 1.0.1 > VERSION', 'git add VERSION', 'git commit -m x', 'git push');
+  assert.equal(step(S), 'release');
+  assert.match(game.currentStep(S).nudge(S), /1\.0\.1/);
+  run(S, 'echo 1.1 > VERSION', 'git add VERSION', 'git commit -m x', 'git push');
+  assert.equal(step(S), 'release');
+  assert.match(game.currentStep(S).nudge(S), /CHANGELOG/);
+  solve(S);
+  assert.equal(step(S), 'manual');
+});
+
+test('mise 04: nasazovací skript platí, ať ho hráč pustí jakkoliv, a prázdný neplatí', () => {
+  for (const start of ['bash $HOME/deploy.sh', 'chmod +x deploy.sh && ./deploy.sh', 'cd / && sh ~/deploy.sh', 'F=~/deploy.sh; bash "$F"']) {
+    const S = reach(startOf('m4'), 'script');
+    output(S, 'cd');
+    act(S, editOf(S));
+    output(S, start);
+    assert.equal(step(S), 'inventory', start);
+  }
+  const S = reach(startOf('m4'), 'script');
+  output(S, 'cd');
+  act(S, editOf(S));
+  run(S, 'mv deploy.sh pravy.sh', 'echo "echo hotovo" > nic.sh', 'bash nic.sh');
+  assert.equal(step(S), 'script');
+  output(S, 'for h in 04 05 06 07 08 09 10; do ssh -o StrictHostKeyChecking=accept-new vps-$h "cd apps/server && git pull && sudo systemctl restart krypta"; done');
+  output(S, 'bash nic.sh');
+  assert.equal(step(S), 'script', 'servery jsou nové, ale nic.sh to neumí');
+  output(S, 'bash pravy.sh');
+  assert.equal(step(S), 'inventory');
+});
+
+test('mise 04: load balancer nenahradí chybějící herní server', () => {
+  const S = reach(startOf('m4'), 'inventory');
+  output(S, 'echo vps-[01:09] > i; echo lb-01 >> i; ansible all -i i -m ping');
+  assert.equal(step(S), 'inventory');
+  assert.match(game.currentStep(S).nudge(S), /vps-10/);
+  output(S, 'echo vps-10 >> i; ansible all -i i -m ping');
+  assert.equal(step(S), 'playbook');
+});
+
+test('mise 04: druhý běh musí být ten samý playbook, prázdný nestačí', () => {
+  const S = reach(startOf('m4'), 'again');
+  output(S, 'echo "- hosts: all" > nic.yml; ansible-playbook -i inventory.ini nic.yml');
+  output(S, 'ansible-playbook -i inventory.ini nic.yml');
+  assert.equal(step(S), 'again');
+  assert.equal(S.skills.automation, undefined);
+  solve(S);
+  assert.equal(S.stage, 'done');
+  assert.match(S.facts.nightly.cmd.at(-1), /site\.yml/);
+  assert.equal(game.goToSleep(S).report.events.find(({ by }) => by === 'Ansible')?.ok, true);
+});
+
+test('mise 04: playbook, který servery jen teď spravil, ale příště je nespraví, neplatí', () => {
+  const S = reach(startOf('m4'), 'playbook');
+  // Jednorázová oprava z terminálu a k ní playbook, který jen zkontroluje verzi 1.2.
+  const [, unit] = Object.entries(S.hosts['vps-01'].fs).find(([path]) => path === '/etc/systemd/system/krypta.service');
+  assert.ok(unit);
+  run(S, 'cd ~/ansible', 'scp vps-01:/etc/systemd/system/krypta.service .');
+  output(S, 'ansible all -i inventory.ini -b -m copy -a "src=krypta.service dest=/etc/systemd/system/krypta.service"');
+  output(S, 'ansible all -i inventory.ini -a "git -C /home/deploy/apps/server pull"');
+  output(S, 'ansible all -i inventory.ini -b -m systemd -a "name=krypta state=restarted enabled=true daemon_reload=true"');
+  output(S, 'echo "- {hosts: all, tasks: [{ansible.builtin.ping: }]}" > ping.yml; ansible-playbook -i inventory.ini ping.yml');
+  assert.equal(step(S), 'playbook');
+  assert.match(game.currentStep(S).nudge(S), /neudrží/);
+  solve(S);
+  assert.equal(step(S), 'again');
+});
+
+test('boss: log na zdravém serveru nic neříká o vps-03', () => {
+  const S = startOf('boss');
+  output(S, 'ssh vps-01 ls -lh apps/server/logs');
+  assert.equal(step(S), 'find');
+  output(S, 'ssh vps-03 df -h');
+  assert.equal(step(S), 'eater');
+  output(S, 'ssh vps-03 ls -lh apps/server/logs');
+  assert.equal(step(S), 'free');
+});
+
+test('boss: slovo HUP v postrotate log neuvolní, skutečný restart ano', () => {
+  const rule = (script) => `echo -e "/home/deploy/apps/server/logs/*.log {\\ndaily\\nrotate 7\\ncompress\\npostrotate\\n${script}\\nendscript\\n}" | sudo tee /etc/logrotate.d/hra`;
+  const S = reach(startOf('boss'), 'rotate');
+  output(S, rule('echo HUP'));
+  assert.equal(step(S), 'rotate');
+  assert.match(game.currentStep(S).nudge(S), /postrotate/);
+  output(S, rule('systemctl restart krypta'));
+  assert.equal(step(S), 'fleet');
+});
+
+test('boss: hvězda Funguje čeká, až nikdo nestojí ve frontě', () => {
+  const S = reach(startOf('boss'), 'free');
+  run(S, 'exit', 'ansible all -i inventory.ini -b -m systemd -a "name=krypta state=stopped"', 'ssh vps-03 truncate -s 0 apps/server/logs/server.log', 'ssh vps-03 sudo systemctl start krypta');
+  assert.ok(world.traffic(S).queue > 0);
+  assert.equal(S.stars.boss.got[0], false);
+  output(S, 'ansible all -i inventory.ini -b -m systemd -a "name=krypta state=started"');
+  assert.equal(S.stars.boss.got[0], true);
+});
+
+test('uložený soubor splní krok i po obnovení stránky', () => {
+  const S = reach(startOf('boss'), 'rotate');
+  const action = editOf(S);
+  game.run(S, action.cmd);
+  assert.equal(game.saveFile(S, action.text), null);
+  const back = game.restore(game.serialize(S));
+  assert.equal(back.mode, null);
+  assert.equal(step(back), 'fleet');
+});
+
+// ---------------------------------------------------------------- vzorové řešení z jiného platného stavu
+
+test('řešení playbooku funguje i bez složky ~/ansible', () => {
+  const S = reach(startOf('m4'), 'inventory');
+  output(S, 'echo vps-[01:10] > ~/hosts; ansible all -i ~/hosts -m ping');
+  assert.equal(step(S), 'playbook');
+  solve(S);
+  assert.equal(step(S), 'again');
+  finish(S, 'boss');
+});
+
+test('řešení bosse najde pravidlo logrotate pod jiným jménem i nečitelné pro ostatní', () => {
+  for (const mode of ['644', '600']) {
+    const S = reach(startOf('boss'), 'rotate');
+    const action = editOf(S);
+    act(S, { ...action, cmd: action.cmd.replace('krypta', 'hra') });
+    assert.equal(step(S), 'fleet');
+    output(S, `sudo chmod ${mode} /etc/logrotate.d/hra`);
+    solve(S);
+    assert.equal(S.stage, 'done', mode);
+  }
+});
+
+test('řešení dovede hráče dál i z odbočky, kterou si sám udělal', () => {
+  const unit = '/etc/systemd/system/krypta.service';
+  const detours = [
+    ['m1', 'start', 'cd /tmp; sudo chown -R root ~/server'],
+    ['m2', 'verify', 'sudo systemctl stop krypta'],
+    ['m3', 'load', 'ssh vps-01 sudo systemctl disable --now krypta'],
+    ['m3', 'balancer', 'exit; ssh lb-01 "echo chyba | sudo tee /etc/nginx/conf.d/a.conf"; ssh lb-01 sudo systemctl restart nginx'],
+    ['m3', 'balancer', `exit; ssh vps-01 sudo systemctl stop krypta; ssh vps-01 sudo rm ${unit}`],
+    ['m3', 'ttl', 'ssh lb-01 sudo rm /etc/nginx/conf.d/krypta.conf; ssh lb-01 sudo systemctl reload nginx'],
+    ['m4', 'release', 'rm -rf ~/krypta-server'],
+    ['m4', 'manual', 'ssh vps-01 sudo chown -R root apps/server; ssh vps-01 "echo 9 | sudo tee apps/server/VERSION"'],
+    ['m4', 'inventory', 'sudo mkdir ~/ansible'],
+    ['m4', 'playbook', 'ssh vps-08 "echo bind=127.0.0.1 > apps/server/config.ini"; ssh vps-08 sudo systemctl restart krypta'],
+    ['m4', 'playbook', `ssh vps-01 sudo rm ${unit}; ssh vps-05 "echo x >> apps/server/start.sh"`],
+    ['m4', 'again', 'rm -rf ~/ansible'],
+    ['m4', 'again', 'ssh vps-08 "echo 9 > apps/server/VERSION"'],
+    ['boss', 'find', 'ssh vps-03 "rm apps/server/logs/server.log && sudo systemctl stop krypta"'],
+    ['boss', 'eater', 'ssh vps-03 rm -rf apps/server/logs'],
+    ['boss', 'free', 'rm ~/apps/server/logs/server.log'],
+    ['boss', 'free', 'echo bind=127.0.0.1 > ~/apps/server/config.ini; sudo systemctl restart krypta'],
+    ['boss', 'fleet', 'exit; ssh vps-05 sudo systemctl stop krypta'],
+    ['boss', 'fleet', 'echo vps-01 > ~/ansible/inventory.ini'],
+    ['boss', 'fleet', 'mv ~/ansible ~/playbooky'],
+    ['boss', 'fleet', 'echo x | sudo tee /etc/logrotate.d/krypta'],
+  ];
+  for (const [mission, id, line] of detours) {
+    const S = reach(startOf(mission), id);
+    if (S.mode?.type === 'app') game.interrupt(S);
+    game.run(S, line);
+    if (step(S) === id) solve(S);
+    assert.notEqual(step(S), id, `${mission}.${id} po: ${line}`);
+  }
+});
+
+// ---------------------------------------------------------------- soubory hráče
+
+test('mise 04: hra nesmaže soubory na load balanceru, rozbitou konfiguraci jen odloží', () => {
+  const S = reach(startOf('m3'), 'dns');
+  output(S, 'echo poznamka | sudo tee /etc/nginx/conf.d/notes; echo chyba | sudo tee /etc/nginx/conf.d/x.conf');
+  finish(S, 'm3');
+  game.nextMission(S);
+  game.startMission(S);
+  const { fs } = S.hosts['lb-01'];
+  assert.equal(fs['/etc/nginx/conf.d/notes'].c.trim(), 'poznamka');
+  assert.equal(fs['/etc/nginx/conf.d/x.conf.zaloha'].c.trim(), 'chyba');
+  assert.ok(S.discord.some(({ text }) => text.includes('x.conf.zaloha')));
+  assert.equal(world.traffic(S).backends.length, 10);
+});
+
+test('mise 04: vlastní upstream se jen rozšíří a rozdělaná práce v ~/krypta-server zůstane', () => {
+  const S = startOf('m3');
+  output(S, `git clone https://git.example.com/krypta/server.git ~/krypta-server; echo moje > ~/krypta-server/napad.txt`);
+  reach(S, 'balancer');
+  for (const action of game.currentStep(S).solution(S)) act(S, action.edit ? { ...action, text: `# moje poznámka\n${action.text}` } : action);
+  finish(S, 'm3');
+  game.nextMission(S);
+  game.startMission(S);
+  const conf = S.hosts['lb-01'].fs['/etc/nginx/conf.d/krypta.conf'].c;
+  assert.match(conf, /^# moje poznámka/);
+  assert.equal(conf.match(/^\s*server 10\./gm).length, 10);
+  assert.equal(S.hosts.notebook.fs['/home/dev/krypta-server.zaloha/napad.txt'].c.trim(), 'moje');
+  finish(S, 'm4');
+});
+
+test('ansible --check nic nezmění ani u jednorázového příkazu', () => {
+  const S = startOf('boss');
+  output(S, 'ssh vps-01 "echo poznamka > muj.txt"');
+  assert.match(output(S, 'ansible vps-01 -i inventory.ini -m file -a "path=muj.txt state=absent" --check'), /CHANGED/);
+  assert.equal(output(S, 'ssh vps-01 cat muj.txt').trim(), 'poznamka');
+  output(S, 'ansible vps-01 -i inventory.ini -m file -a "path=muj.txt state=absent"');
+  assert.match(output(S, 'ssh vps-01 cat muj.txt'), /No such file/);
+});
+
+test('rmdir maže jen prázdné složky', () => {
+  const S = startOf('m1');
+  assert.match(output(S, 'echo důležité > notes; rmdir notes'), /Not a directory/);
+  assert.equal(last(S), 1);
+  assert.equal(output(S, 'cat notes').trim(), 'důležité');
+  assert.match(output(S, 'mkdir d; touch d/x; rmdir d'), /not empty/);
+  assert.equal(output(S, 'rm d/x; rmdir d; ls d 2>&1 | grep -c "No such"').trim(), '1');
+});
+
+test('git pull nepřepíše nesledovaný soubor', () => {
+  const S = startOf('m4');
+  output(S, 'ssh vps-01 "echo lokalni > apps/server/notes"');
+  run(S, 'cd krypta-server', 'echo vzdaleny > notes', 'git add .', 'git commit -m x', 'git push');
+  assert.match(output(S, 'ssh vps-01 git -C apps/server pull'), /untracked working tree files would be overwritten[\s\S]*notes/);
+  assert.notEqual(last(S), 0);
+  assert.equal(output(S, 'ssh vps-01 cat apps/server/notes').trim(), 'lokalni');
+});
+
+test('inventář má každý soubor zvlášť a vždycky v poslední podobě', () => {
+  const S = startOf('m1');
+  run(S, 'echo ahoj > a', 'echo 123456789012 > b', 'echo oprava > b', 'mkdir x y', 'echo prvni > x/s', 'echo druhy > y/s');
+  const files = Object.fromEntries(world.inventory(S).map(({ path, content }) => [path.replace('/home/dev/', ''), content.trim()]));
+  assert.deepEqual(files, { a: 'ahoj', b: 'oprava', 'x/s': 'prvni', 'y/s': 'druhy' });
+});
+
+// ---------------------------------------------------------------- práva
+
+test('git clone nezapíše tam, kam uživatel nesmí', () => {
+  const S = startOf('m2');
+  output(S, 'ssh vps-01');
+  assert.match(output(S, 'git clone https://git.example.com/krypta/server.git /etc/systemd/system'), /Permission denied|already exists and is not an empty/);
+  assert.match(output(S, 'cat /etc/systemd/system/VERSION'), /No such file/);
+  assert.match(output(S, 'git clone https://git.example.com/krypta/server.git /etc/hra'), /Permission denied/);
+});
+
+test('bash nespustí skript, který uživatel nesmí číst', () => {
+  const home = startOf('m1');
+  assert.match(output(home, 'echo echo pokus > n; chmod 600 n; sudo chown root n; bash n'), /Permission denied/);
+  assert.equal(last(home), 126);
+});
+
+test('soubor v zamčené složce nejde přečíst, i kdyby byl sám čitelný', () => {
+  const home = startOf('m1');
+  assert.match(output(home, 'echo ABC > a; sudo cp a /root/file; cat /root/file'), /Permission denied/);
+  assert.equal(output(home, 'sudo cat /root/file').trim(), 'ABC');
+});
+
+// ---------------------------------------------------------------- noc
+
+test('ranní report popisuje ráno, ne večer', () => {
+  const S = startOf('boss');
+  finish(S, 'boss');
+  output(S, 'ansible all -i inventory.ini -b -m systemd -a "name=krypta state=stopped"');
+  assert.equal(world.traffic(S).players, 0);
+  const { report } = game.goToSleep(S);
+  assert.equal(world.traffic(S).players, 4000);
+  assert.equal(report.manual, 0, 'ráno není co spravovat');
+  assert.ok(report.outages > 0, 'výpadek ale byl');
+  assert.match(report.events[0].text, /napravil/);
+  assert.ok(!report.events.some(({ text }) => text.includes('Ráno to pořád čekalo')));
+});
+
+test('logrotate dostane poděkování, jen když opravdu na serverech je', () => {
+  const S = startOf('boss');
+  finish(S, 'boss');
+  output(S, 'ansible all -i inventory.ini -b -m file -a "path=/etc/logrotate.d/krypta state=absent"');
+  const event = game.goToSleep(S).report.events.find(({ title }) => /log/i.test(title));
+  assert.equal(event.by, undefined);
+  assert.match(event.text, /vps-01.*vps-10/);
+});
+
+// ---------------------------------------------------------------- nástroje mluví pravdu
+
+test('git -C bere cesty ze složky, do které míří', () => {
+  const S = startOf('m4');
+  assert.equal(output(S, 'git -C krypta-server add VERSION'), '');
+  assert.equal(last(S), 0);
+  assert.match(output(S, 'git -C krypta-server status'), /Changes to be committed[\s\S]*VERSION/);
+});
+
+test('git diff --cached ukazuje to, co půjde do commitu', () => {
+  const S = startOf('m4');
+  const diff = output(S, 'cd krypta-server; git add VERSION; echo 1.2 > VERSION; git diff --cached');
+  assert.match(diff, /^\+1\.1$/m);
+  assert.doesNotMatch(diff, /1\.2/);
+  assert.match(output(S, 'git diff VERSION'), /^\+1\.2$/m);
+  run(S, 'git commit -m x', 'git push');
+  assert.equal(S.remote.commits.at(-1).files.VERSION.trim(), '1.1');
+});
+
+test('$? drží výsledek SSH odmítnutého po potvrzení klíče', () => {
+  const S = startOf('m1');
+  output(S, 'ssh root@vps-01');
+  game.answer(S, 'yes');
+  assert.equal(output(S, 'echo $?').trim(), '255');
+});
+
+test('$? po syntaktické chybě je 2', () => {
+  const S = startOf('m1');
+  output(S, 'true');
+  output(S, 'echo |');
+  assert.equal(output(S, 'echo $?').trim(), '2');
+});
+
+test('obří rozsah čísel terminál nezahltí', () => {
+  const S = startOf('m1');
+  const began = Date.now();
+  for (const line of ['echo {9007199254740992..9007199254740992}', 'echo {1..999999999999}', 'seq 9007199254740992 9007199254740993']) output(S, line);
+  assert.ok(Date.now() - began < 1000);
+});
+
+test('řetěz !! nenafoukne historii ani uložený postup', () => {
+  const S = startOf('m1');
+  output(S, 'echo ok');
+  for (let i = 0; i < 9; i += 1) output(S, '!! !! !! !!');
+  assert.ok(Math.max(...S.history.map((line) => line.length)) <= 4096);
+  assert.ok(game.serialize(S).length < 1.5e6);
+});
+
+test('špatný typ hodnoty v playbooku ohlásí Ansible, hra nespadne', () => {
+  const S = reach(startOf('m4'), 'playbook');
+  assert.match(output(S, 'echo "- {hosts: vps-01, tasks: [{copy: {content: abc, dest: 123}}]}" > t; ansible-playbook -i inventory.ini t'), /PLAY RECAP|ERROR/);
+  assert.match(output(S, 'echo "- {hosts: vps-01, tasks: [{copy: {content: abc, dest: [1]}}]}" > t; ansible-playbook -i inventory.ini t'), /ERROR|fatal/);
+});
+
+test('ExecStart=/usr/bin/env bez programu je chyba služby, hra nespadne', () => {
+  const unit = reach(startOf('m2'), 'service');
+  output(unit, 'echo -e "[Service]\\nExecStart=/usr/bin/env" | sudo tee /etc/systemd/system/test.service; sudo systemctl start test');
+  assert.match(output(unit, 'systemctl status test'), /inactive|failed/);
+});

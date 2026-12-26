@@ -18,6 +18,17 @@ Hra pak běží na <http://127.0.0.1:4173>. Obsazený port změníš přes `PORT
 
 Postup se ukládá do prohlížeče. Tlačítko „Znovu“ vrátí misi na začátek, nebo smaže celou hru.
 
+Celá hra jde dohrát jen psaním. Čtyři příkazy patří ke hře, ve skutečném Linuxu je nehledej:
+
+| Příkaz | Co udělá |
+|---|---|
+| `start` | zahájí misi |
+| `dalsi` | po dokončené misi otevře další |
+| `vyber`, `vyber 4` | ukáže možnosti, nebo jednu vybere |
+| `spat` | odehraje noc bez tebe |
+
+Všechny ostatní vypíše `help`.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:

@@ -14,7 +14,7 @@ const actionView = (S, action, insert) => {
   const label = action.cmd ?? action.say ?? action.keys;
   return h('li', { class: done ? 'done' : '' },
     h('div', { class: 'solution-line' },
-      action.pick ? null : h('code', {}, label === '^C' ? 'Ctrl+C' : label),
+      h('code', {}, label === '^C' ? 'Ctrl+C' : label),
       action.cmd || action.say ? h('button', { type: 'button', class: 'mini', 'data-key': `ins-${label}`, 'aria-label': `Vložit do terminálu: ${label}`, onclick: () => insert(label) }, 'Vložit') : null),
     h('p', {}, action.why),
     action.edit ? h('details', {}, h('summary', {}, 'Obsah souboru (v editoru ho vložíš tlačítkem)'), h('pre', {}, action.text)) : null);
@@ -31,9 +31,9 @@ function hints(S, step, { insert, act }) {
 
 function choices(S, step, { act }) {
   const taken = S.choices[step.id] ?? [];
-  return h('ul', { class: 'choices' }, step.options.map((option) => h('li', {},
+  return h('ol', { class: 'choices' }, step.options.map((option, i) => h('li', {},
     h('button', { type: 'button', class: 'choice', 'data-key': `pick-${option.id}`, disabled: taken.includes(option.id) || S.money < option.cost, onclick: () => act(() => game.choose(S, option.id).events) },
-      h('strong', {}, option.name), h('span', { class: 'price' }, option.cost ? `$${option.cost}` : 'zadarmo'), h('span', {}, option.text)),
+      h('strong', {}, `${i + 1}. ${option.name}`), h('span', { class: 'price' }, option.cost ? `$${option.cost}` : 'zadarmo'), h('span', {}, option.text)),
     taken.includes(option.id) ? h('p', { class: 'choice-result' }, option.result) : null)));
 }
 
@@ -72,6 +72,7 @@ export function missionPanel(S, tools) {
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'primary', 'data-key': 'next', 'data-focus': '', onclick: () => tools.next() }, next ? (next.number === 'BOSS' ? 'Jdu na bosse' : `Mise ${next.number}`) : 'Dohráno. Co dál?'),
         h('button', { type: 'button', class: 'secondary', 'data-key': 'sleep-m', onclick: () => tools.sleep() }, 'Nejdřív spát')),
+      h('p', { class: 'comment' }, 'V terminálu totéž udělá ', h('code', {}, 'dalsi'), ' a ', h('code', {}, 'spat'), '.'),
       last?.learned ? h('p', { class: 'learned' }, h('b', {}, 'Naposledy: '), rich(last.learned)) : null,
       starList(S, mission),
       mission.learn.length ? h('p', { class: 'comment' }, `Do stromu přibylo: ${mission.learn.map((id) => SKILLS.find((k) => k.id === id).name).join(', ')}.`) : null];
@@ -109,5 +110,6 @@ export function briefing(S, { start }) {
       h('li', {}, 'Hra se ukládá sama do tohohle prohlížeče.')) : null,
     h('h3', {}, 'Za co jsou hvězdy'), starList(S, mission),
     S.money !== 300 ? h('p', { class: 'comment' }, `Na účtu máš $${number(S.money)}.`) : null,
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'start', 'data-focus': '', onclick: start }, first ? 'Začít' : 'Jdu na to')));
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'start', 'data-focus': '', onclick: start }, first ? 'Začít' : 'Jdu na to')),
+    h('p', { class: 'comment' }, 'Nebo napiš do terminálu ', h('code', {}, 'start'), '.'));
 }

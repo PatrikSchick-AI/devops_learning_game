@@ -2,6 +2,7 @@
 import { h, number, s } from './dom.js';
 import { BRANCHES, SKILLS } from '../content/skills.js';
 import { MISSIONS } from '../content/missions.js';
+import { inventory } from '../engine/world.js';
 import { starList, stars } from './mission.js';
 
 const RINGS = [[25, 27], [37, 38], [46, 46]]; // poloosy elipsy v procentech plochy, prstence od středu
@@ -76,14 +77,14 @@ export function download(name, content) {
 }
 
 export function inventoryView(S) {
-  const files = Object.entries(S.inventory);
+  const files = inventory(S);
   return h('div', { class: 'view' },
     h('header', { class: 'view-head' }, h('h1', {}, 'Inventář'),
       h('p', { class: 'lead' }, files.length ? 'Soubory, které jsi napsal. Jsou opravdové, po úpravě adres je použiješ i na skutečném serveru.' : 'Zatím prázdný. Jakmile v editoru napíšeš první soubor, objeví se tady a půjde stáhnout.')),
-    h('ul', { class: 'inventory' }, files.map(([name, item]) => h('li', { class: 'panel' },
-      h('div', { class: 'inventory-head' }, h('h2', {}, name), h('p', { class: 'comment' }, `${item.host}:${item.path}`),
-        h('button', { type: 'button', class: 'secondary', 'data-key': `dl-${name}`, 'aria-label': `Stáhnout ${name}`, onclick: () => download(name, item.content) }, 'Stáhnout')),
-      h('details', {}, h('summary', {}, 'Ukázat obsah'), h('pre', {}, item.content))))));
+    h('ul', { class: 'inventory' }, files.map(({ host, path, name, content }) => h('li', { class: 'panel' },
+      h('div', { class: 'inventory-head' }, h('h2', {}, name), h('p', { class: 'comment' }, `${host}:${path}`),
+        h('button', { type: 'button', class: 'secondary', 'data-key': `dl-${host}:${path}`, 'aria-label': `Stáhnout ${name} (${host}:${path})`, onclick: () => download(name, content) }, 'Stáhnout')),
+      h('details', {}, h('summary', {}, 'Ukázat obsah'), h('pre', {}, content))))));
 }
 
 export function reportBody(report, slow = false) {

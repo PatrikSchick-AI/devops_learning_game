@@ -5,7 +5,6 @@ import { MISSIONS } from '../src/content/missions.js';
 export function act(S, action) {
   if (action.keys) return game.interrupt(S);
   if (action.say) return game.answer(S, action.say);
-  if (action.pick) return game.choose(S, action.pick).events;
   if (action.edit) {
     game.run(S, action.cmd);
     if (S.mode?.type !== 'editor') throw new Error(`${action.cmd} neotevřel editor: ${tail(S)}`);

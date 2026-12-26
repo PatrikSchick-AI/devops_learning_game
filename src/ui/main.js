@@ -38,12 +38,27 @@ function toast(event) {
   setTimeout(() => node.remove(), 6000);
 }
 
-/** Každá změna stavu jde tudy: provede ji, uloží, oslaví a překreslí. */
+const place = () => `${S.stage === 'intro'}.${S.mission}`;
+
+/** Každá změna stavu jde tudy: provede ji, uloží, oslaví a překreslí. Nezáleží, jestli přišla z tlačítka, nebo z terminálu. */
 function act(change) {
+  const typing = terminal.focused();
+  const before = place();
+  const intro = S.stage === 'intro' && game.serialize(S);
   const events = change() ?? [];
+  if (intro && S.stage !== 'intro') storage.set(CHECKPOINT, intro); // sem vrací „Tuhle misi od začátku“
   saved = storage.set(SAVE, game.serialize(S));
+  const moved = place() !== before;
+  if (moved) view = 'provoz';
   paint();
-  events.forEach(toast);
+  if (moved) {
+    window.scrollTo({ top: 0 });
+    if (typing || S.stage !== 'intro') terminal.focus();
+    else $('main').querySelector('[data-focus]')?.focus({ preventScroll: true });
+  }
+  events.filter(({ type }) => type in PLAIN_TOAST).forEach(toast);
+  const night = events.find(({ type }) => type === 'night');
+  if (night) showReport(night.report);
 }
 
 const terminal = createTerminal({ act, onEditor: () => editor.open(S) });
@@ -65,15 +80,16 @@ const desk = h('div', { class: 'desk' },
   terminal.root, missionBox,
   h('section', { class: 'panel discord', 'aria-label': 'Discord' }, h('header', { class: 'panel-head' }, h('span', { class: 'panel-title' }, '#krypta-online')), chatLog));
 
+// Úvod mise má terminál taky, aby šla mise spustit příkazem. Je to pořád tentýž terminál, jen se přestěhuje.
+const briefingBox = h('div', { class: 'briefing-box' });
+const lobby = h('div', { class: 'lobby' }, briefingBox);
+
+const sleep = () => act(() => game.goToSleep(S)?.events);
 const tools = {
   act,
   insert: (text) => terminal.insert(text),
   sleep,
-  next() {
-    act(() => game.nextMission(S));
-    window.scrollTo({ top: 0 });
-    $('main').querySelector('[data-focus]')?.focus({ preventScroll: true });
-  },
+  next: () => act(() => game.nextMission(S)),
 };
 
 const COLORS = ['acid', 'cyan', 'purple', 'red'];
@@ -116,14 +132,19 @@ function paint() {
   hud();
   $('tabs').replaceChildren(...TABS.map(([id, name]) => h('button', { type: 'button', class: `tab ${view === id ? 'on' : ''}`, 'aria-current': view === id ? 'page' : null, onclick: () => show(id) }, name)));
   const sleepy = $('sleep');
-  sleepy.disabled = !game.canSleep(S) || S.stage === 'intro' && view === 'provoz' && S.mission === 'm1';
+  sleepy.disabled = !game.canSleep(S);
   sleepy.title = sleepy.disabled ? 'Odemkne se po první misi' : 'Odsimuluje osm hodin provozu bez tebe';
   $('storage').hidden = saved;
   const main = $('main');
   document.querySelector('.frame').classList.toggle('play', view === 'provoz' && S.stage !== 'intro');
   if (view === 'provoz') {
-    if (S.stage === 'intro') swap(main, briefing(S, { start }));
-    else {
+    if (S.stage === 'intro') {
+      if (terminal.root.parentNode !== lobby) lobby.append(terminal.root);
+      if (!lobby.isConnected) main.replaceChildren(lobby);
+      swap(briefingBox, briefing(S, { start: () => act(() => game.startMission(S)) }));
+      terminal.paint(S);
+    } else {
+      if (terminal.root.parentNode !== desk) missionBox.before(terminal.root);
       if (!desk.isConnected) {
         main.replaceChildren(desk);
         lastMap = '';
@@ -153,18 +174,7 @@ function show(id) {
   window.scrollTo({ top: 0 });
 }
 
-function start() {
-  storage.set(CHECKPOINT, game.serialize(S));
-  act(() => game.startMission(S));
-  window.scrollTo({ top: 0 });
-  terminal.focus();
-}
-
-function sleep() {
-  const result = game.goToSleep(S);
-  if (!result) return;
-  act(() => result.events);
-  const { report } = result;
+function showReport(report) {
   const box = $('report');
   const note = advice(S, report);
   swap(box,
@@ -204,15 +214,19 @@ $('again-all').addEventListener('click', () => {
 $('again-no').addEventListener('click', () => $('again').close());
 
 // Hra otevřená ve dvou oknech: druhé okno převezme postup, místo aby ho starým stavem přepsalo.
+// Rozepsaný soubor v editoru zůstane, jen se přepojí na nový stav.
 window.addEventListener('storage', (event) => {
   const other = event.key === SAVE && game.restore(event.newValue ?? '');
   if (!other) return;
-  editor.dismiss();
+  const typing = terminal.focused();
   S = other;
+  editor.adopt(S);
   paint();
+  if (typing) terminal.focus();
 });
+window.addEventListener('beforeunload', (event) => { if (editor.unsaved()) event.preventDefault(); });
 
 document.body.append(editor.root);
 new ResizeObserver(() => { if (mapBox.isConnected) paintMap(); }).observe(mapBox);
 paint();
-if (view === 'provoz' && S.stage !== 'intro') terminal.focus();
+terminal.focus();

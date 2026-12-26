@@ -124,7 +124,8 @@ test('smazaný otevřený log dál zabírá místo, dokud se hra nerestartuje', 
 test('find najde velký log a na cizí volbu řekne, co umí', () => {
   const S = startOf('boss');
   run(S, 'ssh vps-03');
-  assert.equal(output(S, 'find / -type f -size +1G'), '/home/deploy/apps/server/logs/server.log\n');
+  assert.equal(output(S, 'find / -type f -size +1G 2>/dev/null'), '/home/deploy/apps/server/logs/server.log\n');
+  assert.match(output(S, 'find / -type f -size +1G'), /find: '\/root': Permission denied/, 'bez sudo find přizná, kam nevidí');
   assert.equal(currentStep(S).id, 'free', 'najít log přes find platí stejně jako přes df a du');
   assert.equal(output(S, 'cd ~/apps/server && find . -name "*.sh"'), './start.sh\n');
   assert.match(output(S, 'find / -mtime 1'), /find umí/);
@@ -155,6 +156,36 @@ test('Ansible: --check nic nezmění, YAML chyba má řádek, neznámý modul je
   assert.match(output(S, 'ansible-playbook -i inventory.ini rozbity.yml'), /řádek 2/);
 });
 
+test('sudo reboot vezme spojení i ruční hru, zapnutá služba naběhne', () => {
+  const S = newGame(1);
+  finish(S, 'm1');
+  interrupt(S);
+  run(S, 'cd ~/apps/server && nohup sh start.sh > /dev/null 2>&1 &');
+  assert.ok(appOf(S.hosts['vps-01']));
+  assert.match(output(S, 'reboot'), /authentication required/);
+  assert.match(output(S, 'sudo reboot; echo dal'), /closed by remote host\.\n$/, 'zbytek řádku už nemá kdo spustit');
+  assert.equal(S.shell.length, 1);
+  assert.equal(output(S, 'echo $?').trim(), '255');
+  assert.equal(appOf(S.hosts['vps-01']), undefined);
+  assert.match(output(S, 'reboot'), /command not found/, 'vlastní notebook si hráč nerestartuje');
+
+  finish(S, 'm2');
+  output(S, 'ssh vps-01 sudo reboot');
+  assert.ok(serves(S.hosts['vps-01']));
+
+  // Deset serverů po stažení nové verze stačí i restartovat celé.
+  const fleet = reach(startOf('m4'), 'manual');
+  output(fleet, 'for i in 01 02 03; do ssh -o StrictHostKeyChecking=accept-new vps-$i "cd apps/server && git pull && sudo reboot"; done');
+  assert.equal(currentStep(fleet).id, 'script');
+});
+
+test('git status -s je krátký, printf snese --', () => {
+  const S = startOf('m4');
+  output(S, 'cd krypta-server; git add VERSION; echo x > novy; rm README.md');
+  assert.equal(output(S, 'git status -s'), ' M CHANGELOG.md\n D README.md\nM  VERSION\n?? novy\n');
+  assert.equal(output(S, 'printf -- "- a\\n"'), '- a\n');
+});
+
 test('Git: push bez commitu nic nepošle, server kód poslat nesmí', () => {
   const S = startOf('m4');
   assert.match(output(S, 'cd ~/krypta-server && git push'), /up-to-date/);
@@ -165,4 +196,10 @@ test('Git: push bez commitu nic nepošle, server kód poslat nesmí', () => {
   interrupt(G);
   run(G, 'cd ~');
   assert.match(output(G, 'git status'), /not a git repository/);
+  run(G, 'cd ~/apps/server && echo pokus > pokus.txt && git add pokus.txt && git commit -m pokus');
+  assert.match(output(G, 'git log --oneline'), /pokus/, 'commit na serveru vznikl, takže je co poslat');
+  const commits = G.remote.commits.length;
+  assert.match(output(G, 'git push'), /Could not read from remote repository/);
+  assert.notEqual(G.shell.at(-1).last, 0);
+  assert.equal(G.remote.commits.length, commits, 'do společného repozitáře se nic nedostalo');
 });

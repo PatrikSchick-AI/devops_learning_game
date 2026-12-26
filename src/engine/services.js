@@ -1,7 +1,7 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
-import { makeContext, execute, executeFile } from './shell.js';
-import { LOG_ROTATE, NGINX_CONF, PORT, appOf, diskFull, hostByAddress, serves, stamp } from './world.js';
+import { makeContext, execute, executeFile, runText } from './shell.js';
+import { APP, LOG_ROTATE, NGINX_CONF, PORT, appOf, diskFull, gameHosts, hostByAddress, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
@@ -15,14 +15,38 @@ export function appLog(S, host, proc, text) {
   node.c = lines.slice(-80).join('\n');
 }
 
+/** Poslední slova hry, jak je zapíše ona do logu nebo systemd do journalu. */
+const DEATH = /SIG(HUP|INT|TERM) received, koncim|FATAL neočekávaná chyba|signal=SIG/;
+
+/** Ukazuje text opravdový poslední záznam některé hry? Vypsat si slovo FATAL nestačí, takový řádek musí v logu být. */
+export const showsDeath = (S, text) => DEATH.test(text) && gameHosts(S).some((host) => [
+  ...Object.entries(host.fs).filter(([path, node]) => path.includes('/logs/') && node.t === 'f').flatMap(([, node]) => node.c.split('\n')),
+  ...host.journal.map((line) => line.text),
+].some((line) => DEATH.test(line) && text.includes(line)));
+
+/** Adresa, na které jde naslouchat: všechny, místní, nebo vlastní adresa stroje. */
+function bindAddress(host, wanted) {
+  if (wanted === 'localhost') return '127.0.0.1';
+  const own = ['0.0.0.0', '::', host.ip, host.priv].includes(wanted) || /^127(\.\d{1,3}){3}$/.test(wanted);
+  return own ? wanted : null;
+}
+
 export function startApp(ctx) {
   const { S, H: host } = ctx;
   const say = (text) => ctx.err(`${text}\n`);
   const folder = ctx.cwd;
   const config = ctx.fs[`${folder}/config.ini`]?.c ?? '';
   const setting = (name) => new RegExp(`^\\s*${name}\\s*=\\s*(\\S+)`, 'm').exec(config)?.[1];
-  const bind = setting('bind') ?? '0.0.0.0';
+  const bind = bindAddress(host, setting('bind') ?? '0.0.0.0');
   const port = Number(setting('port') ?? PORT);
+  if (!bind) {
+    say(`krypta-server: config.ini: bind ${setting('bind')}: Cannot assign requested address`);
+    return 1;
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    say(`krypta-server: config.ini: ${setting('port')} není číslo portu`);
+    return 1;
+  }
   const version = ctx.fs[`${folder}/VERSION`]?.c.trim();
   if (!version) {
     say('krypta-server: v aktuální složce chybí soubor VERSION, spusť mě ze složky hry');
@@ -104,6 +128,38 @@ export function crash(S, host) {
   return serves(host);
 }
 
+/** Smaže soubor nebo složku. Log, který má hra otevřený, zabírá místo dál, dokud ho proces nezavře. */
+export function erase(host, path, user) {
+  const held = vfs.subtree(host.fs, path).filter((key) => host.procs.some((proc) => proc.log === key));
+  const size = held.reduce((sum, key) => sum + (host.fs[key].size ?? 0), 0);
+  vfs.remove(host.fs, path, user);
+  for (const repo of Object.keys(host.git)) if (!host.fs[`${repo}/.git`]) delete host.git[repo];
+  host.leaked = (host.leaked ?? 0) + size;
+}
+
+/** Repozitáře ve složce jdou s ní. Při přesunu i otevřené logy a složka, ve které hra běží. */
+export function carry(host, from, to, moving) {
+  const place = (path) => (path === from || path?.startsWith(`${from}/`) ? to + path.slice(from.length) : null);
+  for (const repo of Object.keys(host.git)) {
+    if (!place(repo)) continue;
+    host.git[place(repo)] = structuredClone(host.git[repo]);
+    if (moving) delete host.git[repo];
+  }
+  if (moving) for (const proc of host.procs) Object.assign(proc, { log: place(proc.log) ?? proc.log, cwd: place(proc.cwd) ?? proc.cwd });
+}
+
+/** Uvolní cestu, kterou potřebuje hra. Soubory hráče nikdy nemaže ani nepřepisuje, jen je odloží vedle. */
+export function putAside(host, path) {
+  let to = `${path}.zaloha`;
+  for (let n = 2; host.fs[to]; n += 1) to = `${path}.zaloha${n}`;
+  for (const key of vfs.subtree(host.fs, path)) {
+    host.fs[to + key.slice(path.length)] = host.fs[key];
+    delete host.fs[key];
+  }
+  carry(host, path, to, true);
+  return to;
+}
+
 // ---------------------------------------------------------------- systemd
 
 export function parseUnit(text) {
@@ -136,8 +192,18 @@ export function parseUnit(text) {
   return def;
 }
 
+/** Někdo sáhl na server rukou: po pádu službu nikdo nezvedne a s `boot` ani po restartu serveru. */
+export function loosenUnit(host, name, { note = '', boot = false } = {}) {
+  const source = host.fs[`${SYSTEMD}/${name}`];
+  const unit = host.units[name];
+  if (!source || !unit) return;
+  source.c = source.c.replace(/^[ \t]*Restart[ \t]*=.*\n?/m, note);
+  Object.assign(unit, { def: parseUnit(source.c), raw: source.c });
+  if (boot) unit.enabled = false;
+}
+
 export function journal(S, host, unit, text) {
-  host.journal.push({ t: S.clock, unit, text });
+  host.journal.push({ t: S.clock, unit, text: text.slice(0, 2000) });
   if (host.journal.length > 120) host.journal.splice(0, host.journal.length - 120);
 }
 
@@ -193,6 +259,11 @@ export function systemctl(ctx, args) {
     ctx.err(`Failed to ${what}: ${NEED_ROOT}\n`);
     return 1;
   };
+  const strange = flags.find((f) => !['--now', '--no-pager', '--full', '-l', '--quiet', '-q', '--all', '-a', '--user', '--force', '-f'].includes(f) && !/^--(type|state|lines)=/.test(f));
+  if (strange) {
+    ctx.err(`simulátor: systemctl neumí volbu ${strange}, nic se nezměnilo\n`);
+    return 1;
+  }
   if (flags.includes('--user')) {
     ctx.err('simulátor: uživatelské služby (--user) tady nejsou, použij systémovou se sudo\n');
     return 1;
@@ -248,6 +319,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
   if (verb === 'is-active' || verb === 'is-enabled') {
     const unit = load(S, host, name);
     const yes = verb === 'is-active' ? unit.active : unit.enabled;
+    if (verb === 'is-active' && host.role === 'app' && !appOf(host)) S.facts.seenDown = true;
     ctx.out(`${verb === 'is-active' ? (yes ? 'active' : unit.failed ? 'failed' : 'inactive') : yes ? 'enabled' : 'disabled'}\n`);
     return yes ? 0 : 3;
   }
@@ -291,12 +363,14 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     return 1;
   }
   // Type=simple: systemctl skončí úspěchem, i když proces hned potom spadne. Pravdu řekne až status.
+  // https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Type=
   launch(S, host, name);
   return 0;
 }
 
 function unitStatus(ctx, name, unit, source) {
   const { H: host } = ctx;
+  if (host.role === 'app' && !appOf(host)) ctx.S.facts.seenDown = true;
   const proc = host.procs.find((p) => p.svc === name);
   const state = unit.active ? `active (running) since ${stamp(unit.since)}` : unit.failed ? "failed (Result: exit-code)" : 'inactive (dead)';
   ctx.out(`${unit.active ? '●' : unit.failed ? '×' : '○'} ${name}${unit.def.description ? ` - ${unit.def.description}` : ''}\n`);
@@ -428,20 +502,29 @@ export function parseNginx(S, text) {
   return conf;
 }
 
-/** Přečte všechny konfigurace. Vrací { ok, conf, text } jako `nginx -t`. */
-export function nginxTest(S, host) {
-  const conf = {};
-  for (const name of vfs.children(host.fs, NGINX_CONF).filter((n) => n.endsWith('.conf'))) {
+/** Konfigurace po souborech: { name, conf }, nebo { name, error }, když v souboru je chyba. */
+export function nginxFiles(S, host) {
+  return vfs.children(host.fs, NGINX_CONF).filter((name) => name.endsWith('.conf') && host.fs[`${NGINX_CONF}/${name}`].t === 'f').map((name) => {
     try {
-      conf[name] = parseNginx(S, host.fs[`${NGINX_CONF}/${name}`].c);
+      return { name, conf: parseNginx(S, host.fs[`${NGINX_CONF}/${name}`].c) };
     } catch (error) {
       if (!(error instanceof NginxError)) throw error;
-      return {
-        ok: false,
-        text: `nginx: [emerg] ${error.message} in ${NGINX_CONF}/${name}:${error.line}\nnginx: configuration file /etc/nginx/nginx.conf test failed\n`,
-      };
+      return { name, error };
     }
+  });
+}
+
+/** Přečte všechny konfigurace. Vrací { ok, conf, text } jako `nginx -t`. */
+export function nginxTest(S, host) {
+  const files = nginxFiles(S, host);
+  const bad = files.find(({ error }) => error);
+  if (bad) {
+    return {
+      ok: false,
+      text: `nginx: [emerg] ${bad.error.message} in ${NGINX_CONF}/${bad.name}:${bad.error.line}\nnginx: configuration file /etc/nginx/nginx.conf test failed\n`,
+    };
   }
+  const conf = Object.fromEntries(files.map((file) => [file.name, file.conf]));
   return {
     ok: true, conf,
     text: 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful\n',
@@ -542,39 +625,67 @@ export function parseLogrotate(text) {
 
 const matchesPath = (pattern, path) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`).test(path);
 
-const releases = (entry) => Boolean(entry.options.copytruncate) || /restart\s+\S|kill|HUP/.test(entry.script);
+/** Otočí se log aspoň jednou denně a zůstane po něm málo místa? */
 const often = ({ options }) => Boolean(options.daily || options.hourly || options.size || options.maxsize);
+const small = ({ options }) => Boolean(options.compress) || !(Number(options.rotate) > 0);
 
-/** Pravidlo, které log hry opravdu udrží na uzdě: běží denně a uvolní i soubor, který má hra otevřený. */
-export function logProtected(host) {
-  const log = appOf(host)?.log ?? '/home/deploy/apps/server/logs/server.log';
-  return vfs.children(host.fs, LOG_ROTATE).some((name) => {
-    const node = host.fs[`${LOG_ROTATE}/${name}`];
-    if (node.t !== 'f' || node.o !== 'root' || node.m & 0o022) return false;
-    return (parseLogrotate(node.c).entries ?? []).some((e) => e.paths.some((p) => matchesPath(p, log)) && releases(e) && often(e));
-  });
+const asRoot = (S, host) => makeContext(S, { host: host.name, user: 'root', emit: () => {} });
+
+/** Pravidla logrotate, která systém přijme: patří rootovi a nikdo jiný do nich nesmí psát. */
+export const rotateRules = (host) => vfs.children(host.fs, LOG_ROTATE).flatMap((name) => {
+  const node = host.fs[`${LOG_ROTATE}/${name}`];
+  if (node.t !== 'f' || node.o !== 'root' || node.m & 0o022) return [];
+  return (parseLogrotate(node.c).entries ?? []).map((entry) => ({ name, entry }));
+});
+
+/** Pravidlo, které log hry opravdu udrží na uzdě: běží denně, starý log zabalí a uvolní i soubor, který má hra otevřený. */
+export function protectingRule(S, host) {
+  const log = `${appOf(host)?.cwd ?? APP}/logs/server.log`;
+  return rotateRules(host).find(({ entry }) => entry.paths.some((p) => matchesPath(p, log)) && often(entry) && small(entry)
+    && (entry.options.copytruncate || reopens(S, host, entry, log)))?.name ?? null;
+}
+export const logProtected = (S, host) => protectingRule(S, host) !== null;
+
+/** Bez copytruncate musí hra log otevřít znovu. Jestli to příkazy v postrotate zařídí, ukáže zkouška na kopii serveru. */
+function reopens(S, host, entry, log) {
+  if (!entry.script) return false;
+  const twin = structuredClone(host);
+  for (const node of Object.values(twin.fs)) if (node.size !== undefined) node.size = 0;
+  rotate({ ...S, facts: { ...S.facts }, hosts: { ...S.hosts, [host.name]: twin } }, twin, entry);
+  return serves(twin) && appOf(twin).log === log;
 }
 
+/** Otočí logy podle pravidla. Vrací { done: otočené cesty, held: ty, které má hra pořád otevřené }. */
 export function rotate(S, host, entry) {
-  const done = [];
-  for (const [path, node] of Object.entries(host.fs)) {
-    if (node.t !== 'f' || !entry.paths.some((p) => matchesPath(p, path))) continue;
-    if (releases(entry)) {
-      host.fs[`${path}.1.gz`] = vfs.file('(zabalený starý log)\n', node.o);
-      if (node.size !== undefined) node.size = 0;
-      node.c = '';
-    } else {
-      // Bez copytruncate píše hra dál do přejmenovaného souboru a místo se neuvolní.
-      host.fs[`${path}.1`] = node;
+  const { copytruncate, compress, rotate: keep } = entry.options;
+  const done = Object.keys(host.fs).filter((path) => host.fs[path].t === 'f' && entry.paths.some((p) => matchesPath(p, path)));
+  for (const path of done) {
+    const node = host.fs[path];
+    host.fs[`${path}.1`] = copytruncate ? { ...node } : node;
+    if (copytruncate) Object.assign(node, { c: '' }, node.size === undefined ? {} : { size: 0 });
+    else {
+      // Soubor se jen přejmenoval. Kdo ho má otevřený, píše do něj dál.
       delete host.fs[path];
+      for (const proc of host.procs) if (proc.log === path) proc.log = `${path}.1`;
     }
-    done.push(path);
   }
-  return done;
+  if (done.length && entry.script) runText(asRoot(S, host), entry.script);
+  const held = done.filter((path) => host.procs.some((proc) => proc.log === `${path}.1`));
+  for (const path of done.filter((p) => !held.includes(p))) {
+    const old = host.fs[`${path}.1`];
+    if (compress || !(Number(keep) > 0)) delete host.fs[`${path}.1`];
+    if (compress && Number(keep) > 0) host.fs[`${path}.1.gz`] = vfs.file('(zabalený starý log)\n', old.o);
+  }
+  return { done, held };
 }
 
 export function logrotate(ctx, args) {
-  const flags = args.filter((a) => a.startsWith('-')).join('');
+  const long = { '--debug': 'd', '--force': 'f', '--verbose': 'v' };
+  const flags = args.filter((a) => a.startsWith('-')).map((a) => long[a] ?? a.slice(1)).join('');
+  if (/[^dfv]/.test(flags)) {
+    ctx.err('simulátor: logrotate umí jen -d, -f a -v, nic se nezměnilo\n');
+    return 1;
+  }
   const target = args.find((a) => !a.startsWith('-'));
   if (!target) {
     ctx.err('logrotate: zadej soubor s pravidlem, třeba /etc/logrotate.d/krypta\n');
@@ -602,9 +713,9 @@ export function logrotate(ctx, args) {
     ctx.out(`rotating pattern: ${entry.paths.join(' ')}  ${entry.options.rotate ? `(${entry.options.rotate} rotations)` : '(no old logs will be kept)'}\n`);
     if (debug) ctx.out('  (-d je jen zkouška nanečisto, nic se nezměnilo)\n');
     else if (flags.includes('f')) {
-      const done = rotate(ctx.S, ctx.H, entry);
+      const { done, held } = rotate(ctx.S, ctx.H, entry);
       ctx.out(done.length ? `  rotated: ${done.join(', ')}\n` : '  žádný log téhle cestě neodpovídá\n');
-      if (done.length && !releases(entry)) ctx.out('  pozor: hra má starý soubor pořád otevřený a píše do něj dál\n');
+      if (held.length) ctx.out('  pozor: hra má starý soubor pořád otevřený a píše do něj dál\n');
     } else ctx.out('  log does not need rotating (použij -f, když nechceš čekat na noc)\n');
   }
   return 0;

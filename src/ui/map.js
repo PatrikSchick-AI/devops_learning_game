@@ -68,7 +68,7 @@ export function serverState(host, t) {
   const app = appOf(host);
   if (!host.up) return { cls: 'down', text: 'server nejede' };
   if (!app) return { cls: 'down', text: 'hra neběží' };
-  if (!listensOutside(app)) return { cls: 'down', text: 'zvenku mlčí' };
+  if (!listensOutside(host)) return { cls: 'down', text: 'zvenku mlčí' };
   if (diskFull(host)) return { cls: 'bad', text: 'plný disk' };
   if ((t.load[host.name] ?? 0) > 1) return { cls: 'bad', text: 'přetížený' };
   return { cls: 'ok', text: `běží ${app.ver}` };

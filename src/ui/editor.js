@@ -2,8 +2,12 @@
 import { h } from './dom.js';
 import * as game from '../engine/game.js';
 
+const GONE = 'Druhé okno zrovna používá terminál samo, nebo tenhle server zmizel. Uložit nejde, text si zkopíruj.';
+
 export function createEditor({ act, solutionFor, onClose }) {
   let S;
+  let lastMode;
+  let lost = false; // druhé okno vzalo souboru místo, kam uložit
   const title = h('h2', { class: 'panel-title', id: 'editor-title' });
   const area = h('textarea', { class: 'editor-area', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-labelledby': 'editor-title', 'aria-describedby': 'editor-help' });
   const status = h('p', { class: 'editor-status', role: 'status' });
@@ -26,9 +30,13 @@ export function createEditor({ act, solutionFor, onClose }) {
     status.textContent = text;
     status.classList.toggle('bad', bad);
   };
-  const dirty = () => area.value.replace(/\n$/, '') !== S.mode.content.replace(/\n$/, '');
+  const dirty = () => lost || (!S.mode.readonly && area.value.replace(/\n$/, '') !== S.mode.content.replace(/\n$/, ''));
 
   function save() {
+    if (lost) {
+      say(GONE, true);
+      return false;
+    }
     const error = game.saveFile(S, area.value);
     if (error) say(error, true);
     else {
@@ -39,11 +47,12 @@ export function createEditor({ act, solutionFor, onClose }) {
   }
   function close() {
     dialog.close();
+    lost = false;
     act(() => game.closeEditor(S));
     onClose();
   }
   function leave() {
-    if (dirty() && !S.mode.readonly) {
+    if (dirty()) {
       ask.hidden = false;
       ask.querySelector('button').focus();
     } else close();
@@ -65,9 +74,25 @@ export function createEditor({ act, solutionFor, onClose }) {
 
   return {
     root: dialog,
-    dismiss: () => dialog.close(),
+    unsaved: () => dialog.open && dirty(),
+    /** Druhé okno uložilo nový stav. Co je rozepsané, zůstává. Co hráč ještě nezměnil, se načte znovu. */
+    adopt(state) {
+      if (!dialog.open) return;
+      const touched = dirty();
+      const mode = lost ? lastMode : S.mode;
+      const { gone, changed } = game.reopenEditor(state, mode);
+      S = state;
+      lost = Boolean(gone);
+      lastMode = lost ? mode : S.mode;
+      if (lost) say(GONE, true);
+      else if (changed && !touched) {
+        area.value = S.mode.content;
+        say('Soubor mezitím změnilo druhé okno, tady je jeho nová podoba.');
+      } else if (changed) say('Soubor mezitím změnilo druhé okno. Uložením jeho změnu přepíšeš.', true);
+    },
     open(state) {
       S = state;
+      lost = false;
       const { host, path, content, isNew, readonly } = S.mode;
       title.textContent = `${host}:${path}`;
       area.value = content;

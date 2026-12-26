@@ -1,5 +1,5 @@
 // Svět hry: stroje, vzdálený repozitář, DNS a výpočet provozu. Všechno je prostý JSON.
-import { dir, file } from './fs.js';
+import { base, dir, file } from './fs.js';
 
 export const GB = 1024 ** 3;
 export const DOMAIN = 'krypta.example';
@@ -46,8 +46,8 @@ export function appFiles(version, changelog) {
 }
 
 export const CHANGELOG_10 = '# Změny\n\n## 1.0\n- první verze, funguje minimálně u mě\n';
-export const CHANGELOG_11 = `${CHANGELOG_10}\n## 1.1\n- boss v kryptě už nepadá skrz podlahu\n`;
-export const CHANGELOG_12 = `${CHANGELOG_11}\n## 1.2\n- oprava duplikace zlata\n- podrobnější log (Kuba: pak to vypnu)\n`;
+export const NEWS_11 = '\n## 1.1\n- boss v kryptě už nepadá skrz podlahu\n';
+export const NEWS_12 = '\n## 1.2\n- oprava duplikace zlata\n- podrobnější log (Kuba: pak to vypnu)\n';
 
 const linuxTree = (host) => ({
   '/': dir(), '/etc': dir(), '/etc/hostname': file(`${host}\n`), '/home': dir(), '/root': dir('root', 0o700),
@@ -121,20 +121,28 @@ export function snapshot(S, from, name, number) {
   host.fs = { ...structuredClone(source.fs), '/etc/hostname': file(`${name}\n`) };
   host.git = structuredClone(source.git);
   host.units = structuredClone(source.units);
-  for (const node of Object.values(host.fs)) if (node.size !== undefined) node.size = 40_000;
+  for (const node of Object.values(host.fs)) {
+    if (node.size !== undefined) node.size = 40_000;
+    delete node.mine; // kopii vyrobil poskytovatel, v inventáři stačí originál
+  }
+  // Nový server má jinou adresu. Kdyby v nastavení hry zůstala stará, nešlo by na ní naslouchat.
+  for (const [path, node] of Object.entries(host.fs)) if (base(path) === 'config.ini') node.c = node.c.replaceAll(source.ip, host.ip).replaceAll(source.priv, host.priv);
   addHost(S, host);
   return host;
 }
 
+/** Verze uloženého postupu. Zvedne se, když starý postup nejde načíst do nové podoby světa. */
+export const SAVE_VERSION = 2;
+
 export function newWorld(seed = 1) {
   const S = {
-    v: 1, seed, clock: START_CLOCK, day: 1, money: 300, demand: 0,
+    v: SAVE_VERSION, seed, clock: START_CLOCK, day: 1, money: 300, demand: 0,
     hosts: { notebook: notebook() },
     remote: { commits: [{ hash: 'a41c0de', msg: 'První verze serveru', files: appFiles('1.0', CHANGELOG_10) }] },
     dns: { records: { [GAME_NAME]: { ip: '203.0.113.11', ttl: 300 } }, cache: {} },
     shell: [{ host: 'notebook', user: 'dev', cwd: '/home/dev', sid: 1 }], nextSid: 2,
-    history: [], term: [], facts: {}, inventory: {}, discord: [], work: 0,
-    mission: 'm1', stage: 'intro', steps: {}, stars: {}, hints: {}, skills: {}, choices: {}, nights: [], achievements: {},
+    history: [], term: [], facts: {}, discord: [], work: 0,
+    mode: null, mission: 'm1', stage: 'intro', steps: {}, stars: {}, hints: {}, skills: {}, choices: {}, nights: [], achievements: {},
   };
   addHost(S, server('vps-01', 11));
   return S;
@@ -153,9 +161,19 @@ export function diskUsed(host) {
 export const diskPercent = (host) => (host.disk ? Math.round((diskUsed(host) / (host.disk * GB)) * 100) : 0);
 export const diskFull = (host) => diskPercent(host) >= 100;
 
+/** Slyší hra na téhle adrese? Na 0.0.0.0 slyší všude, jinak jen tam, kam je přivázaná. */
+export function hears(host, address) {
+  const app = appOf(host);
+  return Boolean(app) && (['0.0.0.0', '::'].includes(app.bind) || app.bind === address);
+}
+export const listensOutside = (host) => hears(host, host.ip) || hears(host, host.priv);
 /** Server hru opravdu obsluhuje: běží, naslouchá zvenku a má kam zapisovat. */
-export const listensOutside = (app) => Boolean(app) && !/^(127\.|localhost$)/.test(app.bind);
-export const serves = (host) => host.up && listensOutside(appOf(host)) && appOf(host).port === PORT && !diskFull(host);
+export const serves = (host) => host.up && listensOutside(host) && appOf(host).port === PORT && !diskFull(host);
+
+/** Soubory, které hráč napsal. Čtou se rovnou z disků, takže nezastarají. Klíče a logy sem nepatří. */
+export const inventory = (S) => Object.values(S.hosts).flatMap((host) => Object.entries(host.fs)
+  .filter(([path, node]) => node.mine && node.t === 'f' && node.size === undefined && !/\/(\.ssh|logs)\//.test(path))
+  .map(([path, node]) => ({ host: host.name, path, name: base(path), content: node.c })));
 
 export function hostByAddress(S, address) {
   return Object.values(S.hosts).find((h) => h.name === address || h.ip === address || (h.priv && h.priv === address));
@@ -169,30 +187,37 @@ export function resolveName(S, name) {
   return record ? { ip: record.ip, ttl: record.ttl, cached: false } : null;
 }
 
+/** Herní servery, kterým load balancer předává hráče, i s adresou, na kterou se k nim připojuje. */
 export function balancerBackends(S, host) {
   if (!host?.nginx?.active || !host.up) return null;
   const site = Object.values(host.nginx.loaded).flatMap((conf) => conf.servers.map((s) => ({ ...s, upstreams: conf.upstreams })))
     .find((s) => s.port === PORT && s.target);
   if (!site) return null;
   const list = Object.hasOwn(site.upstreams, site.target) ? site.upstreams[site.target].servers : [site.target];
-  return list.map((address) => {
-    const [name, port] = address.split(':');
-    const target = hostByAddress(S, name);
-    return target?.role === 'app' && Number(port ?? 80) === PORT ? target : null;
+  const found = list.map((target) => {
+    const [address, port] = target.split(':');
+    const backend = hostByAddress(S, address);
+    if (backend?.role !== 'app' || Number(port ?? 80) !== PORT) return null;
+    return { host: backend, address: address === backend.name ? backend.priv : address }; // jména zná datacentrum jako vnitřní adresy
   }).filter(Boolean);
+  return found.filter((one, index) => found.findIndex((other) => other.host === one.host) === index);
 }
+
+/** Odpovídá server load balanceru? S plným diskem ano, jen chybou, takže hráče dostává dál. */
+export const answers = ({ host, address }) => host.up && hears(host, address) && appOf(host).port === PORT;
 
 /** Kdo teď hraje, kdo čeká a jak moc jsou servery zatížené. */
 export function traffic(S) {
   const demand = S.demand;
-  const entry = hostByAddress(S, resolveName(S, GAME_NAME)?.ip ?? '');
+  // Hráč jde z internetu, takže dosáhne jen na veřejnou adresu serveru.
+  const address = resolveName(S, GAME_NAME)?.ip;
+  const entry = Object.values(S.hosts).find((h) => h.role && h.ip === address);
   const empty = { demand, players: 0, queue: demand, latency: 0, entry: entry?.name ?? null, load: {}, backends: [], failing: 0, reachable: false };
   if (!entry || !entry.up) return empty;
-  const viaBalancer = entry.role === 'lb';
-  const backends = viaBalancer ? [...new Set(balancerBackends(S, entry) ?? [])] : [entry];
-  // Vyřazený server load balancer přeskočí. Server s plným diskem ale odpovídá, jen chybou, a hráče dostává dál.
-  const alive = backends.filter((h) => h.up && listensOutside(appOf(h)) && appOf(h).port === PORT);
-  if (!alive.length) return { ...empty, backends: backends.map((h) => h.name) };
+  const backends = entry.role === 'lb' ? balancerBackends(S, entry) ?? [] : [{ host: entry, address }];
+  const alive = backends.filter(answers).map(({ host }) => host);
+  const names = backends.map(({ host }) => host.name);
+  if (!alive.length) return { ...empty, backends: names };
   const share = Math.min(demand, S.limit ?? demand) / alive.length;
   const load = {};
   let players = 0;
@@ -206,7 +231,7 @@ export function traffic(S) {
   return {
     demand, players: Math.round(players), queue: Math.max(0, Math.round(demand - players - failing)), failing: Math.round(failing),
     latency: Math.round(worst <= 0.8 ? 24 + worst * 20 : 40 + (worst - 0.8) ** 1.5 * 2000), entry: entry.name, load,
-    backends: backends.map((h) => h.name), reachable: players > 0,
+    backends: names, reachable: players > 0,
   };
 }
 
@@ -216,7 +241,7 @@ export const satisfaction = (S, t = traffic(S)) => {
 };
 
 /** Zlehčená kopie světa na zkoušky „co kdyby“: hvězdy i noc se počítají na ní, ne na ostrém stavu. */
-export const rehearsal = (S) => ({ ...S, term: [], history: [], discord: [], facts: { ...S.facts }, hosts: structuredClone(S.hosts), dns: structuredClone(S.dns), remote: S.remote });
+export const rehearsal = (S) => ({ ...S, term: [], history: [], discord: [], facts: { ...S.facts }, hosts: structuredClone(S.hosts), dns: structuredClone(S.dns), remote: { commits: [...S.remote.commits] } });
 
 export function stamp(clock) {
   const d = new Date(clock * 1000);

@@ -1,0 +1,195 @@
+// „Jdu spát“: osm hodin provozu bez zásahu. Stejné poruchy používají i hvězdy misí jako zkoušku nanečisto.
+import { GB, appOf, clockText, diskFull, gameHosts, rehearsal, serves, traffic } from './world.js';
+import { crash, logProtected, reboot } from './services.js';
+import { execute, makeContext } from './shell.js';
+import { dropSessions } from './net.js';
+import { remoteHead } from './git.js';
+
+const NIGHT = 480;
+
+const random = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** Zkouška na kopii světa: provede poruchu a řekne, jestli to hráči ustáli. */
+export function survives(S, fault, name) {
+  const copy = rehearsal(S);
+  const host = copy.hosts[name];
+  if (!host || !serves(host)) return false;
+  if (fault === 'hangup') dropSessions(copy);
+  if (fault === 'crash') crash(copy, host);
+  if (fault === 'reboot') reboot(copy, host);
+  if (fault === 'down') {
+    host.up = false;
+    return traffic(copy).reachable;
+  }
+  return serves(host);
+}
+
+const debugLog = (host) => Boolean(appOf(host)) && !['1.0', '1.1'].includes(appOf(host).ver);
+
+/** Verze 1.2 píše ladicí log. Přidá do něj zadané množství dat, pokud ho nic nehlídá. */
+export function growLogs(S, bytes) {
+  for (const host of gameHosts(S)) {
+    if (!debugLog(host)) continue;
+    const node = host.fs[appOf(host).log];
+    if (logProtected(host) && node) node.size = Math.min(node.size ?? 0, 0.3 * GB);
+    else if (node) node.size = Math.min((node.size ?? 0) + bytes, host.disk * GB);
+    else host.leaked = Math.min((host.leaked ?? 0) + bytes, host.disk * GB);
+  }
+}
+
+const EVENTS = {
+  spojeni(S) {
+    const before = gameHosts(S).filter(serves).length;
+    dropSessions(S);
+    const lost = before - gameHosts(S).filter(serves).length;
+    return {
+      title: 'Notebook usnul, SSH spojení spadlo', manual: lost ? 1 : 0, learn: 'm2',
+      text: lost ? 'Hra visela na tvém přihlášení a skončila s ním.' : 'Nikdo si ničeho nevšiml.', by: 'hra nevisí na tvém přihlášení',
+    };
+  },
+  pad(S, host) {
+    const ok = crash(S, host);
+    return {
+      title: `Proces hry na ${host.name} spadl`, manual: ok ? 0 : 1, learn: 'm2',
+      text: ok ? 'Za vteřinu běžel znovu.' : 'A zůstal ležet, protože ho neměl kdo zvednout.', by: 'systemd (Restart=)',
+    };
+  },
+  restart(S, host) {
+    reboot(S, host);
+    const ok = serves(host);
+    return {
+      title: `Poskytovatel restartoval ${host.name}`, manual: ok ? 0 : 1, learn: 'm2',
+      text: ok ? 'Služba naběhla se systémem.' : 'Server naběhl, hra ne.', by: 'systemd (enable)',
+    };
+  },
+  spicka(S) {
+    const demand = S.demand;
+    S.demand = Math.round(demand * 1.15);
+    const t = traffic(S);
+    S.demand = demand;
+    const ok = t.queue === 0 && t.failing === 0 && t.reachable;
+    return {
+      title: 'Večerní špička', manual: ok ? 0 : 1, learn: 'm3',
+      text: ok ? `${t.players.toLocaleString('cs')} hráčů naráz a nikdo nečekal.` : t.reachable ? `Do hry se nevešlo ${(t.queue + t.failing).toLocaleString('cs')} hráčů.` : 'Hra stála, nebylo co zatížit.', by: 'kapacita navíc',
+    };
+  },
+  vypadek(S, host) {
+    host.up = false;
+    const during = traffic(S).reachable;
+    host.up = true;
+    reboot(S, host);
+    const back = serves(host);
+    return {
+      title: `${host.name} na 40 minut zmizel ze sítě`, manual: during && back ? 0 : 1, learn: 'm3', gap: during ? 0 : 40,
+      text: during ? (back ? 'Provoz převzaly ostatní servery a pak se vrátil do party.' : 'Provoz převzaly ostatní servery, ale hra na něm už nenaběhla.') : 'Jiný server, který by hru převzal, nebyl.', by: 'load balancer',
+    };
+  },
+  zaplata(S) {
+    const hosts = gameHosts(S);
+    const previous = remoteHead(S);
+    const [major, minor, patch = 0] = previous.files.VERSION.trim().split('.').map(Number);
+    const version = `${major}.${minor}.${patch + 1}`;
+    if (S.facts.nightly) {
+      S.remote.commits.push({ hash: `f1c${String(S.day).padStart(4, '0')}`, msg: `Bezpečnostní záplata ${version}`, files: { ...previous.files, VERSION: `${version}\n` } });
+      // Playbook se v noci opravdu spustí, takže rozbitý playbook nebo inventář ráno poznáš.
+      const { cwd, cmd } = S.facts.nightly;
+      let said = '';
+      const ctx = makeContext(S, { host: 'notebook', user: 'dev', cwd, emit: (kind, text) => { said += text; } });
+      execute(ctx, cmd);
+      const left = hosts.filter((h) => appOf(h)?.ver !== version);
+      const reason = /(?:ERROR\]: |FAILED! => |UNREACHABLE! => )(.*)/.exec(said)?.[1];
+      return {
+        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length, patched: !left.length, learn: 'm4', by: 'Ansible',
+        text: left.length ? `Noční playbook ji nedostal na ${left.map((h) => h.name).join(', ')}.${reason ? ` Hlásil: ${reason}` : ''}` : `Noční playbook ji nasadil na všech ${hosts.length} serverů.`,
+      };
+    }
+    const byScript = Boolean(S.facts.scriptDeploy);
+    return {
+      title: 'Vyšla bezpečnostní záplata', manual: byScript ? 1 : hosts.length, learn: 'm4',
+      text: byScript ? 'Skript na nasazení máš, ale někdo ho musí pustit.' : `Čeká na tebe ${hosts.length} přihlášení a ${hosts.length} aktualizací.`, by: 'Ansible',
+    };
+  },
+  disk(S) {
+    growLogs(S, 12 * GB);
+    const full = gameHosts(S).filter(diskFull);
+    return {
+      title: 'Ladicí log rostl celou noc', manual: full.length, learn: 'boss', lost: full.length * 35,
+      text: full.length ? `Plný disk: ${full.map((h) => h.name).join(', ')}. Postup hráčů se neměl kam uložit.` : 'Logrotate ho na každém serveru zabalil a místo uvolnil.', by: 'logrotate',
+    };
+  },
+};
+
+/** Které poruchy dnes v noci přijdou. S postupem hrou jich přibývá. */
+function plan(S) {
+  const next = random(S.seed * 7919 + S.day);
+  const done = (id) => Boolean(S.stars[id]?.done);
+  const kinds = ['spojeni', 'spicka', 'pad', 'restart'];
+  if (done('m3')) kinds.push('vypadek');
+  if (done('m4')) kinds.push('zaplata');
+  if (S.facts.diskEater) kinds.push('disk');
+  const step = Math.floor((NIGHT - 60) / kinds.length);
+  return kinds.map((kind, index) => ({ kind, at: 20 + index * step + Math.floor(next() * (step - 45)), roll: next() }));
+}
+
+export function sleepNight(S) {
+  const start = traffic(S);
+  const report = { day: S.day, kinds: [], events: [], requests: 0, outages: 0, auto: 0, manual: 0, lost: 0, served: 0 };
+  let minutes = 0;
+  let downtime = 0;
+  const pass = (until) => {
+    const t = traffic(S);
+    const span = until - minutes;
+    report.served += t.players * span;
+    if (!t.reachable) downtime += span;
+    minutes = until;
+  };
+  if (!start.reachable) {
+    report.manual += 1;
+    report.outages += 1;
+    report.events.push({ time: '22:00', title: 'Šel jsi spát se hrou, která neběží', text: 'Ráno neběžela pořád.', ok: false, learn: 'm2' });
+  }
+  const bed = Math.floor(S.clock / 86400) * 86400 + 22 * 3600;
+  S.clock = Math.max(S.clock, bed);
+  const slept = S.clock;
+  for (const { kind, at, roll } of plan(S)) {
+    pass(at);
+    S.clock = slept + at * 60;
+    const running = gameHosts(S).filter(serves);
+    const host = running[Math.floor(roll * running.length)];
+    // Co už leží, to nemůže spadnout podruhé.
+    if (!host && ['pad', 'restart', 'vypadek'].includes(kind)) continue;
+    const result = EVENTS[kind](S, host);
+    report.kinds.push(kind);
+    if (result.patched) report.patched = true;
+    if (result.gap) {
+      downtime += result.gap;
+      minutes += result.gap;
+    }
+    report.manual += result.manual;
+    report.lost += result.lost ?? 0;
+    if (result.manual) report.outages += 1;
+    else report.auto += 1;
+    report.events.push({ time: clockText(S.clock), title: result.title, text: result.text, ok: !result.manual, by: result.by, learn: result.learn });
+  }
+  pass(NIGHT);
+  const rent = Object.values(S.hosts).reduce((sum, h) => sum + (h.price ?? 0), 0) / 30;
+  const played = report.served / 60;
+  Object.assign(report, {
+    requests: Math.round(report.served * 9), served: undefined,
+    availability: Math.max(0, Math.round((1 - downtime / NIGHT) * 100000) / 1000),
+    profit: Math.round(played * 0.05 - rent),
+  });
+  delete report.served;
+  S.money += report.profit;
+  S.clock = slept + NIGHT * 60 + 7200;
+  S.day += 1;
+  S.mode = null;
+  S.shell = [S.shell[0]];
+  S.nights = [...S.nights, report].slice(-14);
+  return report;
+}

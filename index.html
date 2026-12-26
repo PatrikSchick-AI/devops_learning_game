@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRODUCTION – hra, ve které se naučíš DevOps</title>
+  <meta name="description" content="Provozuj vlastní online RPG. Čím víc se naučíš, tím míň musíš dělat ručně.">
+  <meta name="theme-color" content="#05070a">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="public/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="src/ui/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Přeskočit na hru</a>
+  <div class="frame">
+    <div class="terminal-window">
+      <header class="top">
+        <div class="title-bar">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="logo">PRODUCTION</span>
+          <nav id="tabs" class="tabs" aria-label="Části hry"></nav>
+          <div class="top-actions">
+            <button type="button" id="restart" class="plain">Znovu</button>
+            <button type="button" id="sleep" class="primary">Jdu spát</button>
+          </div>
+        </div>
+        <dl id="hud" class="hud" aria-label="Stav provozu"></dl>
+      </header>
+      <p id="storage" class="storage" role="alert" hidden>Prohlížeč nedovolil uložit postup. Po zavření stránky o něj přijdeš.</p>
+      <main id="main" tabindex="-1">
+        <noscript>Hra potřebuje zapnutý JavaScript.</noscript>
+      </main>
+    </div>
+  </div>
+  <div id="toasts" class="toasts" role="status"></div>
+  <dialog id="report" class="report-dialog" aria-labelledby="report-title"></dialog>
+  <dialog id="again" class="again" aria-labelledby="again-title">
+    <h2 id="again-title">Začít znovu?</h2>
+    <p>Můžeš se vrátit na začátek téhle mise, nebo smazat celý postup i s inventářem a hvězdami.</p>
+    <div class="actions">
+      <button type="button" id="again-no" class="secondary">Nic, hraju dál</button>
+      <button type="button" id="again-mission" class="secondary">Tuhle misi od začátku</button>
+      <button type="button" id="again-all" class="danger">Smazat a začít od nuly</button>
+    </div>
+  </dialog>
+  <script type="module" src="src/ui/main.js"></script>
+</body>
+</html>

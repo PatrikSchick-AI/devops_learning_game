@@ -1,0 +1,930 @@
+// Mise. Krok je splněný, když sedí stav světa (check), ne když hráč napíše určitý příkaz.
+// Pátý stupeň nápovědy (solution) jsou skutečné akce pro terminál. Test je všechny spustí a ověří, že krok splní.
+import { APP, DOMAIN, GAME_NAME, GB, LOG_ROTATE, NGINX_CONF, REPO_URL, ZONE, addHost, appOf, balancer, balancerBackends, diskFull, gameHosts, resolveName, serves, snapshot, traffic, CHANGELOG_11, CHANGELOG_12, appFiles } from '../engine/world.js';
+import { dir, file } from '../engine/fs.js';
+import { appLog, crash, logProtected, nginxTest, parseUnit, reboot } from '../engine/services.js';
+import { cloneRepo, remoteVersion } from '../engine/git.js';
+import { dropSessions } from '../engine/net.js';
+import { survives } from '../engine/night.js';
+
+const SYSTEMD = '/etc/systemd/system';
+const NUMBERS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
+const FLEET = NUMBERS.map((n) => `vps-${n}`);
+
+// ---------------------------------------------------------------- pomocníci
+
+const vps1 = (S) => S.hosts['vps-01'];
+/** Kde má hráč hru. Složku si volí sám, takže s ní řešení musí počítat. */
+export const gameDir = (S, name = 'vps-01') => {
+  const host = S.hosts[name];
+  return appOf(host)?.cwd ?? Object.keys(host.git)[0] ?? APP;
+};
+export const unitOf = (S, name = 'vps-01') => appOf(S.hosts[name])?.svc ?? Object.keys(S.hosts[name].units)[0] ?? 'krypta.service';
+const short = (path) => path.replace(/^\/home\/deploy(?=\/|$)/, '~');
+const bare = (unit) => unit.replace(/\.service$/, '');
+
+/** Jak se dostat z místa, kde hráč právě je, na daný stroj. */
+function go(S, host) {
+  const steps = [];
+  if (S.mode?.type === 'app') steps.push({ keys: '^C', why: 'Ctrl+C ukončí program, který ti drží terminál.' });
+  const here = S.shell.at(-1).host;
+  if (here === host) return steps;
+  if (here !== 'notebook') steps.push({ cmd: 'exit', why: 'Odhlásí tě ze serveru zpátky na notebook.' });
+  if (host === 'notebook') return steps;
+  steps.push({ cmd: `ssh ${host}`, why: 'Přihlásí tě na server. Adresu a uživatele si vezme z ~/.ssh/config.' });
+  if (!S.hosts[host].known) steps.push({ say: 'yes', why: 'Server vidíš poprvé, ssh se ptá, jestli mu věříš.' });
+  return steps;
+}
+
+const unitText = (S, restart) => {
+  const folder = gameDir(S);
+  return `[Unit]
+Description=Krypta Online
+After=network-online.target
+
+[Service]
+User=deploy
+WorkingDirectory=${folder}
+ExecStart=${folder}/krypta-server
+${restart ? 'Restart=on-failure\n' : ''}
+[Install]
+WantedBy=multi-user.target
+`;
+};
+
+const list = (names) => (names.length > 4 ? `${names.slice(0, 3).join(', ')} a další ${names.length - 3}` : names.join(', '));
+const current = (S) => gameHosts(S).filter((h) => appOf(h)?.ver === remoteVersion(S));
+const outdated = (S) => gameHosts(S).filter((h) => appOf(h)?.ver !== remoteVersion(S)).map((h) => h.name);
+const fragile = (S) => gameHosts(S).filter((h) => !survives(S, 'crash', h.name) || !survives(S, 'reboot', h.name)).map((h) => h.name);
+const everyHost = (S, fault) => gameHosts(S).every((h) => survives(S, fault, h.name));
+
+/** Když hra vůbec neběží, je to důležitější než cokoliv, co krok zrovna učí. */
+export function trouble(S) {
+  if (!S.stars.m2?.done) return null;
+  const dead = gameHosts(S).filter((h) => h.up && !appOf(h)).map((h) => h.name);
+  if (!dead.length || S.mission === 'm3' && dead.includes('vps-02')) return null;
+  return `Hra teď neběží na ${list(dead)}. Zjisti proč (systemctl status, journalctl) a zvedni ji.`;
+}
+
+/** V první misi si hráč snadno splete, na kterém stroji zrovna píše. */
+function onLaptop(S) {
+  if (appOf(S.hosts.notebook)) return 'Hra teď běží na tvém notebooku a na ten se hráči z internetu nedostanou. Ukonči ji a spusť ji na vps-01.';
+  if (Object.keys(S.hosts.notebook.git).length) return 'Kód máš na notebooku. Potřebuješ ho na vps-01, tam se přihlas a stáhni ho znovu.';
+  return null;
+}
+
+// ---------------------------------------------------------------- mise 01
+
+const m1 = {
+  id: 'm1', number: '01', title: 'U mě to funguje', learn: ['ssh', 'linux', 'git'],
+  intro: [
+    'Napsal jsi online RPG Krypta Online. Kámoši ho chtějí hrát, jenže běží jenom na tvém notebooku.',
+    'Koupil jsi první server: vps-01, dvacet dolarů měsíčně. Prázdný Linux někde v datacentru, bez monitoru a bez myši.',
+    'Přihlašovací údaje máš v poznamky.txt. Dostaň tam hru a spusť ji.',
+  ],
+  outro: 'Pět lidí hraje na tvém serveru. Hra ale běží v tvém terminálu a drží ho obsazený. To se ti ještě vymstí.',
+  discord: [['Pepa69', 'Tak kdy to pustíš? Sedím u toho od šesti.'], ['Bohouš', 'Čau, jsem Bohouš a dvacet let spravuju servery. Když se zasekneš, klikni na nápovědu, poradím.']],
+  outroDiscord: [['Pepa69', 'JEDE TO! Jsem tam!'], ['MamaVolalaKObedu', 'Mám nekromanta, kdo jde do krypty?']],
+  steps: [
+    {
+      id: 'login', title: 'Přihlas se na server',
+      goal: 'Otevři si terminál na vps-01. Od téhle chvíle příkazy poběží tam, ne u tebe.',
+      check: (S) => Boolean(S.facts['ssh:vps-01']),
+      nudge: (S) => (S.facts.sshDenied ? `Server tě odmítl, protože ses hlásil jako ${S.facts.sshDenied}. Uživatel na serveru se jmenuje deploy.` : onLaptop(S)),
+      hints: [
+        'Podívej se do poznamky.txt, co ti poslal poskytovatel. Soubor vypíše příkaz cat.',
+        'Server nemá monitor. Ovládá se přes síť šifrovaným spojením, kterému se říká SSH. Místo hesla se prokazuješ klíčem, který už v notebooku máš.',
+        'Nástroj se jmenuje ssh a chce vědět, kdo jsi a kam jdeš: ssh uživatel@adresa.',
+        '`ssh deploy@203.0.113.11`: deploy je uživatel na serveru, za zavináčem je adresa. Napoprvé se ssh zeptá na otisk klíče serveru, odpovídá se yes.',
+      ],
+      solution: (S) => go(S, 'vps-01'),
+      learned: 'SSH ti dá terminál na cizím stroji. Otisk klíče serveru si notebook uložil do ~/.ssh/known_hosts, a kdyby se někdy změnil, ssh tě varuje.',
+    },
+    {
+      id: 'clone', title: 'Stáhni hru na server',
+      goal: `Založ složku ~/apps a stáhni do ní kód z ${REPO_URL}`,
+      check: (S) => Object.keys(vps1(S).git).some((path) => vps1(S).fs[`${path}/start.sh`]),
+      nudge: (S) => onLaptop(S),
+      hints: [
+        'Hra je uložená v Gitu. Musíš mít kód přímo na serveru, na notebooku je k ničemu.',
+        'Git umí stáhnout celý projekt i s historií do nové složky. Říká se tomu klonování.',
+        'Složku založí mkdir, přejdeš do ní pomocí cd a projekt stáhne git clone.',
+        `\`git clone ${REPO_URL}\` vytvoří složku server tam, kde právě stojíš. Kde stojíš, řekne pwd.`,
+      ],
+      solution: (S) => [
+        ...go(S, 'vps-01'),
+        { cmd: 'mkdir -p ~/apps', why: 'Založí složku. S -p nenadává, když už existuje.' },
+        { cmd: 'cd ~/apps', why: 'Přejde do ní.' },
+        { cmd: `git clone ${REPO_URL}`, why: 'Stáhne projekt do nové složky server.' },
+      ],
+      learned: 'Klon je celá kopie projektu včetně historie. Novou verzi pak jen stáhneš přes git pull a nic ručně nekopíruješ.',
+    },
+    {
+      id: 'start', title: 'Spusť ji',
+      goal: 'Rozběhni server hry tak, aby se na něj hráči připojili. Jak se spouští, píše README.',
+      check: (S) => serves(vps1(S)),
+      nudge: (S) => onLaptop(S),
+      hints: [
+        'Přečti si README.md ve složce hry. A když ti systém něco odmítne, přečti si pořádně proč.',
+        'Linux u každého souboru hlídá, kdo ho smí číst, měnit a spustit. Stažený skript právo ke spuštění mít nemusí. Uvidíš to v ls -l jako chybějící písmeno x.',
+        'Právo přidá chmod. Program z aktuální složky se spouští s ./ na začátku.',
+        '`chmod +x start.sh` přidá právo ke spuštění (x jako execute). `./start.sh` ho pustí. Tečka znamená „tahle složka“.',
+      ],
+      solution: (S) => [
+        ...go(S, 'vps-01'),
+        { cmd: `cd ${short(gameDir(S))}`, why: 'Hra hledá svoje soubory v aktuální složce, proto musíš být v ní.' },
+        { cmd: 'chmod +x start.sh', why: 'Dá skriptu právo ke spuštění.' },
+        { cmd: './start.sh', why: 'Spustí hru.' },
+      ],
+      after: (S) => { S.demand = 5; },
+      learned: 'Permission denied skoro vždycky znamená práva, ne rozbitý program. ls -l ti je ukáže, chmod je změní.',
+    },
+  ],
+  stars: [
+    { name: 'Funguje', text: 'Hra běží na serveru a hráči se připojí.', check: (S) => serves(vps1(S)) },
+    { name: 'Spolehlivé', text: 'Hra přežije, když zaklapneš notebook a SSH spojení spadne.', check: (S) => survives(S, 'hangup', 'vps-01') },
+    { name: 'Samo', text: 'Po restartu serveru naběhne hra bez tebe.', check: (S) => survives(S, 'reboot', 'vps-01') },
+  ],
+};
+
+// ---------------------------------------------------------------- mise 02
+
+const isService = (S) => Boolean(appOf(vps1(S))?.svc);
+
+const m2 = {
+  id: 'm2', number: '02', title: 'Kde je sakra můj server?', learn: ['logs-and-metrics', 'tcp-ip'],
+  intro: [
+    'Je ráno. Notebook v noci usnul a Discord hoří: hra nejde.',
+    'Server žije, platíš ho a na ping odpovídá. Jen na něm něco není, co tam včera bylo.',
+    'Zjisti, co se stalo, a zařiď, aby se to neopakovalo.',
+  ],
+  outro: 'Zaklapneš notebook a hra jede dál. Spadne a sama se zvedne. O ten první problém už se nikdy nemusíš starat.',
+  start(S) {
+    S.mode = null;
+    dropSessions(S);
+    if (!survives(S, 'crash', 'vps-01')) crash(S, vps1(S));
+    S.demand = 10;
+    S.term.push({ k: 'note', s: 'client_loop: send disconnect: Broken pipe\nNotebook usnul a spojení na vps-01 spadlo.\n' });
+  },
+  discord: [['Pepa69', 'Ty vole, já byl u posledního bosse.'], ['MamaVolalaKObedu', 'Mně to píše „server nedostupný“. Vám taky?'], ['Bohouš', 'Nesahej hned na restart. Nejdřív zjisti, co se stalo, jinak to zítra řešíš znova.']],
+  outroDiscord: [['Pepa69', 'Dobrý, dal jsem ho. Padla legendární helma.'], ['Bohouš', 'Služba, která se sama zvedne. Teď můžeš jít v klidu spát. Teda skoro.']],
+  steps: [
+    {
+      id: 'look', title: 'Ověř, že hra opravdu neběží',
+      goal: 'Přihlas se na vps-01 a podívej se na běžící procesy.',
+      check: (S) => Boolean(S.facts.seenDown) || isService(S),
+      hints: [
+        'Server jede, takže problém bude v tom, co na něm běží. Nebo neběží.',
+        'Každý spuštěný program je proces a má svoje číslo. Když proces skončí, hra neexistuje, i kdyby na disku ležely všechny soubory.',
+        'Procesy vypíše ps aux. Jeden konkrétní najdeš přes grep nebo rovnou pgrep.',
+        '`ps aux | grep krypta`: ps vypíše všechno, svislítko pošle výpis do grepu a ten nechá jen řádky se slovem krypta. Prázdno znamená, že neběží.',
+      ],
+      solution: (S) => [...go(S, 'vps-01'), { cmd: 'ps aux', why: 'Vypíše všechny běžící procesy. krypta-server mezi nimi chybí.' }],
+      learned: '„Server jede“ a „aplikace jede“ jsou dvě různé věci. První krok u každého výpadku je zjistit, která z nich neplatí.',
+    },
+    {
+      id: 'why', title: 'Zjisti, co ji zabilo',
+      goal: 'Hra si vede deník ve složce logs. Najdi v něm poslední slova.',
+      check: (S) => Boolean(S.facts.seenDeath) || isService(S),
+      hints: [
+        'Programy si píšou, co dělají. Umírající program obvykle stihne napsat proč.',
+        'Takovému deníku se říká log. Nejnovější záznam je vždycky na konci souboru.',
+        'Konec souboru ukáže tail. Log hry je v podsložce logs.',
+        '`tail -n 20 server.log`: posledních dvacet řádků. Zajímá tě ten úplně poslední. SIGHUP je signál, který systém pošle programům, když terminál, ze kterého jsi je spustil, zmizí.',
+      ],
+      solution: (S) => [...go(S, 'vps-01'), { cmd: `tail -n 20 ${short(gameDir(S))}/logs/server.log`, why: 'Ukáže konec logu. SIGHUP = terminál zavěsil a vzal program s sebou.' }],
+      learned: 'Program spuštěný v SSH patří tomu přihlášení. Spojení spadne, systém pošle SIGHUP („zavěšeno“) a program skončí. A i když ho odpojíš přes nohup, po pádu ho nikdo nezvedne.',
+    },
+    {
+      id: 'service', title: 'Udělej z hry službu',
+      goal: 'Ať hru spouští systém, ne ty. Vytvoř službu pro systemd a spusť ji pod uživatelem deploy.',
+      check: (S) => isService(S) && appOf(vps1(S)).user === 'deploy' && serves(vps1(S)),
+      nudge(S) {
+        const host = vps1(S);
+        const app = appOf(host);
+        const unit = Object.values(host.units)[0];
+        if (app && !app.svc) return 'Hra běží, ale pořád ručně z terminálu. Port 8080 je tím obsazený, takže ji před spuštěním služby ukonči (pkill krypta).';
+        if (app?.svc && app.user !== 'deploy') return `Služba běží pod uživatelem ${app.user}. Kdyby v ní někdo našel díru, má celý server. Přidej do [Service] řádek User=deploy.`;
+        if (unit?.failed) return 'Služba se pokusila naběhnout a umřela. Důvod najdeš v systemctl status nebo journalctl -u.';
+        if (Object.keys(host.fs).some((p) => p.startsWith(`${SYSTEMD}/`))) return 'Soubor služby už existuje, teď ho ještě spusť: sudo systemctl start jméno.';
+        return null;
+      },
+      hints: [
+        'Potřebuješ, aby hru spouštěl někdo, kdo nikdy neodchází. Ty to nejsi.',
+        'Na Linuxu je to systemd. Běží od startu serveru a stará se o služby. Každou službu popisuje malý textový soubor.',
+        'Soubor patří do /etc/systemd/system/krypta.service a zapisuje se přes sudo. Řídíš ho příkazem systemctl.',
+        'V části [Service] řekneš, kdo ji pouští (User), odkud (WorkingDirectory) a co přesně (ExecStart, celou cestou od lomítka). `sudo systemctl start krypta` ji spustí, `systemctl status krypta` ukáže, jak se má.',
+      ],
+      solution: (S) => [
+        ...go(S, 'vps-01'),
+        ...(appOf(vps1(S)) && !isService(S) ? [{ cmd: 'pkill krypta', why: 'Ukončí ručně spuštěnou hru, aby uvolnila port.' }] : []),
+        ...(isService(S) ? [{ cmd: `sudo systemctl stop ${bare(unitOf(S))}`, why: 'Zastaví službu, která běží pod špatným uživatelem.' }] : []),
+        { edit: `${SYSTEMD}/krypta.service`, text: unitText(S, false), cmd: `sudo nano ${SYSTEMD}/krypta.service`, why: 'Popis služby: kdo, odkud a co spustit.' },
+        { cmd: 'sudo systemctl daemon-reload', why: 'Řekne systemd, ať si soubory služeb přečte znovu.' },
+        { cmd: 'sudo systemctl start krypta', why: 'Spustí službu.' },
+        { cmd: 'systemctl status krypta', why: 'Ověří, že opravdu běží. Start totiž mlčí, i když program hned spadne.' },
+      ],
+      learned: 'Služba nepatří žádnému terminálu. systemctl start mlčí, i když program hned umře, takže po něm vždycky zkontroluj status.',
+    },
+    {
+      id: 'survive', title: 'Ať se zvedne sama',
+      goal: 'Hra musí přežít vlastní pád i restart celého serveru, bez tebe.',
+      check: (S) => survives(S, 'crash', 'vps-01') && survives(S, 'reboot', 'vps-01'),
+      nudge(S) {
+        const host = vps1(S);
+        const unit = host.units[unitOf(S)];
+        const saved = host.fs[`${SYSTEMD}/${unitOf(S)}`];
+        if (!isService(S)) return 'Hra teď neběží jako služba.';
+        if (unit && saved && unit.raw !== saved.c) return 'Soubor služby jsi změnil, ale systemd si pamatuje starou verzi. Chybí sudo systemctl daemon-reload.';
+        const crashOk = survives(S, 'crash', 'vps-01');
+        const bootOk = survives(S, 'reboot', 'vps-01');
+        if (crashOk && !bootOk) return 'Pád už ustojí. Restart serveru ještě ne: služba není zapnutá pro start systému.';
+        if (!crashOk && bootOk) return 'Po restartu serveru naběhne. Když ale spadne sama, nikdo ji nezvedne.';
+        return null;
+      },
+      hints: [
+        'Jsou to dvě různé situace: spadne hra a spadne server. Každá se řeší jinde.',
+        'systemd umí službu po pádu znovu pustit, ale musíš mu to dovolit. A umí ji pustit při startu systému, ale jen když je zapnutá.',
+        'Pád řeší volba Restart= v souboru služby. Start se systémem zapíná systemctl enable.',
+        '`Restart=on-failure` patří do části [Service]. Po změně souboru vždycky `sudo systemctl daemon-reload`. `sudo systemctl enable krypta` ji zapne pro příští start serveru, teď hned nic nespustí.',
+      ],
+      solution: (S) => [
+        ...go(S, 'vps-01'),
+        { edit: `${SYSTEMD}/${unitOf(S)}`, text: unitText(S, true), cmd: `sudo nano ${SYSTEMD}/${unitOf(S)}`, why: 'Přibyl řádek Restart=on-failure.' },
+        { cmd: 'sudo systemctl daemon-reload', why: 'Bez toho systemd jede podle staré verze souboru.' },
+        { cmd: `sudo systemctl restart ${bare(unitOf(S))}`, why: 'Spustí hru podle nového popisu.' },
+        { cmd: `sudo systemctl enable ${bare(unitOf(S))}`, why: 'Zapne službu pro start systému.' },
+      ],
+      learned: 'start = teď hned, enable = při příštím startu serveru. Potřebuješ obojí. Restart=on-failure se postará o pády.',
+    },
+    {
+      id: 'verify', title: 'Ověř to očima hráče',
+      goal: `Z notebooku (ne ze serveru) se zeptej hry na adrese http://${GAME_NAME}:8080/health, jak se má.`,
+      check: (S) => Boolean(S.facts['curl:notebook:vps-01']),
+      nudge: (S) => (S.shell.at(-1).host !== 'notebook' ? 'Jsi pořád na serveru. Odtud se dostaneš i na věci, které hráč nevidí. Odhlas se příkazem exit.' : null),
+      hints: [
+        'Zelený status na serveru neříká, že se k hře dostane hráč. Musíš se podívat odjinud.',
+        'Hra poslouchá na portu 8080 a na adrese /health odpovídá, jestli je v pořádku. Takové adrese se říká health check.',
+        'Webovou adresu z terminálu zavolá curl.',
+        `\`curl http://${GAME_NAME}:8080/health\`: jméno serveru, za dvojtečkou port, za lomítkem cesta. Čekáš odpověď se stavem ok.`,
+      ],
+      solution: (S) => [...go(S, 'notebook'), { cmd: `curl http://${GAME_NAME}:8080/health`, why: 'Zeptá se hry stejnou cestou, jakou jde hráč.' }],
+      learned: 'Zkontrolovat to zevnitř nestačí. Teprve odpověď z venku znamená, že to hráčům jede.',
+    },
+  ],
+  stars: [
+    { name: 'Funguje', text: 'Hra běží jako služba, ne z terminálu.', check: (S) => isService(S) && serves(vps1(S)) },
+    { name: 'Spolehlivé', text: 'Služba se vzpamatuje z pádu i z restartu serveru.', check: (S) => survives(S, 'crash', 'vps-01') && survives(S, 'reboot', 'vps-01') },
+    { name: 'Samo', text: 'Celý vps-01 zmizí a hráči hrají dál. Na tohle jeden server nestačí.', check: (S) => survives(S, 'down', 'vps-01') },
+  ],
+};
+
+// ---------------------------------------------------------------- mise 03
+
+const lb = (S) => S.hosts['lb-01'];
+const throughBalancer = (S) => {
+  const names = (balancerBackends(S, lb(S)) ?? []).filter(serves).map((h) => h.name);
+  return new Set(names);
+};
+const zoneText = (ip) => `; Zjednodušená zóna. Skutečná má navíc záznam SOA.
+$ORIGIN ${DOMAIN}.
+$TTL 300
+@       IN  NS  ns1.${DOMAIN}.
+play    IN  A   ${ip}
+`;
+const nginxText = (addresses) => `upstream krypta {
+${addresses.map((a) => `    server ${a}:8080;\n`).join('')}}
+
+server {
+    listen 8080;
+
+    location / {
+        proxy_pass http://krypta;
+    }
+}
+`;
+
+function buySecondServer(S) {
+  const host = snapshot(S, 'vps-01', 'vps-02', 12);
+  host.fs[`${gameDir(S)}/config.ini`] = file('# Kuba: testoval jsem to jen u sebe\nbind = 127.0.0.1\n', 'deploy');
+  reboot(S, host);
+  addHost(S, balancer());
+}
+
+const m3 = {
+  id: 'm3', number: '03', title: 'Gratuluju, jsi slavnej', learn: ['networking', 'load-balancers', 'dns'],
+  intro: [
+    'Streamer Kolohnát si dal tvoji hru do večerního vysílání. Místo deseti hráčů jich přišlo 850.',
+    'Procesor jede na sto procent, odezva vyskočila z 24 ms skoro na dvě vteřiny a před přihlášením stojí fronta.',
+    'Jeden server to neutáhne. Vyber, co s tím, a dotáhni to do konce.',
+  ],
+  outro: 'Provoz se dělí mezi dva servery a výpadek jednoho nikdo nepozná. Jediné místo, které ještě může shodit všechno, je load balancer sám. To je téma pro další kapitolu.',
+  start(S) {
+    S.demand = 850;
+    const { fs } = S.hosts.notebook;
+    fs['/home/dev/dns'] ??= dir('dev');
+    fs[ZONE] ??= file(zoneText(S.dns.records[GAME_NAME]?.ip ?? '203.0.113.11'), 'dev');
+  },
+  discord: [['Kolohnát', 'Chat, tohle je hra roku. Všichni tam!'], ['Pepa69', 'Odkud se vzalo tolik lidí, já se tam nedostanu.'], ['Anonym4412', 'lagguje to jak prase'], ['Bohouš', 'Než něco koupíš, podívej se, co vlastně dochází.']],
+  outroDiscord: [['Kolohnát', 'Oprava za běhu, ani mě to nevyhodilo. Respekt.'], ['Anonym4412', 'ok beru zpet']],
+  steps: [
+    {
+      id: 'load', title: 'Zjisti, co serveru dochází',
+      goal: 'Podívej se na vps-01, jak moc je zatížený.',
+      check: (S) => Boolean(S.facts.seenLoad),
+      hints: [
+        'Mapa ti ukáže, že je server červený. Proč, to ti řekne jen on sám.',
+        'Dojít může procesor, paměť, disk nebo síť. Zatížení procesoru se udává číslem load average: kolik práce běží nebo čeká na procesor. Zdravé je nejvýš tolik, kolik má server jader.',
+        'Přehled dá top, samotné číslo uptime. Počet jader řekne nproc.',
+        '`uptime` ukáže load average za poslední minutu, pět a patnáct minut. `nproc` řekne, že jádra jsou dvě. Load 3,4 na dvou jádrech znamená, že se práce hromadí.',
+      ],
+      solution: (S) => [...go(S, 'vps-01'), { cmd: 'uptime', why: 'Load average je vyšší než počet jader.' }, { cmd: 'top', why: 'Všechen výkon bere krypta-server, není to nic cizího.' }],
+      learned: 'Zatížení čti vždycky proti počtu jader. Load 3,4 je na dvou jádrech problém a na šestnácti nuda.',
+    },
+    {
+      id: 'choose', title: 'Vyber řešení',
+      goal: 'Bohouš ti sepsal čtyři možnosti. Každá něco stojí a každá má následky. Můžeš jich zkusit víc.',
+      check: (S) => Boolean(S.hosts['vps-02'] && lb(S)),
+      nudge: (S) => (S.choices.choose?.length ? 'Trochu to pomohlo, ale fronta tam pořád je a celá hra dál stojí na jednom stroji.' : null),
+      options: [
+        {
+          id: 'bigger', name: 'Koupit výkonnější server', cost: 160, text: 'Stejný server, víc výkonu. Nic nemusíš nastavovat.',
+          apply(S) { vps1(S).capacity = 800; vps1(S).price = 60; },
+          result: 'Vejde se 800 hráčů místo 500. Fronta se zkrátila na 50 lidí a zítra jich přijde víc. A když tenhle jeden drahý stroj spadne, spadne všechno.',
+        },
+        {
+          id: 'tune', name: 'Optimalizovat, co máš', cost: 0, text: 'Zadarmo, stojí to jen tvůj večer.',
+          apply(S) { vps1(S).capacity += 100; S.clock += 3 * 3600; },
+          result: 'Tři hodiny práce a server zvládne o sto hráčů víc. Hezký, ale fronta zůstala.',
+        },
+        {
+          id: 'limit', name: 'Omezit počet hráčů', cost: 0, text: 'Pustíš jen tolik lidí, kolik server unese. Ostatní počkají.',
+          apply(S) { S.limit = vps1(S).capacity; },
+          result: 'Kdo je uvnitř, hraje plynule. Venku ale stojí fronta a píše ti na Discord, co si o tobě myslí.',
+          discord: [['Anonym4412', '„server je plnej“ už půl hodiny. dik.']],
+        },
+        {
+          id: 'second', name: 'Koupit druhý server a rozdělit provoz', cost: 30, text: 'Kopie serveru a před ně load balancer, který bude hráče rozdělovat. Nejvíc práce, ale jde to opakovat.',
+          apply: buySecondServer,
+          result: 'Máš vps-02 (kopie vps-01) a lb-01 s čerstvým nginxem. Zatím o sobě navzájem nevědí a hráči o nich taky ne.',
+          discord: [['Kuba', 'Ahoj, jsem tu novej! Ten vps-02 jsem ti už trochu nastavil, nemáš zač.'], ['Bohouš', 'Ajaj.']],
+        },
+      ],
+      hints: [
+        'Zeptej se u každé možnosti: co se stane, až hráčů bude dvakrát tolik? A co když ten server spadne?',
+        'Zvětšovat jeden stroj jde jen po strop a pořád je jen jeden. Přidávat další stroje strop nemá a výpadek jednoho neznamená konec.',
+        'Aby se hráči dělili mezi víc serverů, musí před nimi stát někdo, kdo je rozděluje: load balancer.',
+        'Čtvrtá možnost za 30 dolarů. Ty ostatní nejsou špatně, jen samy o sobě nestačí.',
+      ],
+      solution: () => [{ pick: 'second', why: 'Druhý server a load balancer.' }],
+      learned: 'Většímu stroji se říká vertikální škálování, víc strojům horizontální. To druhé ti navíc dá náhradu, když jeden vypadne.',
+    },
+    {
+      id: 'second', title: 'Rozchoď hru na vps-02',
+      goal: 'Na vps-02 hra běží, ale zvenku neodpovídá. Zjisti proč a oprav to.',
+      check: (S) => serves(S.hosts['vps-02']),
+      nudge(S) {
+        const app = appOf(S.hosts['vps-02']);
+        if (!app) return 'Na vps-02 teď hra vůbec neběží.';
+        const conf = S.hosts['vps-02'].fs[`${app.cwd}/config.ini`]?.c ?? '';
+        return /^\s*bind\s*=\s*127/m.test(conf) ? null : 'Nastavení je opravené, ale běžící hra ho četla při startu. Restartuj službu.';
+      },
+      hints: [
+        'Status je zelený a přesto se tam nikdo nedostane. Zjisti, kde hra poslouchá.',
+        'Program poslouchá na konkrétní adrese a portu. Na 127.0.0.1 ho slyší jen server sám. Na 0.0.0.0 ho slyší všichni.',
+        'Kdo kde poslouchá, vypíše ss -tlnp. Nastavení hry je v config.ini v její složce.',
+        '`ss -tlnp`: t = TCP, l = jen poslouchající, n = čísla místo jmen, p = který program. Uvidíš 127.0.0.1:8080. Oprav řádek bind v config.ini a restartuj službu.',
+      ],
+      solution: (S) => [
+        ...go(S, 'vps-02'),
+        { cmd: 'ss -tlnp', why: 'Hra poslouchá na 127.0.0.1, tedy jen sama pro sebe.' },
+        { cmd: `sed -i 's/127.0.0.1/0.0.0.0/' ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Přepíše adresu v nastavení.' },
+        { cmd: `sudo systemctl restart ${bare(unitOf(S, 'vps-02'))}`, why: 'Hra čte nastavení jen při startu.' },
+      ],
+      learned: 'Connection refused znamená: na server ses dostal, ale na té adrese a portu nikdo neposlouchá. Timeout znamená, že ses nedostal ani tam.',
+    },
+    {
+      id: 'balancer', title: 'Rozděl hráče mezi oba servery',
+      goal: 'Na lb-01 je čistý nginx. Nastav ho, ať přijímá hráče na portu 8080 a posílá je střídavě na vps-01 a vps-02.',
+      check: (S) => throughBalancer(S).has('vps-01') && throughBalancer(S).has('vps-02'),
+      nudge(S) {
+        const host = lb(S);
+        const test = nginxTest(S, host);
+        if (!test.ok) return 'V konfiguraci nginxu je chyba. sudo nginx -t ti řekne soubor i řádek.';
+        if (!Object.keys(test.conf).length) return null;
+        if (JSON.stringify(test.conf) !== JSON.stringify(host.nginx.loaded)) return 'Konfigurace je v pořádku, ale nginx jede podle staré. Načti ji: sudo systemctl reload nginx.';
+        const seen = throughBalancer(S);
+        return seen.size === 1 ? `Provoz jde zatím jen na ${[...seen][0]}.` : 'nginx nikoho na port 8080 herních serverů neposílá. Zkontroluj listen, upstream a proxy_pass.';
+      },
+      hints: [
+        'Hráči potřebují jednu adresu, za kterou se schovají oba servery.',
+        'nginx umí přijmout spojení a předat ho dál. Skupině serverů, mezi které vybírá, říká upstream. Střídá je popořadě a mrtvý přeskočí.',
+        `Konfigurace patří do ${NGINX_CONF}/krypta.conf a zapisuje se přes sudo. Kontroluje ji nginx -t. Servery v datacentru se mezi sebou volají vnitřními adresami 10.0.0.11 a 10.0.0.12.`,
+        'Blok `upstream krypta { … }` vyjmenuje servery. Blok `server { … }` řekne, na jakém portu poslouchat (`listen 8080;`) a kam to předat (`proxy_pass http://krypta;`). Pak `sudo nginx -t` a `sudo systemctl reload nginx`.',
+      ],
+      solution: (S) => [
+        ...go(S, 'lb-01'),
+        { edit: `${NGINX_CONF}/krypta.conf`, text: nginxText(['10.0.0.11', '10.0.0.12']), cmd: `sudo nano ${NGINX_CONF}/krypta.conf`, why: 'Skupina dvou serverů a pravidlo, že všechno z portu 8080 jde na ni.' },
+        { cmd: 'sudo nginx -t', why: 'Kontrola nanečisto. S chybou by reload neprošel.' },
+        { cmd: 'sudo systemctl reload nginx', why: 'Načte nové nastavení a nikoho neodpojí.' },
+      ],
+      after(S) {
+        if (!S.limit) return;
+        delete S.limit;
+        S.discord.push({ who: 'Bohouš', text: 'Ten limit hráčů jsem vypnul, už ho nepotřebuješ.', at: S.clock });
+      },
+      learned: 'Reload načte nastavení bez přerušení. Restart by spojení přerušil, a s chybou v konfiguraci by nginx zůstal ležet.',
+    },
+    {
+      id: 'dns', title: 'Přesměruj hráče na load balancer',
+      goal: `Jméno ${GAME_NAME} pořád ukazuje na vps-01. Změň ho v zónovém souboru ~/dns na notebooku na adresu lb-01.`,
+      check: (S) => S.dns.records[GAME_NAME]?.ip === lb(S).ip,
+      nudge(S) {
+        const record = S.dns.records[GAME_NAME];
+        if (!record) return `V zóně chybí záznam play, hráči teď ${GAME_NAME} vůbec nenajdou.`;
+        return record.ip.startsWith('10.') ? 'To je vnitřní adresa datacentra. Z internetu na ni nikdo nedosáhne, potřebuješ veřejnou.' : null;
+      },
+      hints: [
+        'Load balancer stojí, ale hráči o něm nevědí. Podle čeho hledají tvoji hru?',
+        'Hráč zná jméno. Na adresu ho překládá DNS, takový telefonní seznam internetu. Záznam typu A říká: tohle jméno = tahle IPv4 adresa.',
+        `Seznam pro tvoji doménu je soubor ${ZONE.replace('/home/dev', '~')}. Veřejnou adresu lb-01 najdeš na mapě nebo v ~/.ssh/config.`,
+        'Na řádku `play IN A 203.0.113.11` přepiš adresu na 203.0.113.5. Po uložení se zóna zveřejní sama.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        ...(S.dns.records[GAME_NAME]?.ip === '203.0.113.11' && S.hosts.notebook.fs[ZONE]?.c.includes('203.0.113.11')
+          ? [{ cmd: `sed -i 's/203.0.113.11/${lb(S).ip}/' ~/dns/${DOMAIN}.zone`, why: 'Vymění starou adresu za adresu load balanceru.' }]
+          : [{ edit: ZONE, text: zoneText(lb(S).ip), cmd: `nano ~/dns/${DOMAIN}.zone`, why: 'Zóna s adresou load balanceru.' }]),
+      ],
+      learned: 'Hráči si pamatují jméno, ty měníš adresu za ním. Proto se servery dají vyměnit, aniž by si toho někdo všiml.',
+    },
+    {
+      id: 'ttl', title: 'Počkej, až si toho všimnou hráči',
+      goal: 'Zónu jsi změnil, ale provoz jde pořád na vps-01. Zjisti proč a počkej, až se přesune.',
+      check: (S) => resolveName(S, GAME_NAME)?.ip === lb(S).ip && traffic(S).queue === 0 && traffic(S).players >= 850,
+      nudge(S) {
+        const seen = resolveName(S, GAME_NAME);
+        if (seen?.cached && seen.ip !== lb(S).ip) return `Resolvery si starou adresu pamatují ještě ${Math.round(seen.ttl)} vteřin.`;
+        return throughBalancer(S).size < 2 ? 'DNS už míří na lb-01, ale za ním teď neběží oba herní servery.' : null;
+      },
+      hints: [
+        'Zeptej se DNS dvakrát: jednou jako hráč a jednou přímo u zdroje. Dostaneš různé odpovědi.',
+        'Odpovědi z DNS se po cestě ukládají, aby se nemuselo pořád ptát. Jak dlouho, říká číslo TTL ve vteřinách. Ty ho máš 300.',
+        `Ptá se příkaz dig. Dotaz přímo na zdroj pošleš přes @ns1.${DOMAIN}. Čas ve hře posune sleep.`,
+        `\`dig ${GAME_NAME}\` ukáže uloženou odpověď a kolik vteřin jí zbývá. \`dig @ns1.${DOMAIN} ${GAME_NAME}\` ukáže novou. Pak \`sleep 300\`.`,
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { cmd: `dig ${GAME_NAME}`, why: 'Stará adresa z paměti a vteřiny, které jí zbývají.' },
+        { cmd: `dig @ns1.${DOMAIN} ${GAME_NAME}`, why: 'Přímo u zdroje už je nová.' },
+        { cmd: 'sleep 300', why: 'Počká, až uložené odpovědi vyprší.' },
+      ],
+      learned: 'Před plánovanou změnou sniž TTL den předem, třeba na 60. Pak se hráči přesunou za minutu místo za hodiny.',
+    },
+  ],
+  stars: [
+    { name: 'Funguje', text: '850 hráčů hraje a nikdo nestojí ve frontě.', check: (S) => S.demand >= 850 && traffic(S).queue === 0 && traffic(S).failing === 0 && traffic(S).reachable },
+    { name: 'Spolehlivé', text: 'Vypadne kterýkoliv herní server a hra jede dál.', check: (S) => gameHosts(S).length > 1 && everyHost(S, 'down') },
+    {
+      name: 'Samo', text: 'Vypadne kterýkoliv herní server a nikdo kvůli tomu ani nečeká ve frontě. Dva servery jsou na to málo.',
+      check: (S) => gameHosts(S).length > 2 && gameHosts(S).every((h) => {
+        h.up = false;
+        const { queue, failing, reachable } = traffic(S);
+        h.up = true;
+        return reachable && !queue && !failing;
+      }),
+    },
+  ],
+};
+
+// ---------------------------------------------------------------- mise 04
+
+const CODE = '/home/dev/krypta-server';
+const ANSIBLE = '/home/dev/ansible';
+
+function growFleet(S) {
+  for (let n = 3; n <= 10; n += 1) reboot(S, snapshot(S, 'vps-02', FLEET[n - 1], 10 + n));
+  // Poskytovatel zapojil nové servery do upstreamu, který hráč napsal v misi 03.
+  const { fs, nginx } = lb(S);
+  const added = FLEET.slice(2).map((name) => `    server ${S.hosts[name].priv}:8080;\n`).join('');
+  for (const [path, node] of Object.entries(fs)) {
+    if (!path.startsWith(`${NGINX_CONF}/`) || node.t !== 'f') continue;
+    node.c = node.c.replace(/(\bupstream\s+\S+\s*\{[^}]*?)[ \t]*\n?[ \t]*\}/, (all, body) => `${body.trimEnd()}\n${added}}`);
+  }
+  let test = nginxTest(S, lb(S));
+  if (test.ok) nginx.loaded = test.conf;
+  if (!test.ok || (balancerBackends(S, lb(S)) ?? []).length < 10) {
+    for (const path of Object.keys(fs)) if (path.startsWith(`${NGINX_CONF}/`)) delete fs[path];
+    fs[`${NGINX_CONF}/krypta.conf`] = file(nginxText(FLEET.map((name) => S.hosts[name].priv)));
+    test = nginxTest(S, lb(S));
+    nginx.loaded = test.conf;
+  }
+  nginx.active = true;
+}
+
+const updateLine = (S) => `cd ${short(gameDir(S))} && git pull && sudo systemctl restart ${bare(unitOf(S))}`;
+const deployScript = (S) => `#!/usr/bin/env bash
+# Nasadí nejnovější verzi hry na všechny servery.
+set -uo pipefail
+
+for i in {01..10}; do
+  server="vps-$i"
+  echo "== $server"
+  ssh -o StrictHostKeyChecking=accept-new "$server" '${updateLine(S)}'
+done
+`;
+const inventoryText = `[krypta]
+vps-[01:10]
+
+[krypta:vars]
+ansible_user=deploy
+`;
+const playbookText = (S) => `- name: Krypta Online na všech serverech
+  hosts: krypta
+  become: true
+
+  tasks:
+    - name: Kód hry v nejnovější verzi
+      ansible.builtin.git:
+        repo: ${REPO_URL}
+        dest: ${gameDir(S)}
+        version: main
+      become: false
+      notify: Restartuj hru
+
+    - name: Popis služby
+      ansible.builtin.copy:
+        src: ${unitOf(S)}
+        dest: ${SYSTEMD}/${unitOf(S)}
+        mode: "0644"
+      notify: Restartuj hru
+
+    - name: Služba běží a startuje se serverem
+      ansible.builtin.systemd:
+        name: ${bare(unitOf(S))}
+        state: started
+        enabled: true
+        daemon_reload: true
+
+  handlers:
+    - name: Restartuj hru
+      ansible.builtin.systemd:
+        name: ${bare(unitOf(S))}
+        state: restarted
+        daemon_reload: true
+`;
+
+/** Kuba „pomohl“: na dvou serverech vypnul zvedání po pádu a na jednom start se systémem. */
+function kubaHelps(S) {
+  for (const name of ['vps-07', 'vps-09']) {
+    const host = S.hosts[name];
+    const unit = unitOf(S, name);
+    const node = host.fs[`${SYSTEMD}/${unit}`];
+    if (!node || !host.units[unit]) continue;
+    node.c = node.c.replace(/^Restart=.*\n/m, '# Restart= jsem vypnul, dělalo to divný věci. Kuba\n');
+    Object.assign(host.units[unit], { def: parseUnit(node.c), raw: node.c });
+    if (name === 'vps-09') host.units[unit].enabled = false;
+  }
+  S.remote.commits.push({ hash: 'c0ba112', msg: 'Hotfix 1.2: duplikace zlata (Kuba)', files: appFiles('1.2', CHANGELOG_12) });
+}
+
+const fullRun = (S) => Boolean(S.facts.playbook?.ok) && FLEET.every((name) => S.facts.playbook.hosts.includes(name));
+
+const m4 = {
+  id: 'm4', number: '04', title: 'Automatizace jsem já', learn: ['manual-processes', 'bash', 'remote-automation', 'yaml', 'ansible', 'automation'],
+  intro: [
+    'Hráčů jsou čtyři tisíce a serverů deset. Nové si poskytovatel vyrobil jako kopie vps-02 a rovnou je zapojil do load balanceru.',
+    'Máš hotovou verzi 1.1 s opravou bosse. Leží na notebooku ve složce ~/krypta-server a čeká, až ji vydáš.',
+    'Deset serverů, deset přihlášení, deset aktualizací. Zatím.',
+  ],
+  outro: 'Jeden příkaz a deset serverů je v přesně popsaném stavu. Bohouš ti playbook přidal do nočního plánu, takže záplaty už se nasazují samy.',
+  start(S) {
+    growFleet(S);
+    S.demand = 4000;
+    const { notebook } = S.hosts;
+    if (!notebook.git[CODE]) cloneRepo(S, notebook, CODE, 'dev');
+    if (remoteVersion(S) === '1.0') {
+      notebook.fs[`${CODE}/VERSION`] = file('1.1\n', 'dev');
+      notebook.fs[`${CODE}/CHANGELOG.md`] = file(CHANGELOG_11, 'dev');
+    }
+  },
+  discord: [['Kolohnát', 'Čtyři tisíce lidí. ČTYŘI TISÍCE.'], ['Pepa69', 'Boss v kryptě propadl podlahou a já s ním. Opravíš to?'], ['Bohouš', 'Udělej to nejdřív ručně. Vážně. Musíš cítit, proč se to automatizuje.']],
+  outroDiscord: [['Bohouš', 'Kdybych měl klobouk, smeknu.'], ['Kuba', 'A co budu teď dělat já?']],
+  steps: [
+    {
+      id: 'release', title: 'Vydej verzi 1.1',
+      goal: 'Na notebooku v ~/krypta-server ulož změny do Gitu a pošli je do společného repozitáře.',
+      check: (S) => remoteVersion(S) !== '1.0',
+      nudge(S) {
+        const repo = S.hosts.notebook.git[CODE];
+        if (repo?.ahead.length) return 'Commit máš, ale jen u sebe. Servery ho uvidí, až ho pošleš přes git push.';
+        return repo && Object.keys(repo.index).length ? 'Změny jsou připravené, teď je ulož: git commit -m "co se změnilo".' : null;
+      },
+      hints: [
+        'Servery si kód stahují z Gitu. Dokud tam nová verze není, nemají co stáhnout.',
+        'Vydání má tři kroky: vybrat změny, uložit je s popisem a poslat ostatním. Do posledního kroku je máš jen ty.',
+        'git status ukáže, co se změnilo. Dál git add, git commit a git push.',
+        '`git add .` vybere všechny změny v téhle složce. `git commit -m "zpráva"` je uloží. `git push` je pošle.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { cmd: 'cd ~/krypta-server', why: 'Git pracuje se složkou, ve které stojíš.' },
+        { cmd: 'git status', why: 'Co se změnilo od posledního uložení.' },
+        { cmd: 'git add .', why: 'Vybere všechny změny.' },
+        { cmd: 'git commit -m "Oprava bosse, verze 1.1"', why: 'Uloží je do historie s popisem.' },
+        { cmd: 'git push', why: 'Pošle je do společného repozitáře.' },
+      ],
+      learned: 'Commit je jen u tebe, push ho pošle ostatním. A protože je v historii každá verze, dá se kdykoliv vrátit.',
+    },
+    {
+      id: 'manual', title: 'Nasaď ji ručně na tři servery',
+      goal: 'Na každém serveru stáhni novou verzi a restartuj službu. Začni třemi.',
+      check: (S) => current(S).length >= 3,
+      nudge(S) {
+        const waiting = gameHosts(S).filter((h) => appOf(h) && h.fs[`${appOf(h).cwd}/VERSION`]?.c.trim() !== appOf(h).ver);
+        if (waiting.length) return `Na ${list(waiting.map((h) => h.name))} je nová verze stažená, ale běží stará. Program v paměti se sám nevymění, restartuj službu.`;
+        return current(S).length ? `Hotovo ${current(S).length} ze 3.` : null;
+      },
+      hints: [
+        'Udělej jeden server celý, od přihlášení po kontrolu. Druhý a třetí budou přesně totéž.',
+        'Na serveru je klon z mise 01. Stáhnout do něj novou verzi nestačí, běžící program pořád drží v paměti tu starou.',
+        'Novou verzi stáhne git pull, program vymění systemctl restart.',
+        'ssh umí příkaz jen pustit a hned se vrátit: `ssh vps-01 \'příkazy\'`. Pozor na apostrofy, bez nich by se část za && spustila u tebe.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        ...FLEET.filter((name) => outdated(S).includes(name)).slice(0, 3 - Math.min(3, current(S).length)).flatMap((name) => [
+          { cmd: `ssh ${name} '${updateLine(S)}'`, why: `Aktualizuje ${name}.` },
+          ...(S.hosts[name].known ? [] : [{ say: 'yes', why: 'Nový server, neznámý otisk klíče.' }]),
+        ]),
+      ],
+      learned: 'Tři hotové, sedm zbývá. Příště to bude dvacet. Téhle opakované ruční práci se říká toil a dobré týmy ji cíleně hubí.',
+    },
+    {
+      id: 'script', title: 'Napiš si na to skript',
+      goal: 'Dej ty samé příkazy do souboru deploy.sh na notebooku a nech smyčku obejít všech deset serverů.',
+      check: (S) => Boolean(S.facts.scriptDeploy),
+      nudge(S) {
+        const node = Object.entries(S.hosts.notebook.fs).find(([path, n]) => path.endsWith('.sh') && n.t === 'f' && !path.startsWith(CODE))?.[1];
+        const unknown = gameHosts(S).filter((h) => !h.known);
+        if (!node) return null;
+        if (unknown.length && !/StrictHostKeyChecking/.test(node.c)) return `Skript se nemá koho zeptat na otisk klíče u ${list(unknown.map((h) => h.name))}. Přidej ssh volbu -o StrictHostKeyChecking=accept-new.`;
+        return outdated(S).length ? `Stará verze pořád běží na: ${list(outdated(S))}.` : 'Všude je nová verze. Pusť skript jednou celý, ať vidíš, že to zvládne sám.';
+      },
+      hints: [
+        'Příkaz je pokaždé stejný, mění se jen číslo serveru. To je práce pro počítač.',
+        'Skript je soubor s příkazy, které bys jinak psal ručně. Smyčka for zopakuje stejný kus pro každou položku seznamu.',
+        'V Bashi: for i in {01..10}; do …; done. Hodnotu vložíš přes $i. Na první řádek patří #!/usr/bin/env bash.',
+        'Uvnitř smyčky: `ssh -o StrictHostKeyChecking=accept-new "vps-$i" \'cd … && git pull && sudo systemctl restart krypta\'`. Ta volba přijme klíč nového serveru, ale změněný klíč pořád odmítne.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { edit: '/home/dev/deploy.sh', text: deployScript(S), cmd: 'nano ~/deploy.sh', why: 'Smyčka přes deset serverů, na každém stejné tři příkazy.' },
+        { cmd: 'chmod +x ~/deploy.sh', why: 'Dá skriptu právo ke spuštění.' },
+        { cmd: '~/deploy.sh', why: 'A jede to samo.' },
+      ],
+      after: kubaHelps,
+      discord: [['Kuba', 'Čau, vydal jsem hotfix 1.2, šlo duplikovat zlato! A na vps-07 a vps-09 jsem ručně něco poladil, nemáš zač.'], ['Bohouš', 'Ručně. Poladil. Ty vole. Teď máš dva servery jiné než ostatní a skript to nepozná.']],
+      learned: 'Skript opakuje kroky. Neví ale, jak má server vypadat, takže když ho někdo rukou změní, nevšimne si toho.',
+    },
+    {
+      id: 'inventory', title: 'Sepiš servery pro Ansible',
+      goal: 'Vytvoř inventář se všemi deseti servery a ověř, že na ně Ansible dosáhne (modul ping).',
+      check: (S) => (S.facts.ansiblePing ?? 0) >= 10,
+      nudge(S) {
+        const unknown = gameHosts(S).filter((h) => !h.known).map((h) => h.name);
+        if (unknown.length) return `K ${list(unknown)} ses ještě nikdy nepřipojil, takže jejich klíči nevěříš a Ansible taky ne. Přihlas se tam jednou přes ssh.`;
+        return S.facts.ansiblePing ? `Ansible zatím dosáhl na ${S.facts.ansiblePing} z 10.` : null;
+      },
+      hints: [
+        'Skript říká, co se má udělat. Teď chceš napsat, jak má server vypadat. Nejdřív ale nástroj musí vědět, kterých serverů se to týká.',
+        'Ansible čte seznam serverů z inventáře. Nic se na ně neinstaluje, připojuje se přes SSH jako ty.',
+        'Inventář je textový soubor: jméno skupiny v hranatých závorkách a pod ním servery. Rozsah se píše vps-[01:10].',
+        '`ansible all -i inventory.ini -m ping`: all = všechny servery, -i = odkud vzít seznam, -m = který modul pustit. Není to síťový ping, zkouší přihlášení.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { cmd: 'mkdir -p ~/ansible && cd ~/ansible', why: 'Všechno kolem Ansiblu na jednom místě.' },
+        { edit: `${ANSIBLE}/inventory.ini`, text: inventoryText, cmd: 'nano ~/ansible/inventory.ini', why: 'Skupina krypta a v ní deset serverů.' },
+        { cmd: 'ansible all -i ~/ansible/inventory.ini -m ping', why: 'Zkusí se přihlásit na každý z nich.' },
+      ],
+      learned: 'Inventář je jediné místo, kde je napsané, jaké servery máš. Nový server znamená jeden řádek navíc.',
+    },
+    {
+      id: 'playbook', title: 'Popiš, jak má server vypadat',
+      goal: 'Napiš playbook, který na všech deseti serverech zařídí nejnovější kód, správný soubor služby a zapnutou běžící službu. Opraví i to, co rozbil Kuba.',
+      check: (S) => fullRun(S) && !outdated(S).length && !fragile(S).length,
+      nudge(S) {
+        if (!S.facts.playbook) return null;
+        if (!S.facts.playbook.ok) return 'Poslední běh skončil chybou. Řádky fatal ve výpisu říkají, který server a proč.';
+        if (!fullRun(S)) return `Playbook prošel jen na ${S.facts.playbook.hosts.length} z 10 serverů.`;
+        if (outdated(S).length) return `Hotovo bez chyb, ale stará verze běží na: ${list(outdated(S))}. Když se změní kód, musí se restartovat služba (notify a handler).`;
+        return fragile(S).length ? `Pád nebo restart pořád neustojí: ${list(fragile(S))}. Playbook musí hlídat i soubor služby a enabled.` : null;
+      },
+      hints: [
+        'Projdi v hlavě, co všechno musí na serveru platit, aby hra jela: kód, popis služby, běžící služba.',
+        'Playbook je seznam úloh v YAML. Úloha neříká „udělej“, ale „takhle to má být“. Ansible porovná skutečnost a změní jen to, co nesedí.',
+        `Moduly: git (kód), copy (soubor služby) a systemd (spuštěná a zapnutá). Hotový soubor služby si stáhni z vps-01 přes scp. Restart patří do handlers a vyvolá ho notify.`,
+        'V YAML rozhoduje odsazení mezerami, tabulátor je chyba. `become: true` spouští úlohy jako root, u gitu ho vypni, protože složka patří uživateli deploy. Nanečisto to zkusíš s --check.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { cmd: `scp vps-01:${SYSTEMD}/${unitOf(S)} ~/ansible/${unitOf(S)}`, why: 'Vezme si fungující soubor služby jako vzor pro všechny.' },
+        { edit: `${ANSIBLE}/site.yml`, text: playbookText(S), cmd: 'nano ~/ansible/site.yml', why: 'Tři úlohy a jeden handler, který restartuje jen tam, kde se něco změnilo.' },
+        ...(S.hosts.notebook.fs[`${ANSIBLE}/inventory.ini`]?.c === inventoryText ? [] : [{ edit: `${ANSIBLE}/inventory.ini`, text: inventoryText, cmd: 'nano ~/ansible/inventory.ini', why: 'Inventář se skupinou krypta, se kterou playbook počítá.' }]),
+        { cmd: 'cd ~/ansible', why: 'Playbook hledá soubory vedle sebe.' },
+        { cmd: 'ansible-playbook -i inventory.ini site.yml', why: 'Pustí ho na všech deset. Žluté changed znamená, že něco opravil.' },
+      ],
+      learned: 'Playbook opravil i Kubovy servery, protože porovnává skutečnost s popisem. Skript by přes ně přejel a nic nepoznal.',
+    },
+    {
+      id: 'again', title: 'Pusť ho ještě jednou',
+      goal: 'Spusť ten samý playbook znovu. Nemá se změnit vůbec nic.',
+      check: (S) => fullRun(S) && S.facts.playbook.changed === 0 && !outdated(S).length && !fragile(S).length,
+      nudge: (S) => (S.facts.playbook?.changed ? 'Poslední běh něco změnil. Když je to i podruhé, některá úloha pokaždé něco dělá, místo aby popisovala stav. Bývá to modul command nebo shell.' : null),
+      hints: [
+        'Dobrá automatizace se pozná podle toho, co udělá, když už není co dělat.',
+        'Vlastnosti „můžu to pustit stokrát a dopadne to stejně“ se říká idempotence. Díky ní se playbook nemusíš bát.',
+        'Pusť stejný příkaz a podívej se na závěrečný souhrn PLAY RECAP.',
+        'V PLAY RECAP má být u každého serveru changed=0. Handler se nespustí, protože ho nemá kdo vyvolat, takže se hra ani nerestartuje.',
+      ],
+      solution: (S) => [
+        ...go(S, 'notebook'),
+        { cmd: `cd ${(S.facts.playbook?.cwd ?? ANSIBLE).replace('/home/dev', '~')}`, why: 'Tam, odkud jsi ho pouštěl.' },
+        { cmd: (S.facts.playbook?.cmd ?? ['ansible-playbook', '-i', 'inventory.ini', 'site.yml']).join(' '), why: 'changed=0 na všech deseti.' },
+      ],
+      after: (S) => { S.facts.nightly = { cwd: S.facts.playbook.cwd, cmd: S.facts.playbook.cmd }; },
+      learned: 'Druhý běh beze změn dokazuje, že servery odpovídají popisu. Takový playbook může běžet každou noc bez dozoru.',
+    },
+  ],
+  stars: [
+    { name: 'Funguje', text: 'Na všech deseti serverech běží stejná, nejnovější verze.', check: (S) => gameHosts(S).length === 10 && !outdated(S).length && remoteVersion(S) !== '1.0' },
+    { name: 'Spolehlivé', text: 'Všech deset serverů hlídá playbook a každý z nich ustojí pád hry i restart.', check: (S) => fullRun(S) && !fragile(S).length },
+    { name: 'Samo', text: 'V noci vyjde záplata a ráno je nasazená, aniž bys vstal.', check: (S) => S.nights.some((n) => n.auto && n.patched) },
+  ],
+};
+
+// ---------------------------------------------------------------- boss
+
+const EATEN = 'vps-03';
+const rotateText = (S, name) => `${gameDir(S, name)}/logs/*.log {
+    su deploy deploy
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+`;
+/** Stejný příkaz jako pro site.yml, jen s jiným playbookem. */
+const playWith = (S, name) => {
+  const { cwd = ANSIBLE, cmd = ['ansible-playbook', '-i', 'inventory.ini', 'site.yml'] } = S.facts.nightly ?? {};
+  return { cwd, cmd: cmd.map((word) => (/\.ya?ml$/.test(word) ? name : word)).join(' ') };
+};
+
+const boss = {
+  id: 'boss', number: 'BOSS', title: 'Disk Eater', learn: [],
+  intro: [
+    'Kuba nechal ve verzi 1.2 zapnutý podrobný log. Hra si píše každý krok každého hráče, na deseti serverech, dnem i nocí.',
+    'Na jednom z nich došlo místo. Proces běží, load balancer mu dál posílá hráče a ti dostávají chybu.',
+    'Najdi ho, zachraň ho a pak zařiď, aby se to nestalo ani na těch dalších devíti.',
+  ],
+  outro: 'Disk Eater je mrtvý. Zbývá poslední zkouška: jdi spát a ráno zjisti, jestli tě ještě někdo potřebuje.',
+  start(S) {
+    S.facts.diskEater = true;
+    delete S.facts.seenDisk;
+    delete S.facts.seenLog;
+    gameHosts(S).forEach((host, index) => {
+      if (!appOf(host)) reboot(S, host);
+      const app = appOf(host);
+      if (!app) return;
+      if (!host.fs[app.log]) host.fs[app.log] = file('', app.user);
+      for (let n = 0; n < 30; n += 1) appLog(S, host, app, `DEBUG hrac=${1000 + n * 7} krok x=${n * 3} y=${n * 5} hp=100 mana=42`);
+      host.fs[app.log].size = Math.round((host.name === EATEN ? 40 : 23 + index * 0.3) * GB);
+    });
+  },
+  discord: [['Kolohnát', 'Každej desátej v chatu píše, že mu to hází chybu 503.'], ['Pepa69', 'Mně se neuložila legendární helma. NEULOŽILA SE.'], ['Kuba', 'Já nic. Já jen přidal log. Podrobnej.'], ['Bohouš', 'Disk Eater. Toho jsem neviděl roky.']],
+  outroDiscord: [['Pepa69', 'Helma je zpátky. Mám slzy v očích.'], ['Bohouš', 'Teď zkus to nejtěžší: jít spát.']],
+  steps: [
+    {
+      id: 'find', title: 'Najdi server, kterému došlo místo',
+      goal: 'Deset serverů, jeden má plný disk. Zjisti který.',
+      check: (S) => Boolean(S.facts.seenDisk || S.facts.seenLog),
+      hints: [
+        'Mapa ti napoví, který server hází chyby. Nebo se zeptej všech najednou, nástroj na to už máš.',
+        'Proces může běžet a přesto nefungovat. Když nemá kam zapsat, vrací chyby.',
+        'Obsazení disků ukáže df. Příkaz na všech serverech najednou pustí ansible s volbou -a.',
+        '`ansible all -i inventory.ini -a "df -h /"` pustí df na každém serveru. Hledej 100 %.',
+      ],
+      solution: (S) => [...go(S, 'notebook'), { cmd: `cd ${playWith(S, 'x.yml').cwd.replace('/home/dev', '~')}`, why: 'Složka s inventářem.' }, { cmd: 'ansible all -i inventory.ini -a "df -h /"', why: 'Zeptá se všech deseti na volné místo.' }, ...go({ ...S, shell: [{ host: 'notebook' }], mode: null }, EATEN), { cmd: 'df -h', why: 'Tady je to vidět: 100 %.' }],
+      learned: 'Plný disk umí zastavit i program, kterému nic není. df -h patří k prvním příkazům při každém divném výpadku.',
+    },
+    {
+      id: 'eater', title: 'Zjisti, co ten disk žere',
+      goal: `Na ${EATEN} najdi soubor, který zabral skoro všechno místo.`,
+      check: (S) => Boolean(S.facts.seenLog),
+      hints: [
+        'df řekne, že je plno. Neřekne čím.',
+        'Jdi od velkého k malému: změř složky, vlez do té největší a znovu.',
+        'Velikost složek měří du. Seřadí je sort.',
+        '`du -h ~ | sort -h`: du změří složky, -h píše velikosti čitelně, sort -h je seřadí, takže největší je dole.',
+      ],
+      solution: (S) => [...go(S, EATEN), { cmd: 'du -h ~ | sort -h | tail -n 5', why: 'Pět největších složek.' }, { cmd: `ls -lh ${short(gameDir(S, EATEN))}/logs`, why: 'A v ní viník.' }],
+      learned: 'df = kolik zbývá na celém disku. du = kolik zabírá konkrétní složka. Potřebuješ obojí.',
+    },
+    {
+      id: 'free', title: 'Uvolni místo',
+      goal: `Dostaň ${EATEN} zpátky do hry. Hra má log pořád otevřený, na to pozor.`,
+      check: (S) => serves(S.hosts[EATEN]) && !S.hosts[EATEN].leaked,
+      nudge(S) {
+        const host = S.hosts[EATEN];
+        if (host.leaked) return 'Soubor jsi smazal, ale df se nehnulo. Hra ho má pořád otevřený, takže místo drží dál (uvidíš ho v sudo lsof +L1). Pustí ho až po restartu služby.';
+        return !appOf(host) ? 'Místo možná je, ale hra teď neběží.' : null;
+      },
+      hints: [
+        'Smazat ten soubor je první nápad každého. Zkus to a pak se podívej na df znovu.',
+        'Dokud má program soubor otevřený, systém jeho místo neuvolní, ani když ho smažeš. Zmizí jen jméno.',
+        'Otevřený log je lepší vyprázdnit než smazat. Umí to truncate.',
+        '`truncate -s 0 server.log` nastaví velikost na nulu a hra píše do stejného souboru dál. Když už jsi ho smazal, pomůže restart služby.',
+      ],
+      solution: (S) => [
+        ...go(S, EATEN),
+        ...(S.hosts[EATEN].leaked || !appOf(S.hosts[EATEN]) ? [{ cmd: `sudo systemctl restart ${bare(unitOf(S, EATEN))}`, why: 'Zavře smazaný soubor a místo se uvolní.' }]
+          : [{ cmd: `truncate -s 0 ${short(appOf(S.hosts[EATEN]).log)}`, why: 'Vyprázdní log a nesmaže ho.' }]),
+        { cmd: 'df -h', why: 'Kontrola, že se místo opravdu vrátilo.' },
+      ],
+      learned: 'Smazaný soubor, který má program otevřený, zabírá místo dál. Proto se živé logy vyprazdňují, ne mažou.',
+    },
+    {
+      id: 'rotate', title: 'Ať se to neopakuje',
+      goal: `Nastav na ${EATEN} logrotate, který log hry každý den zabalí a uvolní i místo v otevřeném souboru.`,
+      check: (S) => logProtected(S.hosts[EATEN]),
+      nudge(S) {
+        const { fs } = S.hosts[EATEN];
+        const rules = Object.entries(fs).filter(([path, n]) => path.startsWith(`${LOG_ROTATE}/`) && n.t === 'f' && n.c.includes('server') || path.startsWith(`${LOG_ROTATE}/`) && n.t === 'f' && n.c.includes('*.log {'));
+        if (!rules.length) return null;
+        const [, rule] = rules[0];
+        if (rule.o !== 'root') return 'Pravidlo musí patřit uživateli root, jinak ho logrotate přeskočí.';
+        if (!/copytruncate|postrotate/.test(rule.c)) return 'Pravidlo log přejmenuje, ale hra bude psát do přejmenovaného dál. Přidej copytruncate.';
+        return !/daily|hourly|size/.test(rule.c) ? 'Týdně je pozdě, disk se zaplní dřív. Dej daily.' : 'Pravidlo ještě nesedí. Zkontroluj cestu k logu a závorky: sudo logrotate -d soubor.';
+      },
+      hints: [
+        'Vyprázdnil jsi ho teď. Kdo ho vyprázdní zítra?',
+        'Na otáčení logů je hotový nástroj, který už na serveru každý den běží. Jen o logu tvé hry neví.',
+        `Jmenuje se logrotate a pravidla čte ze složky ${LOG_ROTATE}. Jeden soubor = cesta k logům a ve složených závorkách, co s nimi.`,
+        '`daily` = každý den, `rotate 7` = nech sedm starých, `compress` = zabal je, `copytruncate` = zkopíruj a originál vyprázdni, aby hra nemusela nic zavírat. Nanečisto to zkusí `sudo logrotate -d soubor`.',
+      ],
+      solution: (S) => [
+        ...go(S, EATEN),
+        { edit: `${LOG_ROTATE}/krypta`, text: rotateText(S, EATEN), cmd: `sudo nano ${LOG_ROTATE}/krypta`, why: 'Pravidlo pro všechny logy hry.' },
+        { cmd: `sudo logrotate -d ${LOG_ROTATE}/krypta`, why: 'Zkouška nanečisto odhalí překlepy.' },
+      ],
+      learned: 'Log bez rotace je bomba s dlouhým doutnákem. copytruncate může při kopírování ztratit pár řádků, u herního logu to nevadí.',
+    },
+    {
+      id: 'fleet', title: 'A teď na všech deseti',
+      goal: 'Ostatních devět serverů má disk taky skoro plný. Rozšiř na ně pravidlo jedním příkazem.',
+      check: (S) => gameHosts(S).every((h) => logProtected(h) && !diskFull(h)),
+      nudge(S) {
+        const left = gameHosts(S).filter((h) => !logProtected(h)).map((h) => h.name);
+        return left.length < 9 ? `Pravidlo ještě chybí na: ${list(left)}.` : null;
+      },
+      hints: [
+        'Jednou jsi to udělal ručně. Podruhé už bys neměl.',
+        'Playbook popisuje, jak má server vypadat. Soubor v /etc/logrotate.d k tomu patří stejně jako soubor služby.',
+        'Stáhni hotové pravidlo z vps-03 přes scp a rozešli ho modulem copy. Zapisuješ do /etc, takže become: true.',
+        'Úloha copy potřebuje src (soubor u tebe), dest (kam na server) a mode "0644". Buď ji přidej do site.yml, nebo si udělej druhý playbook.',
+      ],
+      solution: (S) => {
+        const { cwd, cmd } = playWith(S, 'logy.yml');
+        return [
+          ...go(S, 'notebook'),
+          { cmd: `cd ${cwd.replace('/home/dev', '~')}`, why: 'Zpátky k playbookům.' },
+          { cmd: `scp ${EATEN}:${LOG_ROTATE}/krypta krypta.logrotate`, why: 'Hotové pravidlo jako vzor.' },
+          { edit: `${cwd}/logy.yml`, text: `- name: Logy hry se samy otáčejí
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Pravidlo pro logrotate
+      ansible.builtin.copy:
+        src: krypta.logrotate
+        dest: ${LOG_ROTATE}/krypta
+        owner: root
+        mode: "0644"
+`, cmd: 'nano logy.yml', why: 'Jedna úloha: tenhle soubor má být na každém serveru.' },
+          { cmd, why: 'Deset serverů, jeden příkaz.' },
+        ];
+      },
+      learned: 'Opravu, kterou uděláš na jednom serveru ručně, zapiš do playbooku. Jinak ji příští server mít nebude.',
+    },
+  ],
+  stars: [
+    { name: 'Funguje', text: 'Žádný server nemá plný disk a všichni hráči hrají.', check: (S) => gameHosts(S).every((h) => !diskFull(h)) && traffic(S).failing === 0 && traffic(S).reachable },
+    { name: 'Spolehlivé', text: 'Log hry se na všech deseti serverech otáčí sám.', check: (S) => gameHosts(S).every(logProtected) },
+    { name: 'Samo', text: 'Celá noc se všemi poruchami a ani jeden ruční zásah.', check: (S) => S.nights.some((n) => !n.manual && n.kinds.includes('disk')) },
+  ],
+};
+
+export const MISSIONS = [m1, m2, m3, m4, boss];

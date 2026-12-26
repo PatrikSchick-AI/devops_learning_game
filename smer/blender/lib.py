@@ -311,7 +311,7 @@ def crumple(obj, amount=0.01, scale=6.0, seed=0.0, detail=0.35):
     return obj
 
 
-def cushion(size, at, mat, rot=0, puff=1.0, name='polštář', uv=0.5, group='byt', euler=None, seed=0, sag=0.0, bake='vc'):
+def cushion(size, at, mat, rot=0, puff=1.0, name='polštář', uv=0.5, group='byt', euler=None, seed=0, sag=0.0, bake='vc', edge=0.62):
     """Polštář: kvádr s vydutými plochami, sešitými hranami a záhyby u rohů."""
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=2)
@@ -325,7 +325,7 @@ def cushion(size, at, mat, rot=0, puff=1.0, name='polštář', uv=0.5, group='by
         round_ = 1 - 0.09 * (abs(x) ** 8) * (abs(y) ** 8)
         fold = 0.02 * noise.noise(Vector((x * 5 + seed, y * 5, z * 2))) * (0.4 + abs(x * y))
         dip = sag * math.exp(-(x * x + y * y) * 2.2) * (z > 0)
-        v.co = (x * sx * fx * round_, y * sy * fy * round_, z * sz * (0.62 + 0.5 * puff * sup(x, y) ** 0.45) + fold - dip)
+        v.co = (x * sx * fx * round_, y * sy * fy * round_, z * sz * (edge + 0.5 * puff * sup(x, y) ** 0.45) + fold - dip)
     obj = from_bmesh(bm, name, mat, group, bake, 180)
     boxuv(obj, uv)
     obj.location = at; obj.rotation_euler = euler or (0, 0, rot)

@@ -2,34 +2,49 @@
 import sys, os, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
-import room, things
+import room, things, people
 
 
 def lights():
-    """19:42, prší. Studená obloha za oknem, teplé lampy uvnitř."""
-    x0, x1, z0, z1 = room.WIN
-    N = room.NORTH
-    light('AREA', ((x0 + x1) / 2, N + 0.55, (z0 + z1) / 2 + 0.25), 330, '#78a4e0', target=((x0 + x1) / 2, 1.5, 0.2), size=2.6, size_y=1.8, name='obloha')
-    light('SPOT', (2.2, N + 3.4, 4.5), 7500, '#86b4ff', target=(3.55, 2.6, 0.2), size=0.05, spot=30, blend=0.35, name='paprsky')
-    light('POINT', (0.24, 4.26, 0.84), 85, '#ff9c4a', size=0.045, name='lampička')
-    light('AREA', (0.17, 1.1, 1.425), 46, '#ffb062', target=(0.3, 1.1, 0), size=0.03, size_y=1.1, name='linka')
-    light('AREA', (6.35, room.PART_Y + 0.75, 2.55), 230, '#ffb873', target=(6.3, 2.2, 0), size=0.5, name='chodba')
-    light('SPOT', (3.93, 4.2, 1.28), 60, '#ffc384', target=(4.1, 3.95, 0.7), size=0.03, spot=105, blend=0.6, name='stolní lampa')
-    light('AREA', (4.46, 4.2, 1.05), 15, '#86dcff', target=(4.5, 3.3, 1.1), size=0.58, size_y=0.33, name='monitor')
-    # Lampa a odraz od neviditelné části bytu před kamerou, aby stíny zůstaly čitelné.
-    light('AREA', (4.6, -2.0, 3.6), 300, '#ffcfa0', target=(3.9, 2.4, 0.3), size=4.2, name='pokoj')
-    light('AREA', (0.4, -1.6, 1.7), 60, '#ffab63', target=(2.6, 0.8, 0.3), size=0.35, name='stojací lampa')
+    """19:42, prší. Studené město za oknem, teplé lampy uvnitř. Výkony jsou ve wattech Blenderu."""
+    x0, x1, z0, z1 = room.WIN; N = room.NORTH; xm = (x0 + x1) / 2; V = room.V
+    light('AREA', (xm, N + 0.6, (z0 + z1) / 2 + 0.3), 300, '#6c9ce6', target=(xm, 1.4, 0.0), size=3.0, size_y=2.0, name='obloha')
+    light('SPOT', (1.6, N + 4.6, 5.6), 9000, '#7fb0ff', target=(3.3, 2.7, 0.0), size=0.12, spot=34, blend=0.4, name='paprsky')
+    nx, ny = V['nocni_stolek']['x'], V['nocni_stolek']['y']
+    light('POINT', (nx - 0.04, ny + 0.08, 0.80), 105, '#ff9a48', size=0.06, name='lampička')
+    light('AREA', (1.62, N - 0.18, 1.585), 48, '#ffb062', target=(1.62, N - 0.26, 0), size=0.86, size_y=0.03, name='linka')
+    for u, n_, p in ((0.75, -0.95, 210), (1.9, -0.9, 90)): light('POINT', room.on_wall(u, n_, 2.45), p, '#ffb469', size=0.09, name='chodba')
+    lx, ly = V['stul']['x'] + V['stul']['sirka'] / 2 - 0.16, V['stul']['y'] + 0.2
+    light('SPOT', (lx - 0.28, ly - 0.24, 1.18), 70, '#ffc07a', target=(lx - 0.42, ly - 0.36, 0.7), size=0.04, spot=125, blend=0.7, name='stolní lampa')
+    mx, my = V['monitor']['x'], V['monitor']['y']
+    light('AREA', (mx - 0.02, my - 0.05, 1.1), 13, '#7fd4ff', target=(mx - 0.35, my - 1.2, 1.12), size=0.7, size_y=0.38, name='monitor')
+    light('POINT', (0.36, 2.0, 1.6), 26, '#ffb560', size=0.35, name='světýlka')
+    # Zbytek bytu za kamerou: slabé teplé světlo, aby stíny zůstaly čitelné.
+    light('AREA', (3.4, -1.4, 2.9), 170, '#ffc08a', target=(2.9, 2.6, 0.4), size=2.6, name='pokoj')
+    light('POINT', (5.7, 0.2, 1.6), 62, '#ffa45c', size=0.16, name='stojací lampa')
     for o in bpy.data.objects:
-        if o.type == 'LIGHT': o.visible_camera = False; o.visible_glossy = o.name in ('lampička', 'linka', 'monitor')
-    w = bpy.data.worlds.new('svět'); bpy.context.scene.world = w; w.use_nodes = True
-    bg = w.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (0.075, 0.13, 0.21, 1); bg.inputs['Strength'].default_value = 0.5
+        if o.type == 'LIGHT': o.visible_camera = False; o.visible_glossy = o.name.split('.')[0] in ('lampička', 'linka', 'monitor', 'chodba')
+    w = bpy.data.worlds.get('svět') or bpy.data.worlds.new('svět'); bpy.context.scene.world = w; w.use_nodes = True
+    bg = w.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (0.05, 0.095, 0.17, 1); bg.inputs['Strength'].default_value = 0.45
 
 
-def camera(name='kamera', target=(4.15, 2.05, 0.82), azimuth=27, pitch=31, dist=8.6, lens=35):
-    data = bpy.data.cameras.new(name); data.lens = lens; data.sensor_width = 36
+def ceiling():
+    """Strop drží světlo uvnitř. Kamera ho nevidí a do prohlížeče se nevyváží."""
+    R = room
+    o = box((R.D1.x - R.WEST - R.RUN + 0.3, R.NORTH - R.SOUTH + 0.2, 0.04), ((R.D1.x + R.WEST + R.RUN + 0.2) / 2, (R.NORTH + R.SOUTH) / 2, R.TOP + 0.33), material('strop', color='#b8ac98', rough=0.9), bevel=0, name='strop', bake='none')
+    o['role'] = 'pomocné'; o.visible_camera = False
+    for g in bpy.data.objects:
+        if g.get('role') == 'sklo': g.visible_shadow = g.visible_diffuse = False
+
+
+def camera(name='kamera', target=None, azimuth=None, pitch=31, dist=8.6, lens=35):
+    k = room.S['kamera']
+    data = bpy.data.cameras.new(name); data.lens = lens if azimuth is not None else k['ohnisko']; data.sensor_width = 36
     cam = bpy.data.objects.new(name, data); bpy.context.scene.collection.objects.link(cam)
-    a, p = math.radians(azimuth), math.radians(pitch)
-    cam.location = Vector(target) + dist * Vector((math.sin(a) * math.cos(p), -math.cos(a) * math.cos(p), math.sin(p)))
+    if azimuth is None: cam.location = k['poloha']; target = k['cil']
+    else:
+        a, p = math.radians(azimuth), math.radians(pitch)
+        cam.location = Vector(target) + dist * Vector((math.sin(a) * math.cos(p), -math.cos(a) * math.cos(p), math.sin(p)))
     look_at(cam, target); bpy.context.scene.camera = cam
     return cam
 
@@ -53,6 +68,7 @@ if __name__ == '__main__':
     reset(); setup()
     M = room.build(); print('byt', round(time.time() - t, 1), flush=True)
     things.build(M); print('věci', round(time.time() - t, 1), flush=True)
-    lights(); camera()
+    people.cast(M); print('postavy', round(time.time() - t, 1), flush=True)
+    ceiling(); lights(); camera()
     bpy.ops.wm.save_as_mainfile(filepath=out, compress=False)
     print('hotovo', len(bpy.data.objects), 'objektů', sum(len(o.data.polygons) for o in bpy.data.objects if o.type == 'MESH'), 'ploch', round(time.time() - t, 1))

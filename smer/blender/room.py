@@ -1,30 +1,41 @@
-"""Podkrovní garsonka: konstrukce, okno ve vikýři, parkety, topení, dveře. Osy: x doprava, y k oknu, z nahoru, metry."""
+"""Podkrovní garsonka: konstrukce, okno, parkety, topení, dveře na chodbu. Rozměry jsou ve scena.json."""
+import json
 from lib import *
 
-WEST, NORTH, EAST, SOUTH = 0.0, 4.6, 9.4, -2.6
-KNEE, SLOPE = 1.05, math.radians(57)
-BAY = (2.62, 5.55)                       # vikýř s oknem
-WIN = (2.92, 5.36, 0.98, 2.62)           # okno: x od do, z od do
-PART_Y = 3.36                            # příčka s dveřmi na chodbu
-DOOR = (5.86, 6.74, 2.03)
-DESK = (4.5, 4.12)
+S = json.load(open(os.path.join(HERE, '..', 'scena.json')))
+R, V = S['mistnost'], S['veci']
+WEST, NORTH, EAST, SOUTH, TOP = R['zapad'], R['sever'], R['vychod'], R['jih'], R['strop']
+KNEE, SLOPE = R['nadezdivka'], math.radians(R['sikmina'])
+WIN = (*R['okno']['x'], *R['okno']['z'])
+RUN = (TOP - KNEE) / math.tan(SLOPE)       # jak daleko do místnosti sahá šikmina
+D0, D1 = Vector((*R['sikma_stena']['od'], 0)), Vector((*R['sikma_stena']['do'], 0))
+DU = (D1 - D0).normalized()                # podél šikmé stěny ke kameře
+DN = Vector((DU.y, -DU.x, 0))              # z chodby do místnosti
+if DN.x > 0: DN = -DN
+DOOR = (R['dvere']['od_kraje'], R['dvere']['od_kraje'] + R['dvere']['sirka'], R['dvere']['vyska'])
+WALL_ROT = math.atan2(DU.y, DU.x)
+
+
+def on_wall(u, n=0.0, z=0.0):
+    """Bod na šikmé stěně: u podél ní, n do místnosti."""
+    return D0 + DU * u + DN * n + Vector((0, 0, z))
 
 
 def mats():
     return dict(
-        plaster=material('omítka', tex='painted_plaster_wall', tint='#d9cdb8'),
+        plaster=material('omítka', tex='painted_plaster_wall', tint='#c9bfae'),
         plaster2=material('omítka stará', tex='worn_cracked_plaster', tint='#cfc4b0'),
-        plank=material('parkety', tex='oak_wood_planks', vcol=True, coat=0.12),
-        beam=material('trám', tex='rough_wood', tint='#8a5f3e', normal=1.2),
-        board=material('prkna', tex='weathered_planks', tint='#b08a68'),
-        trim=material('lišta', color='#cfc6b4', rough=0.45),
+        plank=material('parkety', tex='oak_wood_planks', vcol=True),
+        beam=material('trám', tex='rough_wood', tint='#6f4e36', normal=1.2),
+        board=material('prkna', tex='weathered_planks', tint='#8a6a50'),
+        trim=material('lišta', tex='wood_table_worn', tint='#7a563b'),
         steel=material('ocel okna', color='#1d2226', rough=0.42, metal=0.7),
         dark=material('spára', color='#0a0705', rough=1),
         iron=material('radiátor', color='#c9c0ab', rough=0.42),
         copper=material('trubky', color='#b3a48c', rough=0.4, metal=0.0),
         brass=material('mosaz', color='#b98a45', rough=0.32, metal=1),
         chrome=material('chrom', color='#c8ccd0', rough=0.18, metal=1),
-        door=material('dveře', tex='wood_table_worn', tint='#c98f5e'),
+        door=material('dveře', tex='wood_table_worn', tint='#9a6a48'),
         black=material('černý plast', color='#121417', rough=0.45),
     )
 
@@ -64,13 +75,14 @@ def floor(M):
     turn = Matrix.Rotation(math.radians(45), 3, 'Z')
     span = 80
     def plank(a, b, w, d, vertical):
-        c = turn @ Vector(((a + w / 2) * W, (b + d / 2) * W, 0)) + Vector((3, 1, 0))
-        if not (WEST - 0.3 < c.x < EAST + 0.2 and SOUTH - 0.2 < c.y < NORTH + 0.3): return
+        c = turn @ Vector(((a + w / 2) * W, (b + d / 2) * W, 0)) + Vector((3, 2, 0))
+        if not (WEST - 0.3 < c.x < D1.x + 0.2 and SOUTH - 0.2 < c.y < NORTH + 0.3): return
+        if (Vector((c.x, c.y, 0)) - D0).dot(DN) < -0.02 and c.y > D1.y - 0.1: return
         lift, tilt = rnd.gauss(0, 0.0007), rnd.gauss(0, 0.0022)
         hx, hy, e = w * W / 2 - 0.0008, d * W / 2 - 0.0008, 0.0022
-        shade_ = rnd.gauss(0.62, 0.1) * (0.72 if rnd.random() < 0.1 else 1)
-        warm = rnd.uniform(-0.05, 0.05)
-        tint = (min(1, shade_ * (1.02 + warm)), min(1, shade_ * 0.9), min(1, shade_ * (0.76 - warm)), 1)
+        shade_ = rnd.gauss(0.42, 0.055) * (0.78 if rnd.random() < 0.08 else 1)
+        warm = rnd.uniform(-0.04, 0.04)
+        tint = (min(1, shade_ * (1.02 + warm)), min(1, shade_ * 0.86), min(1, shade_ * (0.74 - warm)), 1)
         ou, ov = rnd.random() * 5, rnd.random() * 5
         rows = []
         for inset, z in ((0, -0.012), (0, -0.0024), (e, 0)):
@@ -93,52 +105,53 @@ def floor(M):
             plank(k, k + 1 - 2 * n * m, 1, n, True)
     obj = from_bmesh(bm, 'parkety', M['plank'], 'byt', 'lm', 30)
     obj['plan'] = 'xy'; obj['role'] = 'podlaha'
-    under = box((EAST - WEST + 0.4, NORTH - SOUTH + 0.4, 0.2), ((EAST + WEST) / 2, (NORTH + SOUTH) / 2, -0.112), M['dark'], bevel=0, name='pod podlahou', bake='none')
+    under = box((D1.x - WEST + 0.4, NORTH - SOUTH + 0.4, 0.2), ((D1.x + WEST) / 2, (NORTH + SOUTH) / 2, -0.115), M['dark'], bevel=0, name='pod podlahou', bake='none')
     return obj
 
 
 def shell(M):
-    top = 3.35
-    dy = (top - KNEE) / math.tan(SLOPE)
-    # Západní stěna s kuchyní, nahoře useknutá šikmou střechou.
-    grid_wall('stěna západ', (WEST, SOUTH, 0), (0, NORTH - SOUTH, 0), (0, 0, top), 96, 44, M['plaster'], wobble=0.006)
-    # Půdní nadezdívka a šikmý strop vlevo od vikýře.
-    grid_wall('nadezdívka', (WEST, NORTH, 0), (BAY[0] - WEST, 0, 0), (0, 0, KNEE), 40, 16, M['plaster2'], uv=1.6)
-    grid_wall('šikmina', (WEST, NORTH, KNEE), (BAY[0] - WEST, 0, 0), (0, -dy, top - KNEE), 40, 40, M['board'], uv=1.7, wobble=0.002)
-    # Boky vikýře.
-    for x, sign in ((BAY[0], 1), (BAY[1], -1)):
-        bm = bmesh.new()
-        pts = [(x, NORTH, KNEE), (x, NORTH, top), (x, NORTH - dy, top)]
-        if sign < 0: pts = [(x, NORTH, 0), (x, NORTH, top), (x, PART_Y, top), (x, PART_Y, 0)]
-        f = bm.faces.new([bm.verts.new(p) for p in pts])
-        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1)
-        obj = from_bmesh(bm, 'bok vikýře', M['plaster'], 'byt', 'lm', 60)
-        obj.data.flip_normals() if (obj.data.polygons[0].normal.x * sign) < 0 else None
-        boxuv(obj, 1.4)
-    # Okenní stěna.
-    w = grid_wall('okenní stěna', (BAY[0], NORTH, 0), (BAY[1] - BAY[0], 0, 0), (0, 0, top), 50, 56, M['plaster'], holes=[(WIN[0] - BAY[0], WIN[1] - BAY[0], WIN[2], WIN[3])], offset=(0.3, 0.2))
-    # Příčka s dveřmi a chodba za ní.
-    grid_wall('příčka', (BAY[1], PART_Y, 0), (EAST - BAY[1], 0, 0), (0, 0, top), 60, 50, M['plaster'], holes=[(DOOR[0] - BAY[1], DOOR[1] - BAY[1], -0.1, DOOR[2])], offset=(0.55, 0.1), wobble=0.006)
-    hall = material('chodba', tex='painted_plaster_wall', tint='#d8b98a')
-    grid_wall('chodba vzadu', (BAY[1], PART_Y + 1.5, 0), (2.4, 0, 0), (0, 0, 2.7), 6, 6, hall)
-    grid_wall('chodba bok', (DOOR[1] + 0.45, PART_Y + 1.5, 0), (0, -1.5, 0), (0, 0, 2.7), 4, 6, hall)
-    grid_wall('chodba bok 2', (BAY[1] + 0.02, PART_Y + 0.02, 0), (0, 1.5, 0), (0, 0, 2.7), 4, 6, hall)
-    # Trámy pod šikminou, kleština a sloupek.
-    for x in (0.1, 0.92, 1.74, 2.52):
-        length = (top - KNEE) / math.sin(SLOPE) + 0.2
-        b = box((0.13, 0.16, length), (x, NORTH - dy / 2 - 0.055, (KNEE + top) / 2 - 0.05), M['beam'], bevel=0.012, uv=0.9, name='krokev', bake='lm', euler=(math.pi / 2 - SLOPE, 0, 0))
-        rough_beam(b)
-    rough_beam(box((BAY[0] - WEST, 0.17, 0.15), ((WEST + BAY[0]) / 2, NORTH - 0.09, KNEE + 0.02), M['beam'], bevel=0.012, uv=0.9, uvrot=True, name='pozednice', bake='lm'))
-    rough_beam(box((0.16, 0.17, top), (BAY[0] - 0.02, NORTH - dy + 0.02, top / 2), M['beam'], bevel=0.014, uv=0.9, name='sloupek', bake='lm'))
-    rough_beam(box((BAY[1] - BAY[0] + 0.1, 0.15, 0.17), ((BAY[0] + BAY[1]) / 2, NORTH - 0.09, WIN[3] + 0.16), M['beam'], bevel=0.014, uv=0.9, uvrot=True, name='překlad', bake='lm'))
-    # Lišty u podlahy.
-    for size, at in (((BAY[0], 0.018, 0.08), (BAY[0] / 2, NORTH - 0.009, 0.04)), ((BAY[1] - BAY[0], 0.018, 0.08), ((BAY[0] + BAY[1]) / 2, NORTH - 0.009, 0.04)),
-                     ((0.018, NORTH - SOUTH, 0.08), (0.009, (NORTH + SOUTH) / 2, 0.04)), ((DOOR[0] - BAY[1] - 0.08, 0.018, 0.08), ((BAY[1] + DOOR[0] - 0.08) / 2, PART_Y - 0.009, 0.04)),
-                     ((EAST - DOOR[1] - 0.08, 0.018, 0.08), ((EAST + DOOR[1] + 0.08) / 2, PART_Y - 0.009, 0.04))):
-        box(size, at, M['trim'], bevel=0.005, name='lišta', bake='lm')
-    # Popraskaná omítka: odloupnutá místa.
-    for x, z, s in ((5.72, 2.45, 0.42), (7.0, 2.55, 0.5), (8.35, 1.2, 0.3)): flake((x, PART_Y - 0.002, z), s, 'y', M)
-    for y, z, s in ((3.75, 1.7, 0.45), (0.2, 2.2, 0.5), (3.2, 2.35, 0.3)): flake((0.002, y, z), s, 'x', M)
+    # Západní stěna nízká, nad ní šikmina s trámy až do hřebene.
+    grid_wall('stěna západ', (WEST, SOUTH, 0), (0, NORTH - SOUTH, 0), (0, 0, KNEE), 96, 26, M['plaster'], wobble=0.006)
+    grid_wall('šikmina', (WEST, SOUTH, KNEE), (0, NORTH - SOUTH, 0), (RUN, 0, TOP - KNEE), 90, 30, M['board'], uv=1.7, wobble=0.003)
+    # Okenní stěna. Vlevo ji uřízne šikmina, takže ji stačí postavit celou.
+    grid_wall('okenní stěna', (WEST, NORTH, 0), (EAST - WEST, 0, 0), (0, 0, TOP + 0.3), 74, 56, M['plaster'], holes=[(WIN[0] - WEST, WIN[1] - WEST, WIN[2], WIN[3])], offset=(0.3, 0.2))
+    grid_wall('stěna východ', (EAST, NORTH, 0), (0, D0.y - NORTH, 0), (0, 0, TOP + 0.3), 26, 50, M['plaster'], offset=(0.55, 0.1), wobble=0.006)
+    length = (D1 - D0).length
+    grid_wall('stěna s dveřmi', D0, D1 - D0, (0, 0, TOP + 0.3), 40, 56, M['plaster'], holes=[(DOOR[0], DOOR[1], -0.1, DOOR[2])], offset=(0.15, 0.4), wobble=0.005)
+    grid_wall('stěna východ 2', D1, (0, SOUTH - D1.y, 0), (0, 0, TOP + 0.3), 40, 50, M['plaster'], offset=(0.7, 0.3), wobble=0.006)
+    hallway(M)
+    # Krokve po dvou metrech, pozednice a sloupky kolem okna.
+    slope_len = (TOP - KNEE) / math.sin(SLOPE)
+    for y in (NORTH - 0.09, 3.55, 2.22, 0.9, -0.4):
+        b = box((0.17, 0.14, slope_len + 0.5), (WEST + RUN / 2 + 0.055, y, (KNEE + TOP) / 2 - 0.05), M['beam'], bevel=0.012, uv=0.9, name='krokev', bake='lm', euler=(0, math.pi / 2 - SLOPE, 0)); rough_beam(b)
+    rough_beam(box((0.16, NORTH - SOUTH, 0.16), (WEST + 0.07, (NORTH + SOUTH) / 2, KNEE + 0.0), M['beam'], bevel=0.012, uv=0.9, uvrot=True, name='pozednice', bake='lm'))
+    rough_beam(box((0.17, 0.17, TOP), (EAST - 0.09, NORTH - 0.09, TOP / 2), M['beam'], bevel=0.014, uv=0.9, name='sloupek', bake='lm'))
+    rough_beam(box((EAST - WEST, 0.16, 0.18), ((EAST + WEST) / 2, NORTH - 0.08, WIN[3] + 0.17), M['beam'], bevel=0.014, uv=0.9, uvrot=True, name='překlad', bake='lm'))
+    for size, at, rot in (((0.018, NORTH - SOUTH, 0.09), (WEST + 0.009, (NORTH + SOUTH) / 2, 0.045), 0), ((EAST - 2.24, 0.018, 0.09), ((EAST + 2.24) / 2, NORTH - 0.009, 0.045), 0), ((0.018, NORTH - D0.y, 0.09), (EAST - 0.009, (NORTH + D0.y) / 2, 0.045), 0),
+                          ((DOOR[0] - 0.09, 0.018, 0.09), on_wall((DOOR[0] - 0.09) / 2, 0.009, 0.045), WALL_ROT), ((length - DOOR[1] - 0.09, 0.018, 0.09), on_wall((length + DOOR[1] + 0.09) / 2, 0.009, 0.045), WALL_ROT)):
+        box(size, at, M['trim'], bevel=0.005, name='lišta', bake='lm', rot=rot)
+    flake((WEST + 0.003, 3.35, 1.42), 0.24, math.pi / 2, M); flake((WEST + 0.003, 0.72, 1.3), 0.3, math.pi / 2, M); flake(on_wall(0.2, 0.003, 2.42), 0.26, WALL_ROT, M)
+
+
+def hallway(M):
+    """Chodba činžáku: šachovnicová dlažba, teplá žárovka, zábradlí schodiště."""
+    warm = material('chodba', tex='painted_plaster_wall', tint='#d6b484')
+    back = 1.7
+    u0, u1 = -0.9, (D1 - D0).length + 1.1
+    grid_wall('chodba vzadu', on_wall(u0, -back), DU * (u1 - u0), (0, 0, 2.9), 8, 8, warm)
+    grid_wall('chodba bok', on_wall(u1, -back), DN * (back - 0.02), (0, 0, 2.9), 4, 8, warm); grid_wall('chodba bok 2', on_wall(u0, -0.02), -DN * (back - 0.02), (0, 0, 2.9), 4, 8, warm)
+    lino = [material('dlažba světlá', tex='concrete_wall_006', tint='#d8c8a6', rough=0.3), material('dlažba tmavá', tex='concrete_wall_006', tint='#6d3a28', rough=0.3)]
+    t = 0.17
+    for i in range(int((u1 - u0) / t) + 1):
+        for j in range(int(back / t) + 1): box((t - 0.003, t - 0.003, 0.02), on_wall(u0 + (i + 0.5) * t, -0.09 - (j + 0.5) * t, -0.008), lino[(i + j) % 2], rot=WALL_ROT, bevel=0.0015, seg=1, name='dlaždice', bake='lm')
+    # Zábradlí ke schodům a obraz naproti.
+    rail = [on_wall(u, -1.12, 0.92 - 0.42 * max(0, 0.95 - u)) for u in (-0.6, -0.1, 0.4, 0.95, 1.5, 2.3)]
+    tube(rail, 0.024, M['door'], name='madlo', smooth=False, seg=12)
+    for k in range(17):
+        u = 0.95 + k * 0.1 if k < 13 else 0.95 - (k - 12) * 0.12
+        z = 0.92 - 0.42 * max(0, 0.95 - u); tube([on_wall(u, -1.12, 0.0), on_wall(u, -1.12, z)], 0.008, M['black'], name='tyč zábradlí', smooth=False, seg=8)
+    label(18, (0.34, 0.44), on_wall(0.86, -back + 0.02, 1.62), (Matrix.Rotation(WALL_ROT, 4, 'Z') @ Matrix.Rotation(math.pi / 2, 4, 'X')).to_euler(), name='obraz na chodbě')
+    for a, b, w, h in ((0.86, 1.86, 0.42, 0.035), (0.86, 1.38, 0.42, 0.035), (0.67, 1.62, 0.035, 0.5), (1.05, 1.62, 0.035, 0.5)): box((w, 0.03, h), on_wall(a, -back + 0.02, b), M['door'], rot=WALL_ROT, bevel=0.006, name='rám obrazu')
 
 
 def rough_beam(obj):
@@ -147,22 +160,22 @@ def rough_beam(obj):
     return obj
 
 
-def flake(at, size, axis, M):
-    """Místo, kde upadla barva a je vidět starší vrstva."""
+def flake(at, size, rot, M):
+    """Místo, kde opadla malba a je vidět starší vrstva."""
     bm = bmesh.new()
-    n = 26; seed = rnd.random() * 50
+    n = 90; seed = rnd.random() * 50
     c = bm.verts.new((0, 0, 0)); ring = []
     for i in range(n):
         a = 2 * math.pi * i / n
-        r = size * (0.34 + 0.3 * noise.noise(Vector((math.cos(a) * 1.6 + seed, math.sin(a) * 1.6, 0))) + 0.1 * noise.noise(Vector((math.cos(a) * 6 + seed, math.sin(a) * 6, 3))))
-        ring.append(bm.verts.new((math.cos(a) * r, 0, math.sin(a) * r * 0.8)))
+        q = Vector((math.cos(a), math.sin(a), seed))
+        r = size * (0.42 + 0.17 * noise.noise(q * 1.1) + 0.09 * noise.noise(q * 3.1) + 0.045 * noise.noise(q * 9) + 0.02 * noise.noise(q * 23))
+        ring.append(bm.verts.new((math.cos(a) * r * 1.25, 0, math.sin(a) * r * 0.8)))
     for i in range(n): bm.faces.new((c, ring[i], ring[(i + 1) % n]))
-    old = material('spodní omítka', tex='damaged_plaster', tint='#b9a184')
+    old = material('spodní omítka', tex='damaged_plaster', tint='#a8967e')
     obj = from_bmesh(bm, 'oprýskané místo', old, 'byt', 'lm')
     if obj.data.polygons[0].normal.y > 0: obj.data.flip_normals()
     boxuv(obj, 1.2)
-    obj.location = at
-    if axis == 'x': obj.rotation_euler = (0, 0, math.pi / 2)
+    obj.location = at; obj.rotation_euler = (0, 0, rot)
     return obj
 
 
@@ -172,12 +185,12 @@ def window(M):
     # Ostění a parapet.
     for size, at in (((0.02, 0.22, z1 - z0), (x0 - 0.01, NORTH + 0.1, (z0 + z1) / 2)), ((0.02, 0.22, z1 - z0), (x1 + 0.01, NORTH + 0.1, (z0 + z1) / 2)), ((x1 - x0, 0.22, 0.02), ((x0 + x1) / 2, NORTH + 0.1, z1 + 0.01))):
         box(size, at, M['plaster'], bevel=0.002, name='ostění', bake='lm')
-    box((x1 - x0 + 0.16, 0.3, 0.035), ((x0 + x1) / 2, NORTH + 0.0, z0 - 0.018), M['door'], bevel=0.008, uv=1.2, name='parapet', bake='lm')
-    cols, rows = 4, 3
-    bar = 0.034
+    box((x1 - x0 + 0.12, 0.36, 0.04), ((x0 + x1) / 2, NORTH - 0.04, z0 - 0.02), M['door'], bevel=0.008, uv=1.2, name='parapet', bake='lm')
+    cols, rows = R['okno']['sloupcu'], R['okno']['rad']
+    bar = 0.036
     for i in range(cols + 1):
         x = x0 + (x1 - x0) * i / cols
-        t = bar * (1.5 if i in (0, cols, 2) else 1)
+        t = bar * (1.5 if i in (0, cols) else 1)
         box((t, 0.05, z1 - z0), (x, y, (z0 + z1) / 2), M['steel'], bevel=0.004, name='rám okna')
     for j in range(rows + 1):
         z = z0 + (z1 - z0) * j / rows
@@ -186,33 +199,11 @@ def window(M):
     glass = box((x1 - x0, 0.004, z1 - z0), ((x0 + x1) / 2, y + 0.004, (z0 + z1) / 2), material('sklo', color='#dfeef2', rough=0.03, trans=1, ior=1.05), bevel=0, name='sklo okna', bake='none')
     glass['role'] = 'sklo'
     tube([(x1 - 0.32, y - 0.03, 1.55), (x1 - 0.32, y - 0.075, 1.55), (x1 - 0.32, y - 0.08, 1.43)], 0.007, M['brass'], name='klika okna')
-    # Žaluzie: levá polovina spuštěná a pootevřená, zbytek vytažený.
-    slat = material('žaluzie', color='#c2b299', rough=0.5, double=True)
-    w = (x1 - x0) / 2
-    for side, (cx, drop, tilt) in enumerate(((x0 + w / 2, 0.98, 0.62), (x0 + 1.5 * w, 0.2, 0.2))):
-        box((w - 0.03, 0.045, 0.04), (cx, NORTH - 0.03, z1 + 0.03), M['trim'], bevel=0.004, name='kryt žaluzie')
-        n = 34
-        for i in range(n):
-            t = i / (n - 1)
-            z = z1 - 0.01 - t * (z1 - z0) * drop * (1 if side == 0 else 1)
-            bm = bmesh.new()
-            m = 12
-            rows_ = []
-            for k in range(3):
-                d = (k - 1) * 0.0165
-                rows_.append([bm.verts.new((-(w - 0.05) / 2 + (w - 0.05) * a / m, d * math.cos(tilt), -abs(d) * 0.12 + d * math.sin(tilt) + 0.0016 * math.sin(a * 0.9 + i * 1.7))) for a in range(m + 1)])
-            for k in range(2):
-                for a in range(m): bm.faces.new((rows_[k][a], rows_[k][a + 1], rows_[k + 1][a + 1], rows_[k + 1][a]))
-            s = from_bmesh(bm, 'lamela', slat, 'byt', 'vc', 60)
-            boxuv(s, 1); s.location = (cx, NORTH - 0.035, z); s.rotation_euler = (0, rnd.gauss(0, 0.002) + (0.02 if side == 0 and i > 27 else 0), 0)
-        for dx in (-w / 2 + 0.16, w / 2 - 0.16):
-            tube([(cx + dx, NORTH - 0.052, z1), (cx + dx, NORTH - 0.052, z1 - (z1 - z0) * drop)], 0.0012, M['trim'], name='šňůrka', smooth=False, seg=4)
-    tube([(x0 + w - 0.05, NORTH - 0.06, z1), (x0 + w - 0.05, NORTH - 0.065, 1.7), (x0 + w - 0.04, NORTH - 0.06, 1.32)], 0.0016, M['trim'], name='šňůrka', seg=4)
 
 
 def radiator(M):
     """Litinový článkový radiátor a trubky podél zdi."""
-    x0, y, n = 2.86, NORTH - 0.13, 9
+    x0, y, n = V['radiator']['x'], NORTH - 0.13, V['radiator']['clanku']
     for i in range(n):
         x = x0 + i * 0.062
         for dy in (-0.052, 0.0, 0.052):
@@ -223,33 +214,26 @@ def radiator(M):
             for dy in (-0.055, 0.055): cyl(0.014, 0.12, (x, y + dy, 0.06), M['iron'], r2=0.02, seg=12, name='noha')
     xe = x0 + (n - 1) * 0.062 + 0.035
     pipe = lambda pts, r=0.0125: tube(pts, r, M['copper'], name='trubka topení', smooth=False, seg=12)
-    pipe([(xe, y, 0.69), (xe + 0.05, y, 0.69), (xe + 0.05, y + 0.08, 0.69), (BAY[1] - 0.06, y + 0.08, 0.69), (BAY[1] - 0.06, y + 0.08, 3.3)]); pipe([(xe, y, 0.15), (xe + 0.05, y, 0.15), (xe + 0.05, y + 0.08, 0.15), (BAY[1] - 0.11, y + 0.08, 0.15), (BAY[1] - 0.11, y + 0.08, 3.3)])
+    pipe([(xe, y, 0.69), (xe + 0.05, y, 0.69), (xe + 0.05, y + 0.08, 0.69), (EAST - 0.22, y + 0.08, 0.69), (EAST - 0.22, y + 0.08, 3.3)]); pipe([(xe, y, 0.15), (xe + 0.05, y, 0.15), (xe + 0.05, y + 0.08, 0.15), (EAST - 0.27, y + 0.08, 0.15), (EAST - 0.27, y + 0.08, 3.3)])
     cyl(0.02, 0.05, (xe + 0.05, y, 0.69), M['brass'], seg=16, name='ventil'); cyl(0.024, 0.045, (xe + 0.05, y - 0.045, 0.69), M['black'], seg=16, euler=(math.pi / 2, 0, 0), name='hlavice')
-    # Stoupačky v rohu u kuchyně.
-    for k, (r, x) in enumerate(((0.022, 0.07), (0.016, 0.135))):
-        tube([(x, 3.62, 0), (x, 3.62, 2.35 if k else 2.2)], r, M['copper'], name='stoupačka', smooth=False, seg=14)
-        for z in (0.5, 1.5): cyl(r * 1.35, 0.018, (x, 3.62, z), M['copper'], seg=18, name='objímka')
 
 
 def door(M):
-    x0, x1, h = DOOR
-    for size, at in (((0.09, 0.16, h + 0.06), (x0 - 0.045, PART_Y - 0.0, (h + 0.06) / 2)), ((0.09, 0.16, h + 0.06), (x1 + 0.045, PART_Y - 0.0, (h + 0.06) / 2)), ((x1 - x0 + 0.18, 0.16, 0.09), ((x0 + x1) / 2, PART_Y - 0.0, h + 0.075))):
-        box(size, at, M['trim'], bevel=0.012, name='futro', bake='lm')
+    u0, u1, h = DOOR
+    for w, hh, u, z in ((0.1, h + 0.08, u0 - 0.05, (h + 0.08) / 2), (0.1, h + 0.08, u1 + 0.05, (h + 0.08) / 2), (u1 - u0 + 0.2, 0.11, (u0 + u1) / 2, h + 0.055)):
+        box((w, 0.17, hh), on_wall(u, 0.0, z), M['trim'], bevel=0.012, uv=1.1, uvrot=w > hh, name='futro', bake='lm', rot=WALL_ROT)
+    # Křídlo visí na straně blíž ke kameře a otevírá se do místnosti.
     leaf = bpy.data.objects.new('dveře pant', None); collect('byt').objects.link(leaf)
-    leaf.location = (x0 + 0.005, PART_Y - 0.06, 0); leaf.rotation_euler = (0, 0, math.radians(-97))
-    leaf.scale = (-1, 1, 1)
-    w = x1 - x0 - 0.01
-    parts = [box((w, 0.04, h - 0.01), (-w / 2, 0, h / 2), M['door'], bevel=0.004, uv=1.6, name='dveře', bake='lm')]
-    for z, ph in ((0.52, 0.7), (1.4, 0.82)):
-        for dy in (-0.022, 0.022):
-            parts.append(box((w - 0.24, 0.012, ph), (-w / 2, dy, z), M['door'], bevel=0.005, uv=1.6, name='výplň dveří', bake='lm'))
-    for dy, s in ((-0.03, -1), (0.03, 1)):
-        parts.append(box((0.035, 0.008, 0.2), (-w + 0.055, dy, 1.03), M['brass'], bevel=0.003, name='štítek'))
-        parts.append(tube([(-w + 0.055, dy, 1.06), (-w + 0.055, dy + s * 0.045, 1.06), (-w + 0.17, dy + s * 0.05, 1.055)], 0.008, M['brass'], name='klika'))
-    parts.append(cyl(0.008, 0.012, (-w / 2, -0.024, 1.52), M['brass'], euler=(math.pi / 2, 0, 0), seg=16, name='kukátko'))
+    leaf.location = on_wall(u1 - 0.005, 0.05); leaf.rotation_euler = (0, 0, WALL_ROT + math.radians(R['dvere']['otevreno']))
+    w = u1 - u0 - 0.01
+    parts = [box((w, 0.042, h - 0.01), (-w / 2, 0, h / 2), M['door'], bevel=0.004, uv=1.6, name='dveře', bake='lm')]
+    for z, ph in ((0.52, 0.7), (1.42, 0.84)):
+        for dy in (-0.023, 0.023): parts.append(box((w - 0.26, 0.012, ph), (-w / 2, dy, z), M['door'], bevel=0.005, uv=1.6, name='výplň dveří', bake='lm'))
+    for s in (-1, 1):
+        parts.append(box((0.04, 0.008, 0.22), (-w + 0.06, s * 0.025, 1.03), M['brass'], bevel=0.003, name='štítek'))
+        parts.append(tube([(-w + 0.06, s * 0.025, 1.07), (-w + 0.06, s * 0.07, 1.07), (-w + 0.18, s * 0.075, 1.065)], 0.009, M['brass'], name='klika'))
     for p in parts: p.parent = leaf
-    box((x1 - x0, 0.2, 0.012), ((x0 + x1) / 2, PART_Y, 0.004), M['door'], bevel=0.004, name='práh', bake='lm')
-    # Věšák vedle dveří.
+    box((u1 - u0, 0.2, 0.014), on_wall((u0 + u1) / 2, -0.02, 0.005), M['door'], bevel=0.004, name='práh', bake='lm', rot=WALL_ROT)
     return leaf
 
 

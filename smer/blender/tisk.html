@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8">
 <!-- Potištěné věci v bytě: obrazovky, lepíky, hřbety knih, vzkazy, obaly desek, koberec. Každý blok se vyfotí jako textura. -->
 <style>
-@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../fonts/jetbrains-mono-latin-400-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../fonts/jetbrains-mono-latin-ext-400-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../fonts/jetbrains-mono-latin-700-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../fonts/jetbrains-mono-latin-ext-700-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:Caveat;font-weight:400 700;src:url(../fonts/caveat.ttf)}
+@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../../godot/pisma/jetbrains-mono-latin-400-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../../godot/pisma/jetbrains-mono-latin-ext-400-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../../godot/pisma/jetbrains-mono-latin-700-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../../godot/pisma/jetbrains-mono-latin-ext-700-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:Caveat;font-weight:400 700;src:url(../../godot/pisma/caveat.ttf)}
 *{box-sizing:border-box;margin:0}body{background:#222;font-family:"JetBrains Mono",Mono,monospace}
 section{position:relative;overflow:hidden;margin:10px}
 .ed{background:#0d1420;color:#c5d3e6}.k{color:#c792ea}.s{color:#9ee6a4}.n{color:#f5a97f}.c{color:#5b6f88}.f{color:#7cc7ff}.y{color:#ffd479}.g{color:#7ff0c0}.r{color:#ff7a85}
@@ -42,6 +42,7 @@ section{position:relative;overflow:hidden;margin:10px}
 <section id="spines"><canvas width="2560" height="1024"></canvas></section>
 <section id="rug" style="width:1536px;height:1024px"><canvas width="1536" height="1024"></canvas></section>
 <section id="labels" style="width:2048px;height:2048px"><canvas width="2048" height="2048"></canvas></section>
+<section id="kostka" style="width:512px;height:512px"><canvas width="512" height="512"></canvas></section>
 <section id="sesit" style="width:1024px;height:724px"><canvas width="1024" height="724"></canvas></section>
 <script type="module">
 await Promise.all(['400 20px "JetBrains Mono"','700 20px "JetBrains Mono"','600 20px Caveat'].map((f)=>document.fonts.load(f,'Aěščřž')));
@@ -132,4 +133,48 @@ lp(33,()=>{c.fillStyle='#cda06a';c.fillRect(0,0,256,256);c.fillStyle='#a3221b';c
 {const [x,y]=cell(42);c.save();c.translate(x,y);c.fillStyle='#efe6d2';c.fillRect(0,0,512,768);c.fillStyle='#16181d';c.font='900 96px "JetBrains Mono"';c.textAlign='center';['IT','WORKS','ON MY','MACHINE'].forEach((l,k)=>c.fillText(l,256,190+k*118,440));c.fillStyle='#d6452b';c.fillRect(56,620,400,14);c.font='600 26px "JetBrains Mono"';c.fillText('(prosím nesahat)',256,690);c.restore()}}
 {const c=document.querySelector('#sesit canvas').getContext('2d');c.fillStyle='#f6f1e3';c.fillRect(0,0,1024,724);c.strokeStyle='#c4d5e3';c.lineWidth=1.5;for(let i=0;i<1024;i+=32){c.beginPath();c.moveTo(i,0);c.lineTo(i,724);c.stroke();if(i<724){c.beginPath();c.moveTo(0,i);c.lineTo(1024,i);c.stroke()}}const g=c.createLinearGradient(470,0,554,0);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.5,'rgba(0,0,0,.35)');g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(470,0,84,724);c.strokeStyle=c.fillStyle='#1d2f6f';c.lineWidth=5;c.font='600 40px "Caveat","Comic Neue","DejaVu Sans"';const b=(x,y,w,hh,t)=>{c.strokeRect(x,y,w,hh);c.fillText(t,x+16,y+hh/2+13,w-24)};b(60,80,150,80,'web');b(290,60,170,70,'app 1');b(290,180,170,70,'app 2');b(60,300,150,80,'DB');const a=(x1,y1,x2,y2)=>{c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke();const t=Math.atan2(y2-y1,x2-x1);c.beginPath();c.moveTo(x2,y2);c.lineTo(x2-18*Math.cos(t-.5),y2-18*Math.sin(t-.5));c.moveTo(x2,y2);c.lineTo(x2-18*Math.cos(t+.5),y2-18*Math.sin(t+.5));c.stroke()};a(210,110,288,95);a(210,130,288,210);a(330,250,205,320);c.fillStyle='#b8291f';c.fillText('co když umře?',60,460);c.fillStyle='#1d2f6f';['Karel: rezervace','- křesla, časy','- SMS?','- kolik si říct?','','1) VPS  2) doména','3) https !!!'].forEach((l,k)=>c.fillText(l,590,110+k*64))}
 document.body.dataset.ok='1';
+</script>
+
+<script type="module">
+while (!document.body.dataset.ok) await new Promise(r => setTimeout(r, 30));
+// Perský koberec: čtvrtina vzoru, zrcadlená do čtyř stran.
+{
+  const cv = document.querySelector('#rug canvas'), c = cv.getContext('2d'), W = 1536, H = 1024;
+  const q = Object.assign(document.createElement('canvas'), { width: W / 2, height: H / 2 }), g = q.getContext('2d');
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const red = '#5a1d20', navy = '#18222f', cream = '#b9a27a', teal = '#2f4f52', rust = '#8f4426', gold = '#a37a38', pink = '#94615a';
+  const flower = (x, y, s, a, b, k = 8) => { g.save(); g.translate(x, y); for (let ring = 0; ring < 3; ring++) { g.fillStyle = [a, b, a][ring]; const R = s * (1 - ring * .33); for (let i = 0; i < k; i++) { g.save(); g.rotate((i + ring * .5) * Math.PI * 2 / k); g.beginPath(); g.ellipse(R * .62, 0, R * .42, R * .24, 0, 0, 7); g.fill(); g.restore(); } } g.fillStyle = gold; g.beginPath(); g.arc(0, 0, s * .16, 0, 7); g.fill(); g.restore(); };
+  const vine = (x, y, a, n, col) => { g.strokeStyle = col; g.lineWidth = 2.6; g.beginPath(); g.moveTo(x, y); const t = r() * .3 + .1, d = r() > .5 ? 1 : -1; for (let i = 0; i < n; i++) { x += Math.cos(a) * 11; y += Math.sin(a) * 11; a += d * t * (1 - i / n * 1.6); g.lineTo(x, y); if (i % 2) { g.fillStyle = [teal, cream, gold][i % 3]; g.save(); g.translate(x, y); g.rotate(a + d); g.fillRect(0, -2.4, 9, 4.8); g.restore(); } } g.stroke(); return [x, y]; };
+  g.fillStyle = red; g.fillRect(0, 0, W / 2, H / 2);
+  for (let i = 0; i < 170; i++) { const x = r() * W / 2, y = r() * H / 2, e = vine(x, y, r() * 6.28, 9 + r() * 9, [navy, rust, gold, teal][i % 4]); if (i % 2) flower(e[0], e[1], 13 + r() * 17, [cream, pink, rust, teal][i % 4], [navy, red, cream, navy][(i >> 1) % 4], 6 + (i % 3)); }
+  // Medailon uprostřed koberce (roh čtvrtiny vpravo dole).
+  const cx = W / 2, cy = H / 2;
+  for (const [R, col] of [[300, navy], [286, cream], [278, navy], [205, rust], [196, cream], [188, red], [110, navy], [98, gold], [90, teal]]) { g.fillStyle = col; g.beginPath(); for (let i = 0; i <= 200; i++) { const a = i / 200 * Math.PI * 2, k = R * (1 + .09 * Math.cos(a * 16)) ; g.lineTo(cx + Math.cos(a) * k * 1.25, cy + Math.sin(a) * k * .82); } g.fill(); }
+  for (let i = 0; i < 40; i++) { const a = Math.PI + i / 39 * Math.PI / 2; for (const [R, s, u, v] of [[242, 15, pink, cream], [150, 14, cream, navy], [58, 11, cream, rust]]) if (!(R === 58 && i % 3) && i % 2 === 0) flower(cx + Math.cos(a) * R * 1.25, cy + Math.sin(a) * R * .82, s, u, v, 6); }
+  // Roh a lemy.
+  g.fillStyle = navy; g.beginPath(); g.moveTo(0, 0); for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI / 2, k = 265 * (1 + .07 * Math.cos(a * 20)); g.lineTo(Math.cos(a) * k * 1.2, Math.sin(a) * k); } g.fill();
+  for (let i = 0; i < 26; i++) flower(120 + r() * 170, 120 + r() * 120, 10 + r() * 10, [cream, pink, rust][i % 3], [red, navy, teal][i % 3], 6);
+  const band = (o, w, col) => { g.fillStyle = col; g.fillRect(o, o, W, w); g.fillRect(o, o, w, H); };
+  for (const [o, w, col] of [[0, 14, navy], [14, 6, cream], [20, 20, rust], [40, 5, navy], [45, 66, navy], [111, 5, cream], [116, 18, teal], [134, 5, cream]]) band(o, w, col);
+  for (let i = 0; i < 16; i++) { flower(78 + i * 52, 78, 24, i % 2 ? cream : rust, i % 2 ? rust : cream, 8); if (i) flower(78, 78 + i * 52, 24, i % 2 ? cream : rust, i % 2 ? rust : cream, 8); }
+  for (let i = 0; i < 70; i++) { g.fillStyle = i % 2 ? gold : navy; g.fillRect(24 + i * 14, 25, 8, 10); g.fillRect(25, 24 + i * 14, 10, 8); g.fillStyle = i % 2 ? cream : rust; g.fillRect(120 + i * 14, 121, 7, 8); g.fillRect(121, 120 + i * 14, 8, 7); }
+  for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.save(); c.translate(sx < 0 ? W : 0, sy < 0 ? H : 0); c.scale(sx, sy); c.drawImage(q, 0, 0); c.restore(); }
+  // Ošlapaná místa a nitě.
+  for (let i = 0; i < 60; i++) { const x = r() * W, y = r() * H, R = 60 + r() * 180, t = c.createRadialGradient(x, y, 0, x, y, R); t.addColorStop(0, `rgba(${r() > .5 ? '170,140,110' : '20,14,14'},.13)`); t.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = t; c.fillRect(x - R, y - R, R * 2, R * 2); }
+  const d = c.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { const px = i / 4 % W, k = .84 + r() * .22 + (px % 3 === 0 ? -.09 : 0); for (let j = 0; j < 3; j++) d.data[i + j] *= k; } c.putImageData(d, 0, 0);
+}
+// Kostkovaná deka.
+{
+  const c = document.querySelector('#kostka canvas').getContext('2d'), N = 512, d = c.createImageData(N, N);
+  const st = (t) => { t = ((t % 256) + 256) % 256; return t < 62 ? [44, 52, 66] : t < 74 ? [196, 178, 140] : t < 128 ? [116, 40, 36] : t < 136 ? [30, 34, 42] : t < 196 ? [116, 40, 36] : t < 204 ? [196, 178, 140] : [44, 52, 66]; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const a = st(x), b = st(y), w = (x + y) % 6 < 3 ? .72 : .28, k = .85 + Math.random() * .25, i = (y * N + x) * 4; for (let j = 0; j < 3; j++) d.data[i + j] = (a[j] * w + b[j] * (1 - w)) * k; d.data[i + 3] = 255; }
+  c.putImageData(d, 0, 0);
+}
+// Plakát s příkazovým řádkem, pole 44 (2×3).
+{
+  const c = document.querySelector('#labels canvas').getContext('2d'), x = 4 * 256, y = 5 * 256, w = 512, h = 768;
+  c.fillStyle = '#14171c'; c.fillRect(x, y, w, h); c.fillStyle = '#e8dcc2'; await document.fonts.load('700 200px "JetBrains Mono"'); c.font = '700 200px "JetBrains Mono"'; c.fillText('>_', x + 110, y + 430);
+  for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(230,220,200,${Math.random() * .12})`; c.fillRect(x + Math.random() * w, y + Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2); }
+}
+document.body.dataset.hotovo = '1';
 </script>

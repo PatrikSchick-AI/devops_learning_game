@@ -112,8 +112,13 @@ def curl(rig, side, amounts, spread=0, thumb=(0, 0)):
 
 
 def freeze(rig, parts):
-    """Zapeče pózu i tvary do sítí a kostru zahodí."""
+    """Zapeče pózu i tvary do sítí a kostru zahodí. Navíc nechá celé tělo bez výřezů pod oblečením jako překážku pro látku."""
     out = {}
+    body = parts['tělo']; masks = [m for m in body.modifiers if m.type == 'MASK' and 'helper' not in m.name.lower()]
+    for m in masks: m.show_viewport = False
+    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(body.evaluated_get(dg), depsgraph=dg); me.transform(body.matrix_world)
+    solid = bpy.data.objects.new('překážka', me); bpy.context.scene.collection.objects.link(solid)
+    for m in masks: m.show_viewport = True
     for key, obj in parts.items():
         dg = bpy.context.evaluated_depsgraph_get()
         me = bpy.data.meshes.new_from_object(obj.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
@@ -123,7 +128,7 @@ def freeze(rig, parts):
     for obj in list(parts.values()): bpy.data.objects.remove(obj)
     bpy.data.objects.remove(rig)
     for o in out.values(): add(o, 'postavy', 'vc')
-    return out
+    return out, solid
 
 
 
@@ -213,7 +218,7 @@ def hood_down(neck, back, mat, size=1.0):
         k = 0.5 + 0.5 * math.cos(a)                 # 1 vzadu, 0 pod bradou
         c = neck + (side * math.sin(a) * 0.092 + back * (math.cos(a) * 0.082 + 0.012)) * size + up * (0.018 - 0.055 * (1 - k) ** 1.5 - 0.012 * k)
         out_ = (side * math.sin(a) + back * math.cos(a)).normalized()
-        r, h = (0.022 + 0.05 * k ** 1.6) * size, (0.03 + 0.036 * k ** 1.4) * size
+        r, h = (0.017 + 0.036 * k ** 1.6) * size, (0.024 + 0.022 * k ** 1.4) * size
         ring = []
         for j in range(nv):
             b = 2 * math.pi * j / nv
@@ -251,8 +256,8 @@ def player(at, heading, keys):
     root = rig.pose.bones['pelvis']; bpy.context.view_layer.update()
     hip = rig.pose.bones['thigh_l'].head.z
     root.matrix = Matrix.Translation((0, 0.05, 0.575 - hip)) @ root.matrix; bpy.context.view_layer.update()
-    turn(rig, 'spine_01', x=6); turn(rig, 'spine_02', x=7, z=-6); turn(rig, 'spine_03', x=5, z=-8)
-    turn(rig, 'neck_01', x=2, z=-16); turn(rig, 'head', x=-9, y=3, z=-36)
+    turn(rig, 'spine_01', x=4); turn(rig, 'spine_02', x=6, z=-3); turn(rig, 'spine_03', x=7, z=-4)
+    turn(rig, 'neck_01', x=3, z=-10); turn(rig, 'head', x=-10, y=2, z=-20)
     for side, sx, foot in (('l', 1, (0.17, -0.3, 0.085)), ('r', -1, (-0.14, -0.08, 0.1))):
         reach(rig, (f'thigh_{side}', f'calf_{side}'), foot, (sx * 0.2, -1.3, 0.9)); aim(rig, f'foot_{side}', (sx * 0.12, -0.86, -0.5 if side == 'l' else -0.62))
         hand = local @ Vector(keys[0 if side == 'r' else 1])
@@ -260,22 +265,35 @@ def player(at, heading, keys):
         aim(rig, f'hand_{side}', (-sx * 0.16, -1, -0.16))
         curl(rig, side, (24, 28, 30, 30), thumb=(6, 10))
     grab = head_frame(rig)
-    out = freeze(rig, parts); dress(out, 'hráč')
+    out, solid = freeze(rig, parts); dress(out, 'hráč')
     only(out['džíny'], split(out['džíny'])[0]); refine(out['džíny'])
     out['džíny'].data.materials[0] = simple_material('hráč džíny', out['džíny'].data.materials[0], rough=0.85, tint='#8f98a8')
     out['boty'].data.materials[0] = simple_material('hráč boty', out['boty'].data.materials[0], rough=0.6)
-    sweater = out['mikina']; sweater.data.materials[0] = material('mikina', tex='knitted_fleece', tint='#ffb52e', sheen=0.45, normal=0.7)
+    sweater = out['mikina']; sweater.data.materials[0] = material('mikina', tex='cotton_jersey', tint='#d8931a', sheen=0.08, normal=0.8)
     refine(sweater, 2)
     neck, head = grab['neck'], grab['head']
     hands = [local @ Vector(k) for k in keys]
     def pins(co):
         cuff = min((co - (h + Vector((0, 0.13, 0.02)))).length for h in hands)
-        return 1.0 if cuff < 0.055 or (co - neck).length < 0.1 else 0.0
-    simulate(sweater, out['tělo'], frames=34, puff=0.014, pins=pins); boxuv(sweater, 0.16)
-    back = Vector((0.05, 1, 0)); out['kapuce'] = hood_down(neck + Vector((0, 0.012, 0.035)), back, sweater.data.materials[0])
+        if cuff < 0.06 or (co - neck).length < 0.11: return 1.0
+        return 0.75 if co.z < low + 0.05 else 0.0
+    low = min(v.co.z for v in sweater.data.vertices)
+    simulate(sweater, solid, frames=40, puff=0.02, pins=pins); crumple(sweater, 0.005, 13, 2); boxuv(sweater, 0.16)
+    back = Vector((0.05, 1, 0)); out['kapuce'] = hood_down(neck + Vector((0, 0.02, 0.02)), back, sweater.data.materials[0], 0.86)
+    out['kštice'] = mop(out['vlasy'], material('kštice', vcol=True, rough=0.5, sheen=0.3, double=True), ((0.045, 0.024, 0.013), (0.13, 0.072, 0.038)), 1500, 0.05, grab)
+    bpy.data.objects.remove(solid)
     cord = material('tkanice', color='#e8dfc8', rough=0.9)
     out['jeans'] = out.pop('džíny')
     return seat(out, world, 'hráč')
+
+
+def cast(M):
+    """Obsadí scénu podle scena.json."""
+    import room
+    S = room.S; p, k, kb = S['postavy']['hrac'], S['postavy']['karel'], S['veci']['klavesnice']
+    r = math.radians(kb['otoceni']); side, toward = Vector((math.cos(r), math.sin(r), 0)), Vector((math.sin(r), -math.cos(r), 0))
+    c = Vector((kb['x'], kb['y'], 0.796)) + toward * 0.012
+    player((p['x'], p['y']), math.radians(p['otoceni']), (c + side * 0.085, c - side * 0.085)); karel((k['x'], k['y']), math.radians(k['otoceni']))
 
 
 def head_frame(rig):
@@ -291,6 +309,33 @@ def seat(out, world, who):
     return e, out
 
 
+def mop(scalp, mat, shades, n, length, frame):
+    """Rozcuchané vlasy: prohnuté pramínky vyrůstající z povrchu účesu."""
+    r = random.Random(11); me = scalp.data; me.calc_loop_triangles()
+    tris = [t for t in me.loop_triangles]; areas = [t.area for t in tris]; head = frame['head'] + Vector((0, 0, 0.09))
+    bm = bmesh.new(); col = bm.loops.layers.color.new('Color'); fwd = frame['delta'].to_3x3() @ Vector((0, -1, 0)); down = Vector((0, 0, -1))
+    for t in r.choices(tris, weights=areas, k=n):
+        a, b = sorted((r.random(), r.random())); p = me.vertices[t.vertices[0]].co * a + me.vertices[t.vertices[1]].co * (b - a) + me.vertices[t.vertices[2]].co * (1 - b)
+        out_ = (p - head).normalized(); top = max(0, out_.z)
+        swirl = noise.noise_vector(p * 17)
+        flow = (down * (0.75 - 0.4 * top) + fwd * (0.5 * top) + swirl * 1.1 + out_ * 0.35).normalized()
+        L = length * r.uniform(0.55, 1.15) * (0.55 + 0.6 * max(0, out_.z + 0.25)); w = r.uniform(0.0035, 0.0065)
+        d = (out_ * 0.75 + flow * 0.6).normalized(); q = p - out_ * 0.004; curl = noise.noise_vector(p * 31) * 0.7
+        side = d.cross(out_ + Vector((0.01, 0.02, 0))).normalized(); rings = []
+        shade_ = r.random() ** 1.5; c = tuple(x + (y - x) * shade_ for x, y in zip(*shades))
+        for k in range(6):
+            u = k / 5; wk = w * (1 - u) ** 0.7 + 0.0002; up_ = side.cross(d).normalized()
+            rings.append([bm.verts.new(q + side * wk), bm.verts.new(q + up_ * wk * 0.6), bm.verts.new(q - side * wk)])
+            d = (d + (flow + curl) * 0.42).normalized(); q = q + d * L / 5
+        for k in range(5):
+            for i in range(3):
+                f = bm.faces.new((rings[k][i], rings[k][(i + 1) % 3], rings[k + 1][(i + 1) % 3], rings[k + 1][i])); g = 0.75 + 0.5 * k / 5
+                for loop in f.loops: loop[col] = (c[0] * g, c[1] * g, c[2] * g, 1)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = from_bmesh(bm, 'kštice', mat, 'postavy', 'vc', 180); boxuv(o, 0.1)
+    return o
+
+
 def beanie(frame, body_rest_top, mat):
     """Pletená čepice: žebra, ohrnutý lem, vršek trochu spadlý dozadu."""
     c0, r = body_rest_top
@@ -300,12 +345,12 @@ def beanie(frame, body_rest_top, mat):
         ring = []
         for i in range(nu):
             a = 2 * math.pi * i / nu
-            rib = 0.0022 * math.sin(a * 44)
+            rib = 0.0034 * math.sin(a * 40)
             if t < 0.3:                              # lem
                 u = t / 0.3; z = 0.052 - 0.056 * u if u < 0.5 else -0.004 + 0.05 * (u - 0.5) * 2
-                k = 1.115 if u < 0.5 else 1.075
+                k = 1.09 if u < 0.5 else 1.055
             else:
-                u = (t - 0.3) / 0.7; z = 0.046 + (r.z * 1.2 - 0.02) * math.sin(u * math.pi / 2); k = 1.075 * math.cos(u * math.pi / 2) ** 0.72 + 0.0001
+                u = (t - 0.3) / 0.7; z = 0.046 + (r.z * 0.98 - 0.02) * math.sin(u * math.pi / 2); k = 1.055 * math.cos(u * math.pi / 2) ** 0.72 + 0.0001
             p = Vector((math.cos(a) * (r.x * k + rib), math.sin(a) * (r.y * k + rib), z))
             if t > 0.3: p.y += 0.035 * ((t - 0.3) / 0.7) ** 2; p += 0.006 * noise.noise_vector(p * 14) * ((t - 0.3) / 0.7)
             p.z += 0.022 * (p.y < 0) * (-p.y / r.y) + 0.0 - 0.01 * (p.y > 0) * (p.y / r.y)
@@ -339,16 +384,16 @@ def karel(at, heading, box_hand=None):
     # Levá ruka nese krabici na dlani, pravá se zvedá na pozdrav.
     carry = Vector((0.17, -0.36, 1.06))
     reach(rig, ('upperarm_l', 'lowerarm_l'), carry + Vector((0.07, 0.12, 0.0)), (0.75, 0.3, 0.75)); aim(rig, 'hand_l', (-0.45, -0.88, 0.08)); roll(rig, 'hand_l', 85); curl(rig, 'l', (6, 6, 8, 10), thumb=(-6, 0))
-    reach(rig, ('upperarm_r', 'lowerarm_r'), (-0.46, -0.2, 1.4), (-0.75, 0.15, 0.85)); aim(rig, 'hand_r', (-0.12, -0.22, 0.96)); roll(rig, 'hand_r', -70); curl(rig, 'r', (8, 6, 10, 16), thumb=(-4, 6))
+    reach(rig, ('upperarm_r', 'lowerarm_r'), (-0.37, -0.22, 1.4), (-0.7, 0.2, 0.8)); aim(rig, 'hand_r', (-0.12, -0.22, 0.96)); roll(rig, 'hand_r', -70); curl(rig, 'r', (8, 6, 10, 16), thumb=(-4, 6))
     frame = head_frame(rig)
-    out = freeze(rig, parts); dress(out, 'Karel')
+    out, solid = freeze(rig, parts); dress(out, 'Karel')
     # Bunda a džíny jsou v jedné síti s jednou texturou, barva se liší podle kusu.
     coat = out['bunda']; src = coat.data.materials[0]
     isl = split(coat); jeans = coat.copy(); jeans.data = coat.data.copy(); add(jeans, 'postavy', 'vc')
     only(jeans, isl[0]); only(coat, [i for part in isl[1:] for i in part])
-    coat.data.materials[0] = simple_material('Karel bunda', src, rough=0.7, tint='#7fd6d0', normal=True); jeans.data.materials[0] = simple_material('Karel džíny', src, rough=0.85, tint='#c9cbd4', normal=True)
+    coat.data.materials[0] = simple_material('Karel bunda', src, rough=0.7, tint='#62b9cc', normal=True); jeans.data.materials[0] = simple_material('Karel džíny', src, rough=0.85, tint='#c9cbd4', normal=True)
     refine(coat); refine(jeans); crumple(coat, 0.006, 16, 3)
-    out['jeans'] = jeans
+    out['jeans'] = jeans; bpy.data.objects.remove(solid)
     out['boty'].data.materials[0] = simple_material('Karel boty', out['boty'].data.materials[0], rough=0.6, tint='#d8c8b0')
     out['čepice'] = beanie(frame, cap, material('čepice', tex='knitted_fleece', tint='#ff3b26', sheen=0.5, normal=0.9))
     if 'vlasy' in out:
@@ -366,9 +411,9 @@ if __name__ == '__main__':
     reset()
     which = sys.argv[sys.argv.index('--') + 1]
     if which == 'hráč':
+        player((0, 0), math.radians(-31), ((0.365, 0.4, 0.795), (0.195, 0.46, 0.795)))
         import room, things
-        M = room.mats(); things.chair(M, (0, 0), 0); player((0, -0.0), 0, ((0.09, 0.47, 0.795), (-0.09, 0.47, 0.795)))
-        box((1.4, 0.5, 0.03), (0, 0.62, 0.755), M['door'])
+        M = room.mats(); things.chair(M, (0, 0), math.radians(-31)); box((1.6, 0.7, 0.03), (0.45, 0.68, 0.74), M['door'])
     else: karel((0, 0), math.pi)
     box((6, 6, 0.02), (0, 0, -0.01), material('zem', color='#555048'), bevel=0)
     light('AREA', (2, -3, 3), 220, '#ffe0c0', target=(0, 0, 1.2), size=1.5); light('AREA', (-3, 1, 2), 90, '#a0c8ff', target=(0, 0, 1.2), size=1.5)

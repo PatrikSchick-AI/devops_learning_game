@@ -1,0 +1,23 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://hud/zkouska_hud.gd" id="skript"]
+[ext_resource type="PackedScene" path="res://hud/hud.tscn" id="hud"]
+
+[node name="ZkouskaHud" type="Node"]
+script = ExtResource("skript")
+
+[node name="Pozadi" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Bila" type="ColorRect" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.94, 0.93, 0.9, 1)
+
+[node name="Hud" parent="." instance=ExtResource("hud")]

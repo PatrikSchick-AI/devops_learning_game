@@ -1,0 +1,168 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://zivot/zkouska_zivot.gd" id="s"]
+[ext_resource type="Script" path="res://zivot/kamera.gd" id="k"]
+[ext_resource type="PackedScene" path="res://zivot/para.tscn" id="para"]
+[ext_resource type="PackedScene" path="res://zivot/prach.tscn" id="prach"]
+[ext_resource type="PackedScene" path="res://zivot/ladeni.tscn" id="lad"]
+[ext_resource type="Shader" path="res://zivot/monitor.gdshader" id="mon"]
+[ext_resource type="Shader" path="res://zivot/zkouska_postava.gdshader" id="pos"]
+
+[sub_resource type="StandardMaterial3D" id="podlaha"]
+albedo_color = Color(0.16, 0.09, 0.05, 1)
+roughness = 0.5
+
+[sub_resource type="StandardMaterial3D" id="zed"]
+albedo_color = Color(0.34, 0.27, 0.21, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="drevo"]
+albedo_color = Color(0.33, 0.19, 0.09, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="hrnek"]
+albedo_color = Color(0.85, 0.83, 0.78, 1)
+roughness = 0.3
+
+[sub_resource type="StandardMaterial3D" id="tma"]
+albedo_color = Color(0.02, 0.02, 0.025, 1)
+roughness = 0.4
+
+[sub_resource type="ShaderMaterial" id="mm"]
+shader = ExtResource("mon")
+
+[sub_resource type="ShaderMaterial" id="mp"]
+shader = ExtResource("pos")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 1
+background_color = Color(0.012, 0.018, 0.028, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.2, 0.28, 0.38, 1)
+ambient_light_energy = 0.8
+tonemap_mode = 4
+glow_enabled = true
+glow_intensity = 0.5
+glow_bloom = 0.03
+
+[sub_resource type="BoxMesh" id="bpod"]
+size = Vector3(6.4, 0.1, 6.5)
+
+[sub_resource type="BoxMesh" id="bzed"]
+size = Vector3(6.4, 3.3, 0.1)
+
+[sub_resource type="BoxMesh" id="bdeska"]
+size = Vector3(2.16, 0.05, 0.75)
+
+[sub_resource type="BoxMesh" id="bnoha"]
+size = Vector3(0.06, 0.73, 0.06)
+
+[sub_resource type="BoxMesh" id="bram"]
+size = Vector3(0.9, 0.52, 0.03)
+
+[sub_resource type="CylinderMesh" id="chrnek"]
+top_radius = 0.042
+bottom_radius = 0.04
+height = 0.095
+
+[sub_resource type="CylinderMesh" id="cpos"]
+top_radius = 0.19
+bottom_radius = 0.19
+height = 1.3
+radial_segments = 48
+rings = 24
+
+[sub_resource type="QuadMesh" id="qmon"]
+size = Vector2(0.86, 0.484)
+
+[node name="ZkouskaZivot" type="Node3D"]
+script = ExtResource("s")
+
+[node name="Prostredi" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Podlaha" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.0, -0.05, -1.75)
+mesh = SubResource("bpod")
+material_override = SubResource("podlaha")
+
+[node name="ZadniStena" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.0, 1.65, -5.05)
+mesh = SubResource("bzed")
+material_override = SubResource("zed")
+
+[node name="Deska" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.72, 0.73, -4.22)
+mesh = SubResource("bdeska")
+material_override = SubResource("drevo")
+
+[node name="Noha0" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.365, -3.9)
+mesh = SubResource("bnoha")
+material_override = SubResource("tma")
+
+[node name="Noha1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.74, 0.365, -3.9)
+mesh = SubResource("bnoha")
+material_override = SubResource("tma")
+
+[node name="Noha2" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0.365, -4.54)
+mesh = SubResource("bnoha")
+material_override = SubResource("tma")
+
+[node name="Noha3" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.74, 0.365, -4.54)
+mesh = SubResource("bnoha")
+material_override = SubResource("tma")
+
+[node name="Hrnek" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.1, 0.8025, -4.06)
+mesh = SubResource("chrnek")
+material_override = SubResource("hrnek")
+
+[node name="Ram" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.5, 1.11, -4.46)
+mesh = SubResource("bram")
+material_override = SubResource("tma")
+
+[node name="Monitor" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.5, 1.11, -4.443)
+mesh = SubResource("qmon")
+material_override = SubResource("mm")
+
+[node name="Postava" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.6, 0.65, -3.4)
+mesh = SubResource("cpos")
+material_override = SubResource("mp")
+
+[node name="Para" parent="." instance=ExtResource("para")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.1, 0.755, -4.06)
+
+[node name="Prach" parent="." instance=ExtResource("prach")]
+
+[node name="Teple" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 1.7, -3.2)
+light_color = Color(1, 0.62, 0.3, 1)
+light_energy = 3.2
+omni_range = 5.0
+shadow_enabled = true
+
+[node name="Lampa" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.6, 1.35, -4.15)
+light_color = Color(1, 0.72, 0.42, 1)
+light_energy = 0.9
+omni_range = 2.0
+shadow_enabled = true
+
+[node name="Studene" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 2.4, -4.6)
+light_color = Color(0.42, 0.62, 1, 1)
+light_energy = 2.2
+omni_range = 4.5
+
+[node name="Kamera" type="Camera3D" parent="."]
+current = true
+script = ExtResource("k")
+
+[node name="Ladeni" parent="." instance=ExtResource("lad")]

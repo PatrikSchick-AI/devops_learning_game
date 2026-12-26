@@ -311,6 +311,22 @@ def crumple(obj, amount=0.01, scale=6.0, seed=0.0, detail=0.35):
     return obj
 
 
+def smooth(obj, factor=0.5, times=3):
+    """Uhladí drobné hrbolky, které po sobě nechá simulace látky."""
+    m = obj.modifiers.new('hladit', 'SMOOTH'); m.factor = factor; m.iterations = times
+    return apply(obj)
+
+
+def folds(obj, amount=0.03, scale=3.0, seed=0.0, stretch=(1.0, 2.0, 1.0)):
+    """Měkké záhyby peřiny: ohnuté hřebeny, mezi nimi mělké prohlubně."""
+    me = obj.data; ns = [v.normal.copy() for v in me.vertices]; off = Vector((seed, seed * 1.7, seed * 0.3))
+    for v, n in zip(me.vertices, ns):
+        p = v.co * scale + off; q = p + noise.noise_vector(p * 0.55) * 1.3; q = Vector((q.x * stretch[0], q.y * stretch[1], q.z * stretch[2]))
+        ridge = max(0.0, 1 - abs(noise.noise(q)) * 2.6) ** 2; small = max(0.0, 1 - abs(noise.noise(q * 2.3 + off)) * 2.6) ** 2
+        v.co += n * amount * (ridge * (0.65 + 0.6 * noise.noise(p * 0.5)) + small * 0.3)
+    me.update(); return obj
+
+
 def cushion(size, at, mat, rot=0, puff=1.0, name='polštář', uv=0.5, group='byt', euler=None, seed=0, sag=0.0, bake='vc', edge=0.62):
     """Polštář: kvádr s vydutými plochami, sešitými hranami a záhyby u rohů."""
     bm = bmesh.new()

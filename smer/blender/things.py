@@ -11,7 +11,7 @@ def spot(name): return V[name]['x'], V[name]['y'], math.radians(V[name].get('oto
 
 def fabric():
     return dict(
-        duvet=material('peřina', tex='cotton_jersey', tint='#bb5722', sheen=0.1),
+        duvet=material('peřina', tex='cotton_jersey', tint='#a0522f', sheen=0.12),
         sheet=material('prostěradlo', tex='cotton_jersey', tint='#d9d2c4'),
         pillow=material('povlak', tex='cotton_jersey', tint='#cfc3ae'),
         couch=material('gauč', tex='poly_wool_herringbone', tint='#8f9a80', normal=1.4, sheen=0.3),
@@ -277,12 +277,12 @@ def bed(M, F):
         for y in (cy - W / 2, cy + W / 2): box((0.07, 0.07, h + 0.02), (x, y, h / 2 + 0.01), frame, bevel=0.01, uv=1.3, name='noha postele', bake='lm')
     mattress = cushion((L - 0.04, W - 0.04, 0.26), (cx, cy, 0.45), F['sheet'], puff=0.4, name='matrace', seed=3)
     p = [cushion((0.5, 0.7, 0.24), (cx - 0.7, cy + 0.34, 0.68), F['pillow'], name='polštář', seed=8, sag=0.05, edge=0.1, puff=1.5, euler=(0.03, -0.3, 0.1)), cushion((0.5, 0.7, 0.24), (cx - 0.72, cy - 0.34, 0.67), F['pillow'], name='polštář', seed=15, sag=0.04, edge=0.1, puff=1.5, euler=(-0.03, -0.26, -0.16))]
-    d = sheet(F['duvet'], 1.95, 2.0, (cx + 0.2, cy + 0.02, 1.0), 0.12, 110, 112, 'peřina', 0.42, wave=0.1, fold=0.5)
+    d = sheet(F['duvet'], 1.95, 1.8, (cx + 0.2, cy + 0.02, 1.0), 0.12, 110, 112, 'peřina', 0.42, wave=0.13, fold=0.22)
     ground = box((4, 4, 0.02), (cx, cy, -0.012), M['dark'], bevel=0, name='dočasná zem')
     cloth_drop(d, [mattress, *p, ground], frames=80, thickness=0.055, stiffness=3, mass=0.5)
-    crumple(d, 0.02, 3.2, 3, 0.45); shade(d, 180)
+    folds(d, 0.042, 2.6, 3); smooth(d, 0.5, 2); shade(d, 180)
     k = sheet(F['plaid'], 0.62, 1.9, (cx + 0.66, cy - 0.12, 1.02), -0.12, 56, 130, 'deka', 0.5, wave=0.03)
-    cloth_drop(k, [mattress, d, ground], frames=80, thickness=0.008, stiffness=6, mass=0.35)
+    cloth_drop(k, [mattress, d, ground], frames=80, thickness=0.008, stiffness=6, mass=0.35); smooth(k, 0.6, 7); shade(k, 180)
     bpy.data.objects.remove(ground)
     # Noční stolek, lampa, budík a sklenice.
     nx, ny, _ = spot('nocni_stolek')
@@ -332,7 +332,7 @@ def workstation(M, F):
     tilt = (-0.06, 0, 0)
     P = [cyl(0.11, 0.012, (0, 0.05, 0.006), M['black'], name='noha monitoru'), box((0.05, 0.022, 0.24), (0, 0.06, 0.12), M['black'], name='sloupek monitoru'), box((0.73, 0.034, 0.43), (0, 0.022, 0.34), M['black'], bevel=0.007, name='monitor', euler=tilt, bake='lm')]
     P.append(screen((0.706, 0.397), (0, 0.0022, 0.3435), tilt, 'monitor.png', 'obrazovka', 4.0))
-    for i, dx, dz, r in ((0, -0.31, 0.115, 0.05), (4, -0.235, 0.108, -0.08), (7, 0.34, 0.2, 0.06)): P.append(label(i, (0.066, 0.066), (dx, -0.006, dz), (HALF - 0.06, 0, r), curl=0.012))
+    for i, dx, dz, r in ((0, -0.31, 0.115, 0.05), (4, -0.235, 0.108, -0.08)): P.append(label(i, (0.066, 0.066), (dx, -0.006, dz), (HALF - 0.06, 0, r), curl=0.012))
     for o in P: o.parent = e
     lap = place('classic_laptop', (cx - 0.83, cy + 0.06, top), rot=0.32, scale=0.62)
     for k in range(3): book((cx - 1.0 + rnd.gauss(0, 0.01), cy - 0.24, top + 0.002 + k * 0.03), (0.15, 0.21, 0.028), 0.5 - k * 0.2, k * 6 + 3, flat=True)

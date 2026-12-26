@@ -1,0 +1,92 @@
+// Společné tělo povrchů v bytě.
+// Rozptýlené světlo je spočítané předem (tři vrstvy: okno, lampy, chodba) a sčítá se s vahami, takže jde zhasínat a střídat den s nocí.
+// Skutečná světla ve scéně přidávají jen odlesky, jinak by se svítilo dvakrát.
+global uniform vec3 svetlo_okno;
+global uniform vec3 svetlo_lampy;
+global uniform vec3 svetlo_chodba;
+
+uniform sampler2D t_barva : source_color, hint_default_white, filter_linear_mipmap_anisotropic;
+uniform sampler2D t_normala : hint_normal, filter_linear_mipmap_anisotropic;
+uniform sampler2D t_arm : hint_default_white, filter_linear_mipmap_anisotropic;
+uniform sampler2D t_alfa : hint_default_white, filter_linear_mipmap;
+uniform sampler2D t_svit : source_color, hint_default_white, filter_linear_mipmap;
+uniform sampler2D lm_okno : hint_default_black, filter_linear;
+uniform sampler2D lm_lampy : hint_default_black, filter_linear;
+uniform sampler2D lm_chodba : hint_default_black, filter_linear;
+uniform vec3 barva = vec3(0.8);
+uniform float vrcholy = 0.0;
+uniform float sila_normaly = 0.0;
+uniform float drsnost = 0.5;
+uniform vec3 drsnost_kanal = vec3(0.0);
+uniform float kov = 0.0;
+uniform vec3 kov_kanal = vec3(0.0);
+uniform float chmyri = 0.0;
+uniform float lak = 0.0;
+uniform float kuze = 0.0;
+uniform vec3 svit = vec3(0.0);
+
+#ifdef DYCHA
+uniform float faze = 0.0;
+uniform float pata = 0.0;
+uniform float hlava = 1.8;
+#endif
+
+// Odrazová kamera se dívá zpod podlahy, takže nesmí vidět nic, co je pod ní.
+const uint VRSTVA_ZRCADLA = 524288u;
+varying vec3 misto;
+
+vec3 svetlo_v_miste(vec2 uv2) {
+	return texture(lm_okno, uv2).rgb * svetlo_okno + texture(lm_lampy, uv2).rgb * svetlo_lampy + texture(lm_chodba, uv2).rgb * svetlo_chodba;
+}
+
+void vertex() {
+#ifdef DYCHA
+	VERTEX = dychej(VERTEX, NORMAL, TIME, faze, pata, hlava);
+#endif
+	misto = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	if ((CAMERA_VISIBLE_LAYERS & VRSTVA_ZRCADLA) != 0u && misto.y < 0.004) discard;
+#ifdef VYREZ
+	if (texture(t_alfa, UV).a < 0.45) discard;
+#endif
+	vec3 zaklad = texture(t_barva, UV).rgb * barva * mix(vec3(1.0), COLOR.rgb, vrcholy);
+	vec3 arm = texture(t_arm, UV).rgb;
+	float r = drsnost * (dot(drsnost_kanal, vec3(1.0)) > 0.5 ? dot(arm, drsnost_kanal) : 1.0);
+	float m = kov * (dot(kov_kanal, vec3(1.0)) > 0.5 ? dot(arm, kov_kanal) : 1.0);
+	NORMAL_MAP = texture(t_normala, UV).rgb;
+	NORMAL_MAP_DEPTH = sila_normaly;
+	ALBEDO = zaklad;
+	METALLIC = m;
+	ROUGHNESS = clamp(mix(r, 0.12, lak * 0.8), 0.06, 1.0);
+	vec3 sv = svetlo_v_miste(UV2);
+	float okraj = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	EMISSION = zaklad * (1.0 - m) * sv + svit * texture(t_svit, UV).rgb;
+	// Chlupatá látka má na okrajích světlejší lem, kůže teplejší přechod.
+	EMISSION += chmyri * 0.55 * pow(okraj, 3.0) * sv * mix(vec3(1.0), zaklad, 0.6);
+	EMISSION += kuze * vec3(0.30, 0.07, 0.03) * pow(okraj, 2.0) * sv * zaklad;
+	// Ve tmavých koutech nesmí svítit odraz celé místnosti.
+	AO = clamp(dot(sv, vec3(0.3, 0.5, 0.2)) * 3.0 + 0.04, 0.0, 1.0);
+	AO_LIGHT_AFFECT = 0.0;
+#ifdef ZRCADLO
+	SPECULAR = 0.0;
+	EMISSION += odraz_podlahy(zaklad, ROUGHNESS, okraj, FRAGCOORD, SCREEN_UV, VIEWPORT_SIZE, NORMAL, VIEW_MATRIX);
+#endif
+}
+
+void light() {
+	vec3 h = normalize(VIEW + LIGHT);
+	float nl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	float nv = max(dot(NORMAL, VIEW), 0.02);
+	float nh = clamp(dot(NORMAL, h), 0.0, 1.0);
+	float vh = clamp(dot(VIEW, h), 0.0, 1.0);
+	float a = max(ROUGHNESS * ROUGHNESS, 0.01);
+	float a2 = a * a;
+	float d = nh * nh * (a2 - 1.0) + 1.0;
+	float k = a * 0.5;
+	float g = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+	vec3 f0 = mix(vec3(0.04), ALBEDO, METALLIC);
+	vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+	SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * min(a2 / (PI * d * d) * g, 40.0) * f * nl / PI;
+}

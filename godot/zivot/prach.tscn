@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://zivot/prach.gdshader" id="1"]
+[ext_resource type="Script" path="res://zivot/prach.gd" id="2"]
+
+[sub_resource type="ShaderMaterial" id="m"]
+render_priority = 2
+shader = ExtResource("1")
+
+; Patří do počátku scény: polohy v shaderu jsou ve světových souřadnicích bytu.
+[node name="Prach" type="MultiMeshInstance3D"]
+material_override = SubResource("m")
+cast_shadow = 0
+gi_mode = 0
+script = ExtResource("2")

@@ -156,6 +156,18 @@ def denoise(px):
     return dst
 
 
+def fill(px, mask):
+    """Dolije prázdná místa atlasu světlem ze sousedních ostrovů. Jinak by odšumění bralo malé ostrovy v černé jako šum a smazalo je."""
+    levels = [(px * mask[..., None], mask.astype(np.float32))]
+    while levels[-1][1].shape[0] > 2:
+        c, w = levels[-1]; h = c.shape[0] // 2
+        levels.append((c.reshape(h, 2, h, 2, 3).sum((1, 3)), w.reshape(h, 2, h, 2).sum((1, 3))))
+    c, w = levels[-1]; up = c / np.maximum(w, 1e-6)[..., None]
+    for c, w in levels[-2::-1]:
+        up = up.repeat(2, 0).repeat(2, 1); up = np.where((w > 0)[..., None], c / np.maximum(w, 1e-6)[..., None], up)
+    return up
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     groups = {}
@@ -169,6 +181,7 @@ def main():
     for o in src:
         if owner(o) is not None: bpy.data.objects.remove(o)
     for o in [o for o in bpy.data.objects if o.type == 'EMPTY']: bpy.data.objects.remove(o)
+    for g, o in joined.items(): o.name = o.data.name = g
     for g in ('sklo',): joined[g].visible_shadow = joined[g].visible_diffuse = False
     if 'sklenice' in joined: joined['sklenice'].visible_shadow = False
     log('spojeno', {g: len(o.data.polygons) for g, o in joined.items()})
@@ -179,17 +192,22 @@ def main():
     scene.setup(SPP, (64, 64)); s = bpy.context.scene; s.cycles.use_denoising = False; s.cycles.diffuse_bounces = 6; s.cycles.max_bounces = 8
     lamps = [o for o in bpy.data.objects if o.type == 'LIGHT']; bg = s.world.node_tree.nodes['Background']; sky = bg.inputs['Strength'].default_value
     glow = [(n.inputs['Emission Strength'], n.inputs['Emission Strength'].default_value) for m in bpy.data.materials if m.node_tree for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED' and n.inputs['Emission Strength'].default_value > 0]
-    for layer, names in LAYERS.items():
-        for o in lamps: o.hide_render = o.name.split('.')[0] not in names
-        bg.inputs['Strength'].default_value = sky if layer == 'okno' else 0
-        for inp, v in glow: inp.default_value = v if layer == 'lampy' else 0
-        for name, gs in atlas.items():
+    for name, gs in atlas.items():
+        raw = {}
+        for layer, names in LAYERS.items():
+            for o in lamps: o.hide_render = o.name.split('.')[0] not in names
+            bg.inputs['Strength'].default_value = sky if layer == 'okno' else 0
+            for inp, v in glow: inp.default_value = v if layer == 'lampy' else 0
             img = bpy.data.images.new(f'svetlo_{layer}_{name}', SIDE, SIDE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
             bake([joined[g] for g in gs], img)
-            px = np.empty(SIDE * SIDE * 4, np.float32); img.pixels.foreach_get(px); px = px.reshape(SIDE, SIDE, 4)
-            px[..., :3] = np.maximum(denoise(px[..., :3]), 0); img.pixels.foreach_set(px.ravel()); img.update()
-            r = s.render.image_settings; r.file_format = 'OPEN_EXR'; r.color_depth = '16'; r.exr_codec = 'ZIP'; r.color_mode = 'RGB'
-            img.save_render(os.path.join(DATA, 'svetlo', f'{layer}_{name}.exr'), scene=s); bpy.data.images.remove(img); log('upečeno', layer, name)
+            px = np.empty(SIDE * SIDE * 4, np.float32); img.pixels.foreach_get(px); raw[layer] = px.reshape(SIDE, SIDE, 4)[..., :3].copy(); bpy.data.images.remove(img); log('upečeno', layer, name)
+        mask = sum(r.sum(2) for r in raw.values()) > 0
+        for layer, r in raw.items():
+            img = bpy.data.images.new('výstup', SIDE, SIDE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
+            px = np.ones((SIDE, SIDE, 4), np.float32); px[..., :3] = np.maximum(denoise(fill(r, mask)), 0); img.pixels.foreach_set(px.ravel()); img.update()
+            q = s.render.image_settings; q.file_format = 'OPEN_EXR'; q.color_depth = '16'; q.exr_codec = 'ZIP'; q.color_mode = 'RGB'
+            img.save_render(os.path.join(DATA, 'svetlo', f'{layer}_{name}.exr'), scene=s); bpy.data.images.remove(img)
+        log('uloženo', name, 'využití', round(float(mask.mean()), 3))
     for inp, v in glow: inp.default_value = v
 
 

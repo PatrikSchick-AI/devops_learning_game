@@ -644,6 +644,9 @@ test('mise 04: návrat na 1.0 ani přepsané číslo verze nejsou aktualizace', 
   assert.equal(step(S), 'manual', 'číslo sedí, kód ne');
   output(S, 'cd ~/krypta-server; echo 1.0 > VERSION; git add .; git commit -m zpet; git push');
   assert.equal(step(S), 'manual');
+  output(S, 'scp vps-01:apps/server/CHANGELOG.md .; git add .; git commit -m "zpet cele"; git push');
+  assert.deepEqual(S.remote.commits.at(-1).files, S.remote.commits[0].files);
+  assert.equal(step(S), 'manual', 'servery mají totéž co na začátku');
   assert.match(game.currentStep(S).nudge(S), /1\.0/);
   solve(S);
   assert.equal(step(S), 'script');

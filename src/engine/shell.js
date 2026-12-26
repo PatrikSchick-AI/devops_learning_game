@@ -6,6 +6,8 @@ import { startApp } from './services.js';
 
 const STEP_LIMIT = 4000;
 const DEPTH_LIMIT = 50;
+const OUTPUT_LIMIT = 8 * vfs.TEXT_LIMIT;
+const WORD_LIMIT = 1000;
 
 export class Exit extends Error {
   constructor(code) {
@@ -23,13 +25,24 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, v
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
     emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin: null, mode: null,
     options: { e: false, u: false, x: false, pipefail: false },
-    budget: budget ?? { left: STEP_LIMIT, depth: 0 },
+    budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0 },
     get H() { return S.hosts[this.host]; },
     get fs() { return S.hosts[this.host].fs; },
-    out(text) { this.emit('out', text); },
+    out(text) {
+      if ((this.budget.size += text.length) > OUTPUT_LIMIT) stop(this);
+      this.emit('out', text);
+    },
     err(text) { this.emit('err', text); },
     path(text) { return vfs.resolve(this.cwd, text, this.home); },
   };
+}
+
+/** Příkaz, který by běžel nebo vypisoval donekonečna, skončí s jednou hláškou. */
+function stop(ctx) {
+  ctx.budget.left = 0;
+  if (!ctx.budget.told) ctx.err('simulátor: příkaz běží moc dlouho, zastaveno\n');
+  ctx.budget.told = true;
+  throw new Exit(130);
 }
 
 /** Odvozený kontext: sdílí stroj i stav, ale přepsané vlastnosti se nevrací zpátky. */
@@ -54,7 +67,12 @@ function braces(text) {
     for (let n = from; from <= to ? n <= to : n >= to; n += from <= to ? 1 : -1) values.push(String(n).padStart(width, '0'));
   } else if (match[2].includes(',')) values = match[2].split(',');
   else return [text];
-  return values.flatMap((value) => braces(match[1] + value + match[3]));
+  const words = [];
+  for (const value of values) {
+    words.push(...braces(match[1] + value + match[3]));
+    if (words.length > WORD_LIMIT) throw new ParseError(`složené závorky dávají víc než ${WORD_LIMIT} slov`);
+  }
+  return words;
 }
 
 function capture(ctx, text) {
@@ -108,6 +126,7 @@ function variables(ctx, text) {
     out += value ?? '';
     i += match[0].length;
   }
+  if (out.length > vfs.TEXT_LIMIT) throw new ParseError('text je moc dlouhý');
   return out;
 }
 
@@ -245,11 +264,7 @@ function runPipeline(ctx, { commands, negate }, background, guarded) {
 }
 
 function runCommand(ctx, node, background, guarded) {
-  if ((ctx.budget.left -= 1) < 0) {
-    if (!ctx.budget.told) ctx.err('simulátor: příkaz běží moc dlouho, zastaveno\n');
-    ctx.budget.told = true;
-    throw new Exit(130);
-  }
+  if ((ctx.budget.left -= 1) < 0) stop(ctx);
   if (node.type === 'for') {
     const { scripted } = ctx;
     let code = 0;
@@ -299,12 +314,18 @@ function runSimple(ctx, node, background) {
     };
   }
   if (ctx.options.x) ctx.err(`+ ${words.join(' ')}\n`);
-  const code = words.length ? execute(run, words, background) : 0;
+  let code = words.length ? execute(run, words, background) : 0;
   for (const key of ['out', 'err']) {
     const file = files[key];
     if (file?.path && file.key === key && file.path !== '/dev/null') {
-      vfs.write(ctx.fs, file.path, collected[key], ctx.user, { append: true });
-      remember(ctx, file.path);
+      try {
+        vfs.write(ctx.fs, file.path, collected[key], ctx.user, { append: true });
+        remember(ctx, file.path);
+      } catch (error) {
+        if (!(error instanceof vfs.FsError)) throw error;
+        ctx.err(`bash: ${file.path}: ${error.message}\n`);
+        code = 1;
+      }
     }
   }
   if (run !== ctx) {

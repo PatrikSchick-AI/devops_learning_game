@@ -65,6 +65,7 @@ export function createEditor({ act, solutionFor, onClose }) {
 
   return {
     root: dialog,
+    dismiss: () => dialog.close(),
     open(state) {
       S = state;
       const { host, path, content, isNew, readonly } = S.mode;

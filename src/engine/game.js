@@ -39,6 +39,8 @@ function print(S, kind, text) {
   if (last && last.k === kind && !last.p && !last.s.endsWith('\n')) last.s += text;
   else S.term.push({ k: kind, s: text });
   if (S.term.length > TERM_LIMIT) S.term.splice(0, S.term.length - TERM_LIMIT);
+  let size = S.term.reduce((sum, row) => sum + row.s.length, 0);
+  while (size > 2 * vfs.TEXT_LIMIT && S.term.length > 1) size -= S.term.shift().s.length;
 }
 
 function contextFor(S, frame, seen = () => {}) {

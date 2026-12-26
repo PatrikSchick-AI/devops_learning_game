@@ -203,6 +203,15 @@ $('again-all').addEventListener('click', () => {
 });
 $('again-no').addEventListener('click', () => $('again').close());
 
+// Hra otevřená ve dvou oknech: druhé okno převezme postup, místo aby ho starým stavem přepsalo.
+window.addEventListener('storage', (event) => {
+  const other = event.key === SAVE && game.restore(event.newValue ?? '');
+  if (!other) return;
+  editor.dismiss();
+  S = other;
+  paint();
+});
+
 document.body.append(editor.root);
 new ResizeObserver(() => { if (mapBox.isConnected) paintMap(); }).observe(mapBox);
 paint();

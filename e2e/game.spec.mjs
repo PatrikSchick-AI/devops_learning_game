@@ -90,6 +90,21 @@ test('postup přežije obnovení stránky, misi i celou hru jde začít znovu', 
   expect(Object.keys((await state(page)).skills)).toEqual([]);
 });
 
+test('druhé okno převezme postup a nepřepíše ho starým stavem', async ({ page, context }) => {
+  await openWith(page, startOf('m1'));
+  const other = await context.newPage();
+  await other.goto('/');
+  await type(other, 'ssh vps-01');
+  await type(other, 'yes');
+  await expect(page.getByRole('region', { name: 'Terminál' })).toContainText('terminál: vps-01');
+  await page.locator('#term-input').focus();
+  await type(page, 'mkdir apps');
+  await expect(other.getByRole('log', { name: 'Výstup terminálu' })).toContainText('mkdir apps');
+  await other.reload();
+  await type(other, 'ls');
+  await expect(other.getByRole('log', { name: 'Výstup terminálu' })).toContainText('apps/');
+});
+
 test('nápověda má pět stupňů, řešení se do terminálu vloží, ale nespustí', async ({ page }) => {
   await openWith(page, startOf('m1'));
   const steps = page.locator('.step.now .hint-list > li');

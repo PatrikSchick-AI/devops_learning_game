@@ -65,6 +65,22 @@ test('nekonečná práce se utne a jména z prototypu nejsou příkazy ani prom�
   assert.equal(output(S, 'echo "[$constructor]"'), '[]\n');
 });
 
+test('text, soubor i výpis mají strop, takže hra nezamrzne ani nepřeteče úložiště', () => {
+  const saved = serialize(startOf('boss'));
+  for (const [line, answer] of [
+    ['a=xxxxxxxxxx; for i in {1..60}; do a="$a$a"; done', /text je moc dlouhý/],
+    ['for i in {1..100}; do cat ~/poznamky.txt >> v; cat v v > w; cp w v; done', /File too large/],
+    ['echo {1..500}{1..500}{1..500}', /složené závorky/],
+    ['for i in {1..500}; do cat ~/ansible/site.yml ~/ansible/site.yml ~/ansible/site.yml ~/ansible/site.yml; done', /běží moc dlouho/],
+    ['mkdir d; rm -r d > d/f', /No such file/],
+  ]) {
+    const S = restore(saved);
+    assert.match(output(S, line), answer, line);
+    assert.ok(serialize(S).length < 500_000, line);
+    assert.equal(output(S, 'echo dal'), 'dal\n');
+  }
+});
+
 test('každý příkaz z nápovědy existuje a přežije spuštění bez parametrů i s nesmyslem', () => {
   const saved = serialize(startOf('boss'));
   for (const name of Object.keys(COMMANDS)) {

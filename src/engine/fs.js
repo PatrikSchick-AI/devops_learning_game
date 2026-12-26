@@ -3,6 +3,9 @@
 
 export class FsError extends Error {}
 
+/** Nejdelší text souboru i proměnné. Hra se ukládá do prohlížeče a ten má místa málo. */
+export const TEXT_LIMIT = 65536;
+
 export const dir = (owner = 'root', mode = 0o755) => ({ t: 'd', o: owner, m: mode });
 export const file = (content = '', owner = 'root', mode = 0o644, extra = {}) => ({
   t: 'f', o: owner, m: mode, c: content, ...extra,
@@ -61,6 +64,7 @@ export function read(fs, path, user) {
 export function write(fs, path, content, user, { append = false, mode = 0o644 } = {}) {
   const node = fs[path];
   if (node?.t === 'd') throw new FsError('Is a directory');
+  if (content.length + (append && node ? node.c.length : 0) > TEXT_LIMIT) throw new FsError('File too large');
   if (!node) {
     writableParent(fs, path, user);
     fs[path] = file(content, user, mode);

@@ -1,7 +1,7 @@
 // „Jdu spát“: osm hodin provozu bez zásahu. Stejné poruchy používají i hvězdy misí jako zkoušku nanečisto.
-import { GB, NIGHT_LOG, appOf, clockText, diskFull, gameHosts, rehearsal, serves, traffic } from './world.js';
+import { GB, NIGHT_LOG, appOf, clockText, diskFull, gameHosts, hears, rehearsal, serves, traffic } from './world.js';
 import { crash, logProtected, loosenUnit, reboot } from './services.js';
-import { makeContext, runWords } from './shell.js';
+import { makeContext, runText, runWords } from './shell.js';
 import { dropSessions } from './net.js';
 import { publishNext, runsLatest } from './git.js';
 
@@ -34,11 +34,26 @@ export function survives(S, fault, name) {
  * Zkouška nasazení: na kopii světa vyjde nová verze a pustí se zadaný příkaz.
  * Vrací kopii, když pak novou verzi mají všechny herní servery, jinak null.
  */
+/** Kopie světa, ve které deploy na serveru spustil tenhle řádek. */
+export function trial(S, name, line, prepare = () => {}) {
+  const copy = rehearsal(S);
+  prepare(copy);
+  runText(makeContext(copy, { host: name, user: 'deploy', cwd: '/home/deploy', stdin: '', emit: () => {} }), line);
+  return copy;
+}
+
+/** Zkouška na kopii světa: dostane tenhle příkaz na server příští verzi a poběží pak jako služba, na kterou dosáhne load balancer? */
+export function updates(S, name, line) {
+  const copy = trial(S, name, line, (world) => publishNext(world, 'Zkouška'));
+  const host = copy.hosts[name];
+  return serves(host) && Boolean(appOf(host).svc) && hears(host, host.priv) && runsLatest(copy, host);
+}
+
 export function rollout(S, { cwd, cmd, env }, prepare = () => {}) {
   const copy = rehearsal(S);
   prepare(copy);
   publishNext(copy, 'Zkouška');
-  runWords(makeContext(copy, { host: 'notebook', user: 'dev', cwd, env, emit: () => {} }), cmd);
+  runWords(makeContext(copy, { host: 'notebook', user: 'dev', cwd, env, exported: Object.keys(env ?? {}), emit: () => {} }), cmd);
   return gameHosts(copy).every((host) => runsLatest(copy, host)) ? copy : null;
 }
 
@@ -74,9 +89,9 @@ export function growLogs(S, bytes) {
   for (const host of gameHosts(S)) {
     if (!debugLog(host)) continue;
     const node = host.fs[appOf(host).log];
-    if (node?.t === 'f' && logProtected(S, host)) node.size = Math.min(node.size ?? 0, 0.3 * GB);
-    else if (node?.t === 'f') node.size = Math.min((node.size ?? 0) + bytes, host.disk * GB);
-    else host.leaked = Math.min((host.leaked ?? 0) + bytes, host.disk * GB);
+    if (node?.t === 'f' && logProtected(S, host)) node.size = Math.round(Math.min(node.size ?? 0, 0.3 * GB));
+    else if (node?.t === 'f') node.size = Math.round(Math.min((node.size ?? 0) + bytes, host.disk * GB));
+    else host.leaked = Math.round(Math.min((host.leaked ?? 0) + bytes, host.disk * GB));
   }
 }
 
@@ -116,14 +131,15 @@ const EVENTS = {
     };
   },
   vypadek(S, host) {
+    const before = traffic(S).reachable;
     host.up = false;
     const during = traffic(S).reachable;
     host.up = true;
     reboot(S, host);
     const back = serves(host);
     return {
-      title: `${host.name} na 40 minut zmizel ze sítě`, manual: during && back ? 0 : 1, learn: 'm3', gap: during ? 0 : 40, fixed: () => during && serves(host), raises: 'start systému',
-      text: during ? (back ? 'Provoz převzaly ostatní servery a pak se vrátil do party.' : 'Provoz převzaly ostatní servery, ale hra na něm už nenaběhla.') : 'Jiný server, který by hru převzal, nebyl.', by: 'load balancer',
+      title: `${host.name} na 40 minut zmizel ze sítě`, manual: (during || !before) && back ? 0 : 1, learn: 'm3', gap: during ? 0 : 40, fixed: () => (during || !before) && serves(host), raises: 'start systému',
+      text: !before ? 'Hráči se do hry nedostali už předtím, takže si toho nikdo nevšiml.' : during ? (back ? 'Provoz převzaly ostatní servery a pak se vrátil do party.' : 'Provoz převzaly ostatní servery, ale hra na něm už nenaběhla.') : 'Jiný server, který by hru převzal, nebyl.', by: 'load balancer',
     };
   },
   zaplata(S) {
@@ -138,13 +154,13 @@ const EVENTS = {
       const left = hosts.filter((h) => !runsLatest(S, h));
       const reason = /(?:ERROR\]: |FAILED! => |UNREACHABLE! => )(.*)/.exec(said)?.[1];
       return {
-        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length, patched: !left.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
+        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length, playable: true, patched: !left.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
         text: left.length ? `Noční playbook ji nedostal na ${left.map((h) => h.name).join(', ')}.${reason ? ` Hlásil: ${reason}` : ''}` : `Noční playbook ji nasadil na všech ${hosts.length} serverů.`,
       };
     }
     const byScript = Boolean(S.facts.scriptDeploy);
     return {
-      title: 'Vyšla bezpečnostní záplata', manual: byScript ? 1 : hosts.length, learn: 'm4',
+      title: 'Vyšla bezpečnostní záplata', playable: true, manual: byScript ? 1 : hosts.length, learn: 'm4',
       text: byScript ? 'Skript na nasazení máš, ale někdo ho musí pustit.' : `Čeká na tebe ${hosts.length} přihlášení a ${hosts.length} aktualizací.`, by: 'Ansible',
     };
   },
@@ -227,8 +243,8 @@ export function sleepNight(S) {
     }
     if (result.raises) recovered(result.raises);
     report.lost += result.lost ?? 0;
-    if (result.manual) report.outages += 1;
-    else report.auto += 1;
+    if (!result.manual) report.auto += 1;
+    else if (!result.playable) report.outages += 1; // nenasazená záplata je práce, ne výpadek
     add({ time: clockText(S.clock), title: result.title, text: result.text, ok: !result.manual, by: result.by, learn: result.learn },
       result.manual, result.fixed);
   }

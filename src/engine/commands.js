@@ -1,7 +1,7 @@
 // Příkazy terminálu. Každý má krátkou českou nápovědu a funkci, která vrací návratový kód.
 import * as vfs from './fs.js';
-import { derive, execute, executeFile, look, runFile, runScript, Exit } from './shell.js';
-import { GB, PORT, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
+import { derive, environment, execute, executeFile, look, runFile, runScript, Exit, Jump } from './shell.js';
+import { GB, PORT, START_CLOCK, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
 import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, stopProcess, systemctl } from './services.js';
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
 import { git } from './git.js';
@@ -18,6 +18,8 @@ export const INSTEAD = {
   tmux: 'udrží program po odpojení, ale po pádu ani po restartu serveru ho nikdo nespustí. V simulátoru není, trvalé řešení je služba systemd.',
   crontab: 'umí spustit příkaz v určitý čas nebo po startu, spadlý program ale nehlídá. V simulátoru není, použij službu systemd.',
   jobs: 'programy na pozadí tu ukáže ps aux, ukončí je kill.',
+  awk: 'v simulátoru není. Řádky vybere grep, text nahradí sed.', cut: 'v simulátoru není. Řádky vybere grep, část řádku grep -o.',
+  uniq: 'v simulátoru není, stejné řádky vynechá sort -u.', tr: 'v simulátoru není, text nahradí sed.', xargs: 'v simulátoru není, stejnou práci udělá smyčka for.',
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
 
@@ -72,6 +74,15 @@ function strict(ctx, name, args, known, valued = '') {
   return null;
 }
 
+/** Totéž pro příkazy, které jen čtou. Bez volby, kterou simulátor neumí, by ukázaly něco jiného, než o co si hráč řekl. */
+function reading(ctx, name, args, known, valued = '', long = {}) {
+  const found = split(args, valued, { '--color': '', '--color=auto': '', ...long });
+  const strange = [...found.flags].find((flag) => flag && !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
+  if (!strange) return found;
+  ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}\n`);
+  return null;
+}
+
 /** Každý cíl zvlášť: chyba u jednoho ostatní nezastaví, ale příkaz skončí s jedničkou. */
 const each = (ctx, name, words, work, label = (word) => word) => {
   if (!words.length) ctx.err(`${name}: missing operand\n`);
@@ -86,11 +97,18 @@ function existing(ctx, word) {
 }
 
 /** Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem. */
-const regex = (text, extended, flags) => new RegExp(extended ? text : text.replace(/\\([+?|(){}])|([+?|(){}])/g, (_, special, plain) => special ?? `\\${plain}`), flags);
+const regex = (text, extended, flags) => {
+  const named = text.replace(/\[:(\w+):\]/g, (all, name) => CLASSES[name] ?? all);
+  return new RegExp(extended ? named : named.replace(/\\([+?|(){}])|([+?|(){}])/g, (_, special, plain) => special ?? `\\${plain}`), flags);
+};
+const CLASSES = { digit: '0-9', alpha: 'A-Za-z', alnum: 'A-Za-z0-9', upper: 'A-Z', lower: 'a-z', space: '\\s', blank: ' \\t', xdigit: '0-9A-Fa-f' };
 
 /** Texty ze souborů, nebo ze vstupu roury. */
 function inputs(ctx, name, files) {
-  if (!files.length) return { list: [{ name: '', text: ctx.stdin ?? '' }], code: 0 };
+  if (!files.length) {
+    if (ctx.stdin === null) ctx.err(`simulátor: ${name} by teď čekal, co napíšeš na klávesnici. To tady nejde, dej mu soubor nebo rouru; nový soubor napiš v nano\n`);
+    return { list: [{ name: '', text: ctx.stdin ?? '' }], code: 0 };
+  }
   let code = 0;
   const list = [];
   for (const file of files) {
@@ -103,21 +121,23 @@ function inputs(ctx, name, files) {
 }
 const linesOf = (text) => text.replace(/\n$/, '').split('\n').filter((line, i, all) => all.length > 1 || line !== '');
 
-/** Hráč viděl velikost souboru, který žere disk. Platí jen pro server, na kterém se díval. */
+/** Hráč viděl velikost souboru, který žere disk. Platí jen pro server, na kterém se díval. Co šlo do /dev/null, neviděl nikdo. */
 function bigLog(ctx, node) {
-  if (node?.size > GB) ctx.S.facts[`log:${ctx.host}`] = true;
+  if (node?.size > GB && !ctx.muted) ctx.S.facts[`log:${ctx.host}`] = true;
 }
 /** Hráč viděl, že na herním serveru hra neběží. */
 function sawDown(ctx) {
-  if (ctx.H.role === 'app' && !appOf(ctx.H)) ctx.S.facts.seenDown = true;
+  if (!ctx.muted && ctx.H.role === 'app' && !appOf(ctx.H)) ctx.S.facts.seenDown = true;
 }
 const loadOf = (ctx) => traffic(ctx.S).load[ctx.host] ?? 0;
 function sawLoad(ctx) {
-  if (loadOf(ctx) > 1) ctx.S.facts.seenLoad = true;
+  if (loadOf(ctx) > 1 && !ctx.muted) ctx.S.facts.seenLoad = true;
 }
 
 function list(ctx, args) {
-  const { flags, words } = split(args);
+  const { flags, words } = split(args, '', { '--all': 'a', '--human-readable': 'h', '--directory': 'd', '--color': '1', '--color=auto': '1' });
+  const strange = [...flags].find((flag) => !'laAhd1F'.includes(flag));
+  if (strange) ctx.err(`simulátor: ls neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}, řadí vždycky podle jména\n`);
   const targets = words.length ? words : ['.'];
   let code = 0;
   for (const target of targets) {
@@ -199,7 +219,11 @@ const copyMove = (name) => (ctx, args) => {
     const from = ctx.path(word);
     const node = existing(ctx, word);
     let to = ctx.path(target);
-    if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
+    const inside = /(?:^|\/)\.$/.test(word); // `složka/.` je její obsah, ne ona sama
+    if (inside && name === 'mv') throw new vfs.FsError('Device or resource busy');
+    if (target.endsWith('/') && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
+    if (inside && look(ctx, target).node?.t === 'd') to = ctx.path(target);
+    else if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
     else if (words.length > 1) throw new vfs.FsError('Not a directory');
     if (to === from) throw new vfs.FsError('are the same file');
     if (node.t === 'd' && to.startsWith(`${from}/`)) throw new vfs.FsError('cannot copy or move a directory into itself');
@@ -208,7 +232,7 @@ const copyMove = (name) => (ctx, args) => {
     vfs.subtree(ctx.fs, from).forEach((path) => noteLog(ctx.S, ctx.H, path));
     if (name === 'mv') relocate(ctx.H, from, to, ctx.user);
     else {
-      vfs.copy(ctx.fs, from, to, ctx.user);
+      vfs.copy(ctx.fs, from, to, ctx.user, flags.has('a') || flags.has('p'));
       if (node.t === 'd') carry(ctx.H, from, to, false);
     }
   }) || code, 0);
@@ -304,7 +328,7 @@ function sudo(ctx, args) {
     ctx.err(`sudo: unknown user ${user}\n`);
     return 1;
   }
-  if (['cd', 'export', 'exit'].includes(words[0])) {
+  if (['cd', 'export', 'exit', 'set', 'break', 'continue'].includes(words[0])) {
     ctx.err(`sudo: ${words[0]}: command not found (je to vestavěný příkaz shellu)\n`);
     return 1;
   }
@@ -450,19 +474,94 @@ function help(ctx, args) {
   return 0;
 }
 
+/** Kolik řádků nebo znaků chce head a tail: obyčejné číslo, `-7` všechno kromě posledních sedmi, `+8` od osmého dál. */
+function portion(name, items, wanted) {
+  const [, sign, digits] = /^([+-]?)(\d+)$/.exec(wanted);
+  const count = Number(digits);
+  if (name === 'head') return sign === '-' ? items.slice(0, Math.max(0, items.length - count)) : items.slice(0, count);
+  return sign === '+' ? items.slice(Math.max(0, count - 1)) : items.slice(Math.max(0, items.length - count));
+}
+
 const slice = (name) => (ctx, args) => {
-  const { flags, values, words } = split(args, 'nc');
-  const count = Math.abs(Number(values.n ?? 10)) || 0;
+  const found = reading(ctx, name, args, 'fFqv', 'nc', { '--follow': 'f' });
+  if (!found) return 1;
+  const { flags, values, words } = found;
+  const wanted = values.c ?? values.n ?? '10';
+  if (!/^[+-]?\d+$/.test(wanted)) {
+    ctx.err(`${name}: invalid number of ${values.c === undefined ? 'lines' : 'bytes'}: '${wanted}'\n`);
+    return 1;
+  }
   const read = inputs(ctx, name, words);
   for (const { name: file, text } of read.list) {
-    if (read.list.length > 1) ctx.out(`==> ${file} <==\n`);
-    const lines = linesOf(text);
-    const part = name === 'head' ? lines.slice(0, count) : count ? lines.slice(-count) : [];
-    if (part.length) ctx.out(`${part.join('\n')}\n`);
+    if ((read.list.length > 1 && !flags.has('q')) || flags.has('v')) ctx.out(`==> ${file} <==\n`);
+    if (values.c !== undefined) ctx.out(portion(name, [...text], wanted).join(''));
+    else {
+      const part = portion(name, linesOf(text), wanted);
+      if (part.length) ctx.out(`${part.join('\n')}\n`);
+    }
   }
   if (flags.has('f') || flags.has('F')) ctx.err('(-f by dál čekalo na nové řádky, simulátor ukáže jen ty, co už tam jsou)\n');
   return read.code;
 };
+
+/** Rozdělí předlohu printf na text a místa pro hodnoty. Vrací null u tvaru, který simulátor neumí. */
+function printfParts(template) {
+  const text = template.replace(/\\([nt\\"])/g, (_, letter) => ({ n: '\n', t: '\t' })[letter] ?? letter);
+  const parts = text.split(/(%%|%-?0?\d*[sd])/);
+  return parts.some((part, i) => i % 2 === 0 && part.includes('%')) ? null : parts;
+}
+
+/** `printf` opakuje předlohu, dokud mu zbývají hodnoty. */
+function printf(ctx, given) {
+  const [template = '', ...values] = given[0] === '--' ? given.slice(1) : given;
+  const parts = printfParts(template);
+  if (!parts) {
+    ctx.err('simulátor: printf umí jen %s, %d a %%\n');
+    return 1;
+  }
+  let code = 0;
+  const fill = (part) => {
+    if (part === '%%') return '%';
+    const [, left, zero, width, type] = /^%(-?)(0?)(\d*)([sd])$/.exec(part);
+    let value = values.shift() ?? (type === 'd' ? '0' : '');
+    if (type === 'd' && !/^[+-]?\d+$/.test(value)) {
+      ctx.err(`bash: printf: ${value}: invalid number\n`);
+      value = '0';
+      code = 1;
+    } else if (type === 'd') value = String(Number(value));
+    const size = Math.min(Number(width), 200);
+    return left ? value.padEnd(size) : value.padStart(size, zero && type === 'd' ? '0' : ' ');
+  };
+  const takes = parts.some((part, i) => i % 2 && part !== '%%');
+  do ctx.out(parts.map((part, i) => (i % 2 ? fill(part) : part)).join('')); while (takes && values.length);
+  return code;
+}
+
+/** `break` a `continue`, nepovinné číslo říká, kolika smyček se týká. */
+const jump = (kind) => (ctx, args) => {
+  if (!ctx.loops) {
+    ctx.err(`bash: ${kind}: only meaningful in a \`for', \`while', or \`until' loop\n`);
+    return 0;
+  }
+  throw new Jump(kind, Math.max(1, Number(args[0]) || 1));
+};
+
+const DATE_PARTS = {
+  Y: (d) => String(d.getUTCFullYear()), m: (d) => String(d.getUTCMonth() + 1).padStart(2, '0'), d: (d) => String(d.getUTCDate()).padStart(2, '0'),
+  H: (d) => String(d.getUTCHours()).padStart(2, '0'), M: (d) => String(d.getUTCMinutes()).padStart(2, '0'), S: (d) => String(d.getUTCSeconds()).padStart(2, '0'),
+  F: (d) => d.toISOString().slice(0, 10), T: (d) => d.toISOString().slice(11, 19), s: (d) => String(Math.floor(d / 1000)), '%': () => '%',
+};
+function date(ctx, args) {
+  const now = new Date(ctx.S.clock * 1000);
+  const [format, ...rest] = args.filter((arg) => !['-u', '--utc'].includes(arg));
+  const text = format?.startsWith('+') ? format.slice(1) : null;
+  if ((format !== undefined && text === null) || rest.length || [...(text ?? '').matchAll(/%(.?)/g)].some(([, letter]) => !Object.hasOwn(DATE_PARTS, letter))) {
+    ctx.err('simulátor: date umí jen tvar s %Y %m %d %H %M %S %F %T %s, třeba date +%F\n');
+    return 1;
+  }
+  ctx.out(`${text === null ? `${stamp(ctx.S.clock)} UTC ${now.getUTCFullYear()}` : text.replace(/%(.)/g, (_, letter) => DATE_PARTS[letter](now))}\n`);
+  return 0;
+}
 
 const say = (work) => (ctx, args) => {
   ctx.out(`${work(ctx, args)}\n`);
@@ -485,19 +584,32 @@ export const COMMANDS = {
   cat: {
     help: 'vypíše soubor',
     run: (ctx, args) => {
-      const read = inputs(ctx, 'cat', args.filter((a) => !a.startsWith('-')));
-      for (const { text } of read.list) ctx.out(text && !text.endsWith('\n') ? `${text}\n` : text);
+      const found = reading(ctx, 'cat', args, 'n');
+      if (!found) return 1;
+      const read = inputs(ctx, 'cat', found.words.filter((word) => word !== '-'));
+      let row = 0;
+      for (const { text } of read.list) {
+        const shown = found.flags.has('n') ? linesOf(text).map((line) => `${String((row += 1)).padStart(6)}  ${line}\n`).join('') : text;
+        ctx.out(shown && !shown.endsWith('\n') ? `${shown}\n` : shown);
+      }
       return read.code;
     },
   },
-  less: { help: 'totéž po stránkách (tady vypíše vše)', run: (ctx, args) => COMMANDS.cat.run(ctx, args) },
-  more: { help: '', run: (ctx, args) => COMMANDS.cat.run(ctx, args) },
+  less: { help: 'totéž po stránkách (tady vypíše vše)', run: (ctx, args) => COMMANDS.cat.run(ctx, args.filter((arg) => !/^[-+]/.test(arg))) },
+  more: { help: '', run: (ctx, args) => COMMANDS.less.run(ctx, args) },
   head: { help: 'začátek souboru; -n 5 počet řádků', run: slice('head') },
   tail: { help: 'konec souboru, u logů to nejčerstvější; -n 20', run: slice('tail') },
   grep: {
     help: 'vybere řádky s hledaným textem; -i bez ohledu na velikost, -r ve složce, -v opak',
     run: (ctx, args) => {
-      const { flags, values, words } = split(args, 'eABC');
+      const asked = reading(ctx, 'grep', args, 'EFGivnclqrRowxhHs', 'eABCm', { '--ignore-case': 'i', '--invert-match': 'v', '--recursive': 'r', '--count': 'c', '--line-number': 'n', '--quiet': 'q', '--extended-regexp': 'E', '--fixed-strings': 'F', '--only-matching': 'o', '--word-regexp': 'w' });
+      if (!asked) return 2;
+      const { flags, values, words } = asked;
+      const sizes = ['A', 'B', 'C', 'm'].filter((flag) => flags.has(flag) && !/^\d+$/.test(values[flag] ?? ''));
+      if (sizes.length) {
+        ctx.err(`grep: ${values[sizes[0]] ?? ''}: invalid ${sizes[0] === 'm' ? 'max count' : 'context length argument'}\n`);
+        return 2;
+      }
       const text = values.e ?? words.shift();
       if (text === undefined) {
         ctx.err('usage: grep text soubor\n');
@@ -505,7 +617,9 @@ export const COMMANDS = {
       }
       let pattern;
       try {
-        pattern = regex(flags.has('F') ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text, flags.has('E') || flags.has('F'), flags.has('i') ? 'i' : '');
+        pattern = regex(flags.has('F') ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text, flags.has('E') || flags.has('F'), flags.has('i') ? 'gi' : 'g');
+        if (flags.has('w')) pattern = new RegExp(`(?<!\\w)(?:${pattern.source})(?!\\w)`, pattern.flags);
+        if (flags.has('x')) pattern = new RegExp(`^(?:${pattern.source})$`, pattern.flags);
       } catch {
         ctx.err('grep: Invalid regular expression\n');
         return 2;
@@ -517,14 +631,30 @@ export const COMMANDS = {
         })
         : words;
       const read = inputs(ctx, 'grep', files);
+      const around = { before: Number(values.B ?? values.C ?? 0), after: Number(values.A ?? values.C ?? 0) };
       let found = 0;
       for (const { name, text: content } of read.list) {
-        const lines = linesOf(content).map((line, i) => [i + 1, line]).filter(([, line]) => pattern.test(line) !== flags.has('v'));
-        found += lines.length;
-        const label = read.list.length > 1 ? `${name}:` : '';
-        if (flags.has('c')) ctx.out(`${label}${lines.length}\n`);
-        else if (flags.has('l')) ctx.out(lines.length ? `${name}\n` : '');
-        else if (!flags.has('q')) ctx.out(lines.map(([n, line]) => `${label}${flags.has('n') ? `${n}:` : ''}${line}\n`).join(''));
+        const all = linesOf(content);
+        const hits = [];
+        for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if ((all[i].search(pattern) >= 0) !== flags.has('v')) hits.push(i);
+        found += hits.length;
+        const label = (read.list.length > 1 && !flags.has('h')) || (flags.has('H') && name) ? name : null;
+        const row = (i, text_, mark = ':') => `${label === null ? '' : label + mark}${flags.has('n') ? `${i + 1}${mark}` : ''}${text_}\n`;
+        if (flags.has('q')) continue;
+        if (flags.has('l')) ctx.out(hits.length ? `${name}\n` : '');
+        else if (flags.has('c')) ctx.out(`${label === null ? '' : `${label}:`}${hits.length}\n`);
+        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => (all[i].match(pattern) ?? []).filter(Boolean).map((part) => row(i, part))).join(''));
+        else {
+          let shown = -1;
+          for (const [order, i] of hits.entries()) {
+            const from = Math.max(shown + 1, i - around.before);
+            if (order && from > shown + 1 && (around.before || around.after)) ctx.out('--\n');
+            for (let n = from; n <= Math.min(all.length - 1, Math.max(i + around.after, shown)); n += 1) {
+              ctx.out(row(n, all[n], hits.includes(n) ? ':' : '-'));
+              shown = n;
+            }
+          }
+        }
       }
       return found ? 0 : 1;
     },
@@ -532,12 +662,16 @@ export const COMMANDS = {
   wc: {
     help: 'spočítá řádky (-l), slova a znaky',
     run: (ctx, args) => {
-      const { flags, words } = split(args);
+      const asked = reading(ctx, 'wc', args, 'lwcm');
+      if (!asked) return 1;
+      const { flags, words } = asked;
       const read = inputs(ctx, 'wc', words);
       for (const { name, text } of read.list) {
         const lines = (text.match(/\n/g) ?? []).length;
         const count = text.split(/\s+/).filter(Boolean).length;
-        ctx.out(`${flags.has('l') ? lines : flags.has('w') ? count : flags.has('c') ? text.length : `${lines} ${count} ${text.length}`}${name ? ` ${name}` : ''}\n`);
+        const bytes = name ? vfs.sizeOf(look(ctx, name).node) : new TextEncoder().encode(text).length;
+        const parts = [['l', lines], ['w', count], ['m', [...text].length], ['c', bytes]].filter(([flag]) => (flags.size ? flags.has(flag) : flag !== 'm'));
+        ctx.out(`${parts.map(([, value]) => value).join(' ')}${name ? ` ${name}` : ''}\n`);
       }
       return read.code;
     },
@@ -545,11 +679,14 @@ export const COMMANDS = {
   sort: {
     help: 'seřadí řádky; -r obráceně, -n podle čísel, -h podle velikostí',
     run: (ctx, args) => {
-      const { flags, words } = split(args);
+      const asked = reading(ctx, 'sort', args, 'rnhu', '', { '--reverse': 'r', '--numeric-sort': 'n', '--human-numeric-sort': 'h', '--unique': 'u' });
+      if (!asked) return 2;
+      const { flags, words } = asked;
       const read = inputs(ctx, 'sort', words);
+      // Předponě K, M a G rozumí jen -h. Pro -n je 10K obyčejná desítka.
       const size = (line) => {
-        const match = /^\s*([\d.]+)([KMGT]?)/.exec(line);
-        return match ? Number(match[1]) * 1024 ** ' KMGT'.indexOf(match[2] || ' ') : 0;
+        const match = /^\s*(-?[\d.]+)([KMGT]?)/.exec(line);
+        return match ? Number(match[1]) * (flags.has('h') ? 1024 ** ' KMGT'.indexOf(match[2] || ' ') : 1) : 0;
       };
       const lines = read.list.flatMap(({ text }) => linesOf(text));
       lines.sort(flags.has('n') || flags.has('h') ? (a, b) => size(a) - size(b) : (a, b) => a.localeCompare(b, 'en'));
@@ -571,18 +708,17 @@ export const COMMANDS = {
   },
   printf: {
     help: '',
-    run: (ctx, given) => {
-      const args = given[0] === '--' ? given.slice(1) : given;
-      let at = 1;
-      ctx.out((args[0] ?? '').replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/%[sd]/g, () => args[at++] ?? ''));
-      return 0;
-    },
+    run: printf,
   },
   tee: {
     help: 'zapíše vstup roury do souboru; -a přidá na konec',
     run: (ctx, args) => {
       const found = strict(ctx, 'tee', args, 'a');
       if (!found) return 1;
+      if (ctx.stdin === null) {
+        ctx.err('simulátor: tee by teď čekal, co napíšeš na klávesnici. To tady nejde, pošli mu text rourou; nic se nezměnilo\n');
+        return 1;
+      }
       ctx.out(ctx.stdin ?? '');
       return found.words.length ? each(ctx, 'tee', found.words, (word) => {
         vfs.write(ctx.fs, ctx.path(word), ctx.stdin ?? '', ctx.user, { append: found.flags.has('a') });
@@ -605,7 +741,7 @@ export const COMMANDS = {
     run: (ctx, args) => {
       const found = strict(ctx, 'mkdir', args, 'pv', 'm');
       if (!found) return 1;
-      const mode = found.values.m === undefined ? null : vfs.chmodMode(0o755, found.values.m);
+      const mode = found.values.m === undefined ? null : vfs.chmodMode(0o755, found.values.m, true);
       if (found.values.m !== undefined && mode === null) {
         ctx.err(`mkdir: invalid mode '${found.values.m}'\n`);
         return 1;
@@ -652,7 +788,7 @@ export const COMMANDS = {
         const path = ctx.path(word);
         for (const key of found.flags.has('R') ? vfs.subtree(ctx.fs, path) : [path]) {
           if (ctx.user !== 'root' && ctx.fs[key].o !== ctx.user) throw new vfs.FsError('Operation not permitted');
-          ctx.fs[key].m = vfs.chmodMode(ctx.fs[key].m, mode);
+          ctx.fs[key].m = vfs.chmodMode(ctx.fs[key].m, mode, ctx.fs[key].t === 'd');
         }
       });
     },
@@ -696,9 +832,20 @@ export const COMMANDS = {
   vim: { help: '', run: editor },
   whoami: { help: 'pod jakým uživatelem pracuješ', run: say((ctx) => ctx.user) },
   id: { help: '', run: say((ctx) => (ctx.user === 'root' ? 'uid=0(root) gid=0(root)' : `uid=1000(${ctx.user}) gid=1000(${ctx.user}) groups=1000(${ctx.user}),27(sudo)`)) },
-  hostname: { help: 'na kterém stroji jsi', run: say((ctx) => ctx.host) },
+  hostname: {
+    help: 'na kterém stroji jsi; -I ukáže jeho adresy',
+    run: (ctx, args) => {
+      const [flag] = args;
+      if (args.length > 1 || (flag && !['-I', '-f', '-s'].includes(flag))) {
+        ctx.err('simulátor: hostname umí jen -I, -f a -s, nic se nezměnilo\n');
+        return 1;
+      }
+      ctx.out(`${flag === '-I' ? [ctx.H.ip, ctx.H.priv].filter(Boolean).join(' ') : ctx.host}\n`);
+      return 0;
+    },
+  },
   uname: { help: '', run: say((ctx, args) => (args.includes('-a') ? `Linux ${ctx.host} 6.8.0-60-generic x86_64 GNU/Linux` : 'Linux')) },
-  date: { help: 'datum a čas', run: say((ctx) => `${stamp(ctx.S.clock)} UTC 2027`) },
+  date: { help: 'datum a čas; date +%F jen datum', run: date },
   sleep: {
     help: 'počká zadaný počet sekund (ve hře uteče hned)',
     run: (ctx, args) => {
@@ -716,6 +863,8 @@ export const COMMANDS = {
       return 0;
     },
   },
+  break: { help: '', run: jump('break') },
+  continue: { help: '', run: jump('continue') },
   true: { help: '', run: () => 0 },
   false: { help: '', run: () => 1 },
   test: { help: '', run: (ctx, args) => test(ctx, args, 'test') },
@@ -738,10 +887,21 @@ export const COMMANDS = {
     },
   },
   export: {
-    help: 'nastaví proměnnou prostředí',
+    help: 'předá proměnnou i skriptům, které spustíš',
     run: (ctx, args) => {
-      for (const arg of args) if (arg.includes('=')) ctx.env[arg.slice(0, arg.indexOf('='))] = arg.slice(arg.indexOf('=') + 1);
-      return 0;
+      let code = 0;
+      for (const arg of args) {
+        const [, name, value] = /^([A-Za-z_]\w*)(?:=(.*))?$/s.exec(arg) ?? [];
+        if (name) {
+          if (value !== undefined) ctx.env[name] = value;
+          ctx.exported.add(name);
+        } else {
+          ctx.err(`bash: export: \`${arg}': not a valid identifier\n`);
+          code = 1;
+        }
+      }
+      if (!args.length) ctx.out(Object.entries(environment(ctx)).map(([name, value]) => `declare -x ${name}="${value}"\n`).join(''));
+      return code;
     },
   },
   env: {
@@ -749,7 +909,7 @@ export const COMMANDS = {
     run: (ctx, args) => {
       const at = args.findIndex((arg) => !/^\w+=/.test(arg));
       const own = Object.fromEntries((at < 0 ? args : args.slice(0, at)).map((arg) => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]));
-      const inner = derive(ctx, { env: { __proto__: null, ...ctx.env, ...own }, mode: null });
+      const inner = derive(ctx, { env: { __proto__: null, ...environment(ctx), ...own }, exported: new Set([...ctx.exported, ...Object.keys(own)]), mode: null });
       if (at < 0) return void ctx.out(Object.entries(inner.env).map(([k, v]) => `${k}=${v}\n`).join(''));
       const code = execute(inner, args.slice(at));
       if (inner.mode) ctx.mode = inner.mode;
@@ -779,9 +939,10 @@ export const COMMANDS = {
     help: 'spustí skript: bash skript.sh',
     run: (ctx, args) => {
       const options = {};
-      const at = shellOptions(ctx, 'bash', args, options, 'cl');
+      const at = shellOptions(ctx, 'bash', args, options, 'cls');
       if (at < 0) return 2;
       const [file, ...rest] = args.slice(at);
+      if ((!file || options.s) && ctx.stdin !== null) return runScript(derive(ctx, { stdin: '' }), ctx.stdin, 'bash', args.slice(at), options); // skript přišel rourou
       if (!file) {
         ctx.err('bash: v shellu už jsi; na skript napiš bash skript.sh\n');
         return 1;
@@ -805,7 +966,31 @@ export const COMMANDS = {
         return 125;
       }
       const inner = derive(ctx, { nohup: true, mode: null });
-      ctx.err("nohup: ignoring input and appending output to 'nohup.out'\n");
+      if (ctx.toFile) ctx.err('nohup: ignoring input\n');
+      else {
+        // Výstup, který by šel do terminálu, končí v nohup.out: v téhle složce, a když do ní nejde psát, tak v domovské.
+        const file = [ctx.path('nohup.out'), `${ctx.home}/nohup.out`].find((path) => {
+          try {
+            const known = ctx.fs[path];
+            const node = vfs.write(ctx.fs, path, '', ctx.user, { append: true });
+            if (!known) delete node.mine;
+            return true;
+          } catch (error) {
+            if (!(error instanceof vfs.FsError)) throw error;
+            return false;
+          }
+        });
+        if (!file) {
+          ctx.err("nohup: failed to open 'nohup.out': Permission denied\n");
+          return 125;
+        }
+        ctx.err("nohup: ignoring input and appending output to 'nohup.out'\n");
+        inner.toFile = true;
+        inner.emit = (kind, text) => {
+          if (kind === 'err') ctx.emit(kind, text);
+          else ctx.fs[file].c = (ctx.fs[file].c + text).slice(-vfs.TEXT_LIMIT);
+        };
+      }
       const code = args[0].includes('/') ? executeFile(inner, args[0], args.slice(1)) : execute(inner, args);
       if (inner.mode) ctx.mode = inner.mode;
       return code;
@@ -840,7 +1025,8 @@ export const COMMANDS = {
         return 2;
       }
       const rows = processes(ctx).filter(([, , , cmd]) => cmd !== '-bash' && matching(cmd, words[0], flags));
-      if (matching('./krypta-server --port 8080', words[0], flags)) sawDown(ctx);
+      // Tady odpovídá i návratový kód, takže hledání platí, i když výpis nikdo neviděl.
+      if (matching('./krypta-server --port 8080', words[0], flags)) sawDown(derive(ctx, { muted: false }));
       for (const [, pid, , cmd] of rows) ctx.out(`${pid}${flags.has('a') || flags.has('l') ? ` ${cmd}` : ''}\n`);
       return rows.length ? 0 : 1;
     },
@@ -887,7 +1073,10 @@ export const COMMANDS = {
     run: (ctx) => {
       sawLoad(ctx);
       const load = loadOf(ctx);
-      ctx.out(` ${stamp(ctx.S.clock).slice(7)} up ${ctx.S.day} days, load average: ${(load * 2).toFixed(2)}, ${(load * 1.9).toFixed(2)}, ${(load * 1.6).toFixed(2)}\n`);
+      const minutes = Math.floor((ctx.S.clock - (ctx.H.booted ?? START_CLOCK - 86400)) / 60);
+      const [days, hours, rest] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60];
+      const time = hours ? `${hours}:${String(rest).padStart(2, '0')}` : `${rest} min`;
+      ctx.out(` ${stamp(ctx.S.clock).slice(7)} up ${days ? `${days} day${days > 1 ? 's' : ''}, ` : ''}${time}, load average: ${(load * 2).toFixed(2)}, ${(load * 1.9).toFixed(2)}, ${(load * 1.6).toFixed(2)}\n`);
       return 0;
     },
   },
@@ -913,7 +1102,7 @@ export const COMMANDS = {
       const used = host.disk ? diskUsed(host) : 180 * GB;
       const show = (bytes) => (args.join('').includes('h') ? vfs.human(bytes) : String(Math.round(bytes / 1024)));
       const percent = host.disk ? diskPercent(host) : 35;
-      if (percent >= 95) ctx.S.facts[`disk:${ctx.host}`] = true;
+      if (percent >= 95 && !ctx.muted) ctx.S.facts[`disk:${ctx.host}`] = true;
       ctx.out(`Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1      ${show(total).padStart(5)} ${show(used).padStart(5)} ${show(total - used).padStart(5)} ${String(percent).padStart(3)}% /\n`);
       return 0;
     },
@@ -960,8 +1149,7 @@ export const COMMANDS = {
         const size = /^([+-]?)(\d+)([ckMG]?)$/.exec(value ?? '');
         if (args[i] === '-type' && ['f', 'd'].includes(value)) tests.push((path, node) => node.t === value);
         else if (args[i] === '-name' && value) {
-          const like = new RegExp(`^${value.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
-          tests.push((path) => like.test(vfs.base(path)));
+          tests.push((path) => vfs.matches(value, vfs.base(path)));
         } else if (args[i] === '-size' && size) {
           sized = true;
           const unit = { c: 1, '': 512, k: 1024, M: 1024 ** 2, G: GB }[size[3]];
@@ -1011,6 +1199,7 @@ export const COMMANDS = {
         if (app && ctx.H.leaked) rows.push([app.pid, app.user, ctx.H.leaked, `${app.log} (deleted)`]);
       } else if (!args.length || args.some((arg) => ['-i', `:${port}`, `-i:${port}`].includes(arg))) {
         sawDown(ctx);
+        if (app && !args.length) rows.push([app.pid, app.user, ctx.H.leaked || ctx.fs[app.log]?.size, `${app.log}${ctx.H.leaked ? ' (deleted)' : ''}`]);
         if (app) rows.push([app.pid, app.user, 0, `TCP ${app.bind}:${app.port} (LISTEN)`]);
       }
       if (!rows.length) return 1;

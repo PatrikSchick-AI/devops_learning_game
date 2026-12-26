@@ -52,7 +52,7 @@ function commitOn(S, before, msg, files) {
 function place(fs, path, content, user) {
   const bin = vfs.base(path) === 'krypta-server' ? { bin: 'krypta' } : {};
   if (!fs[vfs.parent(path)]) vfs.mkdir(fs, vfs.parent(path), user, true);
-  if (fs[path]) Object.assign(fs[path], { c: content, o: user });
+  if (fs[path]) Object.assign(fs[path], { c: content, o: user }, bin.bin ? { ...bin, m: fs[path].m | 0o111 } : {});
   else fs[path] = vfs.file(content, user, bin.bin ? 0o755 : 0o644, bin);
 }
 
@@ -184,7 +184,7 @@ export function pullRepo(S, host, path, user) {
 }
 
 /** Repozitář, ve kterém složka leží. U vnořených platí ten nejbližší. */
-const findRepo = (host, cwd) => Object.keys(host.git).filter((path) => cwd === path || cwd.startsWith(`${path}/`)).sort((a, b) => b.length - a.length)[0];
+const findRepo = (host, cwd) => Object.keys(host.git).filter((path) => host.fs[`${path}/.git`]?.t === 'd' && (cwd === path || cwd.startsWith(`${path}/`))).sort((a, b) => b.length - a.length)[0];
 
 /** Volby, které simulátor opravdu umí. Neznámou odmítne: potichu přeskočené --dry-run by změnu provedlo. */
 const OPTIONS = {

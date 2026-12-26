@@ -115,7 +115,8 @@ test('noc odhalí, co hráč rozbil', () => {
 test('horší volby v misi 03 něco změní, ale krok nesplní', () => {
   const S = reach(startOf('m3'), 'choose');
   const money = S.money;
-  assert.match(game.choose(S, 'bigger').result, /800/);
+  assert.match(game.choose(S, 'bigger').result, /300/);
+  assert.equal(S.hosts['vps-01'].capacity, 800);
   assert.equal(S.money, money - 160);
   assert.equal(traffic(S).queue, 50);
   assert.equal(game.choose(S, 'bigger').result, null, 'dvakrát koupit nejde');

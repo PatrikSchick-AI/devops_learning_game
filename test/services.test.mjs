@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { answer, closeEditor, currentStep, interrupt, run, saveFile } from '../src/engine/game.js';
 import { appOf, diskPercent, resolveName, serves, traffic, GAME_NAME } from '../src/engine/world.js';
-import { parseUnit, parseNginx, parseLogrotate } from '../src/engine/services.js';
+import { parseUnit, parseLogrotate } from '../src/engine/services.js';
 import { parseZone, dropSessions } from '../src/engine/net.js';
 import { parseInventory } from '../src/engine/ansible.js';
 import { survives } from '../src/engine/night.js';
@@ -70,8 +70,12 @@ test('systemd: relativní cesta v ExecStart je chyba a Restart rozhoduje o pádu
 
 test('nginx: chybu hlásí s řádkem, reload s chybou nechá běžet starou konfiguraci', () => {
   const S = reach(startOf('m3'), 'dns');
-  assert.throws(() => parseNginx(S, 'server {\n  listen 8080\n}'), /unexpected "}"/);
-  assert.throws(() => parseNginx(S, 'upstream a {\n server nikde:80;\n}'), /host not found/);
+  const tested = (text) => {
+    write(S, 'sudo nano /etc/nginx/conf.d/krypta.conf', text);
+    return output(S, 'sudo nginx -t');
+  };
+  assert.match(tested('server {\n  listen 8080\n}'), /unexpected "}" in \/etc\/nginx\/conf.d\/krypta.conf:3/);
+  assert.match(tested('upstream a {\n server nikde:80;\n}'), /host not found in upstream "nikde:80" in .*krypta.conf:2/);
   write(S, 'sudo nano /etc/nginx/conf.d/krypta.conf', 'server { listen 8080; blbost; }');
   assert.match(output(S, 'sudo nginx -t'), /unknown directive "blbost" in \/etc\/nginx\/conf.d\/krypta.conf:1/);
   run(S, 'sudo systemctl reload nginx');

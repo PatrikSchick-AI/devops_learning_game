@@ -3,7 +3,10 @@
 
 export class ParseError extends Error {}
 
-const OPERATORS = ['2>&1', '&>>', '2>>', '&&', '||', '&>', '>>', '<<', '2>', ';', '|', '&', '>', '<', '(', ')', '\n'];
+const OPERATORS = ['2>&1', '1>&2', '>&2', '>&1', '&>>', '2>>', '1>>', '&&', '||', '&>', '>>', '<<', '2>', '1>', ';', '|', '&', '>', '<', '(', ')', '\n'];
+/** Přesměrování, za kterými je soubor, a ta, která jen spojí jeden výstup s druhým. */
+const TO_FILE = ['>', '>>', '1>', '1>>', '2>', '2>>', '&>', '&>>', '<'];
+const TO_OUTPUT = ['2>&1', '1>&2', '>&2', '>&1'];
 const UNSUPPORTED = new Set(['while', 'until', 'case', 'select', 'function', '{', '[[', '((']);
 
 function matchingParen(text, open) {
@@ -83,7 +86,7 @@ export function tokenize(text) {
       flush();
       i += 1;
     } else {
-      const op = OPERATORS.find((o) => text.startsWith(o, i) && !(o[0] === '2' && parts));
+      const op = OPERATORS.find((o) => text.startsWith(o, i) && !(/^\d/.test(o) && parts));
       if (op) {
         flush();
         if (op === '<<') throw new ParseError('zápis přes << simulátor neumí, soubor napiš v nano');
@@ -157,10 +160,27 @@ export function parse(text) {
   function command() {
     const word = wordText(peek());
     if (UNSUPPORTED.has(word)) throw new ParseError(`\`${word}' simulátor neumí; vystačíš si s for a if`);
-    if (word === 'for') return loop();
-    if (word === 'if') return condition();
+    if (word === 'for') return redirected(loop());
+    if (word === 'if') return redirected(condition());
     if (['do', 'done', 'then', 'else', 'elif', 'fi', 'in'].includes(word) && word !== 'in') fail();
     return simple();
+  }
+
+  /** Přesměrování jde napsat i za `done` a `fi`, pak platí pro celý blok. */
+  function redirected(node) {
+    node.redirects = [];
+    while (redirect(node));
+    return node;
+  }
+
+  function redirect(node) {
+    if (isOp(...TO_OUTPUT)) node.redirects.push({ op: tokens[at++].v });
+    else if (isOp(...TO_FILE)) {
+      const op = tokens[at++].v;
+      if (peek()?.t !== 'w') fail();
+      node.redirects.push({ op, parts: tokens[at++].parts });
+    } else return false;
+    return true;
   }
 
   function loop() {
@@ -207,14 +227,7 @@ export function parse(text) {
           node.assigns.push({ name: match[1], parts: rest });
         } else node.words.push(token.parts);
         at += 1;
-      } else if (['>', '>>', '2>', '2>>', '&>', '&>>', '<'].includes(token.v)) {
-        at += 1;
-        if (peek()?.t !== 'w') fail();
-        node.redirects.push({ op: token.v, parts: tokens[at++].parts });
-      } else if (token.v === '2>&1') {
-        node.redirects.push({ op: '2>&1' });
-        at += 1;
-      } else break;
+      } else if (!redirect(node)) break;
     }
     if (!node.words.length && !node.assigns.length && !node.redirects.length) fail();
     if (isOp('(')) throw new ParseError('funkce a podshelly simulátor neumí');

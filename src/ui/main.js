@@ -200,8 +200,13 @@ function showReport(report) {
 // ---------------------------------------------------------------- začít znovu
 
 $('sleep').addEventListener('click', sleep);
+/** Začátek mise, kterou má hráč rozehranou. Na úvodní obrazovce další mise není co vracet a ta předchozí musí zůstat. */
+function missionStart() {
+  const back = S.stage === 'intro' ? null : game.restore(storage.get(CHECKPOINT) ?? '');
+  return back?.mission === S.mission ? back : null;
+}
 $('restart').addEventListener('click', () => {
-  $('again-mission').hidden = !storage.get(CHECKPOINT);
+  $('again-mission').hidden = !missionStart();
   $('again').showModal();
 });
 function replace(state) {
@@ -214,7 +219,7 @@ function replace(state) {
   $('main').querySelector('[data-focus]')?.focus({ preventScroll: true });
 }
 $('again-mission').addEventListener('click', () => {
-  const back = game.restore(storage.get(CHECKPOINT) ?? '');
+  const back = missionStart();
   if (back) replace(back);
 });
 $('again-all').addEventListener('click', () => {

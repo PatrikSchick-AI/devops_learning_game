@@ -1,7 +1,7 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
 import { makeContext, runText, runWords } from './shell.js';
-import { APP, GB, LOG_ROTATE, NGINX_CONF, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, rehearsal, serves, stamp } from './world.js';
+import { APP, GB, LOG_ROTATE, NGINX_CONF, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
@@ -84,8 +84,7 @@ export function startApp(ctx) {
   const lines = [`krypta-server ${version} startuje`, `posloucham na ${bind}:${port}`];
   for (const line of lines) {
     appLog(S, host, proc, `INFO ${line}`);
-    if (ctx.via === 'systemd') ctx.out(`INFO ${line}\n`);
-    else if (!ctx.nohup) ctx.out(`INFO ${line}\n`);
+    ctx.out(`INFO ${line}\n`);
   }
   if (ctx.via === 'systemd') return 0;
   if (ctx.background) {
@@ -124,8 +123,7 @@ export function hangup(S, host, matches = () => true) {
 }
 
 export function reboot(S, host) {
-  host.procs = [];
-  host.leaked = 0;
+  Object.assign(host, { procs: [], leaked: 0, booted: S.clock });
   if (host.nginx) {
     // Po startu platí to, co je na disku. S chybou v konfiguraci nginx nenaběhne.
     const { ok, conf } = nginxTest(S, host);
@@ -133,7 +131,7 @@ export function reboot(S, host) {
   }
   for (const [name, unit] of Object.entries(host.units)) {
     Object.assign(unit, { active: false, failed: false, raw: null });
-    if (unit.enabled && unitFile(host, name)) launch(S, host, name);
+    if (unit.enabled && boots(unit) && unitFile(host, name)) launch(S, host, name);
   }
 }
 
@@ -153,7 +151,7 @@ const heldSize = (host, path) => vfs.subtree(host.fs, path).filter((key) => host
 export function erase(host, path, user) {
   const size = heldSize(host, path);
   vfs.remove(host.fs, path, user);
-  for (const repo of Object.keys(host.git)) if (!host.fs[`${repo}/.git`]) delete host.git[repo];
+  for (const repo of Object.keys(host.git)) if (`${repo}/.git` === path || `${repo}/`.startsWith(`${path}/`)) delete host.git[repo];
   host.leaked = (host.leaked ?? 0) + size;
 }
 
@@ -173,6 +171,9 @@ export function carry(host, from, to, moving) {
     host.git[place(repo)] = structuredClone(host.git[repo]);
     if (moving) delete host.git[repo];
   }
+  // Složka .git přesunutá do jiného projektu vezme historii s sebou. Pod jiným jménem ji Git nenajde, ale po návratu zase ano.
+  const [old, next] = [from, to].map((path) => (vfs.base(path) === '.git' ? vfs.parent(path) : null));
+  if (next && host.git[old]) host.git[next] = structuredClone(host.git[old]);
   if (moving) for (const proc of host.procs) Object.assign(proc, { log: place(proc.log) ?? proc.log, cwd: place(proc.cwd) ?? proc.cwd });
 }
 
@@ -190,9 +191,16 @@ export function putAside(host, path) {
 
 // ---------------------------------------------------------------- systemd
 
+/** Cíle, které server při startu opravdu dosáhne. Služba připojená k jinému se sama nespustí. */
+const BOOT_TARGETS = ['multi-user.target', 'default.target', 'graphical.target', 'basic.target', 'sysinit.target'];
+/** Postup uložený starší verzí hry si cíle nepamatuje, tam zapnutá služba startovala vždycky. */
+export const boots = ({ targets }) => !targets || targets.some((name) => BOOT_TARGETS.includes(name));
+
 export function parseUnit(text) {
-  const def = { exec: '', user: 'root', cwd: '/', restart: 'no', wanted: false, description: '', problem: null };
+  const def = { exec: '', user: 'root', cwd: '/', restart: 'no', wanted: [], description: '', problem: null };
   let section = '';
+  let starts = 0;
+  let type = 'simple';
   text.split('\n').forEach((raw) => {
     const line = raw.trim();
     if (!line || line.startsWith('#') || line.startsWith(';')) return;
@@ -206,13 +214,23 @@ export function parseUnit(text) {
     const [key, value] = [line.slice(0, at).trim(), line.slice(at + 1).trim()];
     if (section === 'Unit' && key === 'Description') def.description = value;
     if (section === 'Service') {
-      if (key === 'ExecStart') def.exec = value;
-      if (key === 'User') def.user = value || 'root';
+      if (key === 'ExecStart') {
+        def.exec = value;
+        starts = value ? starts + 1 : 0; // prázdný ExecStart= předchozí zahodí
+      }
+      if (key === 'Type') type = value;
+      if (key === 'User') def.user = { '': 'root', 0: 'root', 1000: 'deploy' }[value] ?? value;
       if (key === 'WorkingDirectory') def.cwd = value;
       if (key === 'Restart') def.restart = value;
     }
-    if (section === 'Install' && key === 'WantedBy' && value) def.wanted = true;
+    if (section === 'Install' && ['WantedBy', 'RequiredBy'].includes(key)) def.wanted = value ? [...def.wanted, ...value.split(/\s+/)] : [];
   });
+  const folder = def.cwd.replace(/^-/, '') || '/';
+  if (folder === '~') def.cwd = def.user === 'root' ? '/root' : `/home/${def.user}`;
+  else if (folder.startsWith('/')) def.cwd = vfs.resolve('/', folder);
+  else def.problem = `WorkingDirectory= path is not absolute: ${folder}`;
+  if (starts > 1) def.problem = 'Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.';
+  if (!['simple', 'exec', 'idle'].includes(type)) def.problem = `simulátor umí jen služby Type=simple, ${type || 'prázdný typ'} ne`;
   if (!def.exec) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
   else if (!def.exec.replace(/^[-@:+!]+/, '').startsWith('/')) {
     def.problem = `Neither a valid executable name nor an absolute path: ${def.exec.split(/\s+/)[0]}`;
@@ -221,7 +239,7 @@ export function parseUnit(text) {
 }
 
 /** Soubor služby. Složka stejného jména službou není. */
-const unitFile = (host, name) => (host.fs[`${SYSTEMD}/${name}`]?.t === 'f' ? host.fs[`${SYSTEMD}/${name}`] : null);
+export const unitFile = (host, name) => (host.fs[`${SYSTEMD}/${name}`]?.t === 'f' ? host.fs[`${SYSTEMD}/${name}`] : null);
 
 /** Někdo sáhl na server rukou: po pádu službu nikdo nezvedne a s `boot` ani po restartu serveru. */
 export function loosenUnit(host, name, { note = '', boot = false } = {}) {
@@ -230,7 +248,7 @@ export function loosenUnit(host, name, { note = '', boot = false } = {}) {
   if (!source || !unit) return;
   source.c = source.c.replace(/^[ \t]*Restart[ \t]*=.*\n?/m, note);
   Object.assign(unit, { def: parseUnit(source.c), raw: source.c });
-  if (boot) unit.enabled = false;
+  if (boot) Object.assign(unit, { enabled: false, targets: [] });
 }
 
 export function journal(S, host, unit, text) {
@@ -243,7 +261,7 @@ function load(S, host, name, reload = false) {
   const unit = host.units[name];
   if (!source) return unit ?? null;
   if (!unit) host.units[name] = { def: parseUnit(source.c), raw: source.c, enabled: false, active: false, failed: false };
-  else if (reload || unit.raw === null) Object.assign(unit, { def: parseUnit(source.c), raw: source.c });
+  else if (reload || unit.raw === null) Object.assign(unit, { def: parseUnit(source.c), raw: source.c, gone: false });
   return host.units[name];
 }
 
@@ -261,8 +279,9 @@ function launch(S, host, name, budget) {
   if (def.user !== 'root' && def.user !== host.user) return lost(217, 'USER');
   if (host.fs[def.cwd]?.t !== 'd') return lost(200, 'CHDIR');
   const words = [...def.exec.replace(/^[-@:+!]+/, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
+  words[0] = vfs.resolve('/', words[0]);
   const ctx = makeContext(S, {
-    host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', budget,
+    host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', stdin: '', budget,
     emit: (kind, text) => text.split('\n').filter(Boolean).forEach((line) => journal(S, host, name, line)),
   });
   ctx.unit = name;
@@ -307,18 +326,23 @@ export function systemctl(ctx, args) {
   }
   if (verb === 'daemon-reload') {
     if (!root) return deny('reload daemon');
-    for (const name of Object.keys(host.units)) load(S, host, name, true);
+    for (const [name, unit] of Object.entries(host.units)) {
+      // Služba bez souboru zmizí. Když ještě běží, nechá ji systemd být, ale už neví, jak ji spustit znovu.
+      if (unitFile(host, name)) load(S, host, name, true);
+      else Object.assign(unit, { def: parseUnit(''), raw: null, gone: true });
+    }
     return 0;
   }
   if (!verb || verb === 'list-units' || verb === 'list-unit-files') {
     ctx.out('UNIT                 ACTIVE    ENABLED\n');
-    const rows = Object.entries(host.units).map(([name, u]) => [name, u.active ? 'active' : u.failed ? 'failed' : 'inactive', u.enabled]);
+    const rows = Object.entries(host.units).filter(([, u]) => !u.gone || u.active).map(([name, u]) => [name, u.active ? 'active' : u.failed ? 'failed' : 'inactive', u.enabled]);
     if (host.nginx) rows.push(['nginx.service', host.nginx.active ? 'active' : 'inactive', host.nginx.enabled]);
     rows.push(['ssh.service', 'active', true], ['logrotate.timer', 'active', true]);
     for (const [name, state, enabled] of rows) ctx.out(`${name.padEnd(20)} ${state.padEnd(9)} ${enabled ? 'enabled' : 'disabled'}\n`);
     for (const unit of Object.values(host.units)) sawUnit(ctx, unit);
     return 0;
   }
+  if (verb === 'reenable') return systemctl(ctx, ['disable', ...names]) || systemctl(ctx, ['enable', ...flags, ...names]);
   if (!['start', 'stop', 'restart', 'reload', 'enable', 'disable', 'status', 'is-active', 'is-enabled', 'cat'].includes(verb)) {
     ctx.err(`Unknown command verb '${verb}'.\n`);
     return 1;
@@ -344,7 +368,8 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     else ctx.err(`simulátor: ${name} nech být, bez něj se na server nedostaneš\n`);
     return 0;
   }
-  if (!source && !host.units[name]) {
+  const known = host.units[name];
+  if (!source && (!known || (known.gone && !(known.active && ['status', 'stop', 'is-active'].includes(verb))))) {
     if (verb === 'status') ctx.err(`Unit ${name} could not be found.\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'inactive\n' : 'not-found\n');
     else ctx.err(`Failed to ${verb} ${name}: Unit ${name} not found.\n`);
@@ -369,14 +394,18 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
   if (!root) return deny(`${verb} ${name}`);
   if (verb === 'enable' || verb === 'disable') {
     const unit = load(S, host, name, true); // enable si jednotky načte znovu sám
-    if (verb === 'enable' && !unit.def.wanted) {
+    if (verb === 'enable' && !unit.def.wanted.length) {
       ctx.err('The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, or Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n');
       return 1;
     }
-    if (verb === 'enable' && !unit.enabled) {
-      ctx.err(`Created symlink ${SYSTEMD}/multi-user.target.wants/${name} → ${SYSTEMD}/${name}.\n`);
+    // Zapnutí přidá odkaz do složky každého cíle z WantedBy. Starý odkaz zmizí až s disable.
+    const before = unit.enabled ? unit.targets ?? BOOT_TARGETS.slice(0, 1) : [];
+    const targets = verb === 'enable' ? [...new Set([...before, ...unit.def.wanted])] : [];
+    for (const target of targets.filter((one) => !before.includes(one))) {
+      ctx.err(`Created symlink ${SYSTEMD}/${target}.wants/${name} → ${SYSTEMD}/${name}.\n`);
+      if (!BOOT_TARGETS.includes(target)) ctx.err(`Unit ${SYSTEMD}/${name} is added as a dependency to a non-existent unit ${target}.\n`);
     }
-    unit.enabled = verb === 'enable';
+    Object.assign(unit, { enabled: verb === 'enable', targets });
     if (!flags.includes('--now')) return 0;
     return unitService(ctx, verb === 'enable' ? 'start' : 'stop', name, { flags: [], root, deny });
   }
@@ -386,6 +415,12 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
   }
   if (verb === 'reload') {
     ctx.err(`Failed to reload ${name}: Job type reload is not applicable for unit ${name}.\n`);
+    return 1;
+  }
+  if (verb !== 'stop' && unit.def.problem) {
+    // S chybou v souboru systemd úlohu odmítne dřív, než na běžící službu sáhne.
+    journal(S, host, name, unit.def.problem);
+    ctx.err(`Failed to ${verb} ${name}: Unit ${name} has a bad unit file setting.\nSee system logs and 'systemctl status ${name}' for details.\n`);
     return 1;
   }
   if (verb === 'stop' || verb === 'restart') {
@@ -399,11 +434,6 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     if (verb === 'stop') return 0;
   }
   if (unit.active) return 0;
-  if (unit.def.problem) {
-    journal(S, host, name, unit.def.problem);
-    ctx.err(`Failed to ${verb} ${name}: Unit ${name} has a bad unit file setting.\nSee system logs and 'systemctl status ${name}' for details.\n`);
-    return 1;
-  }
   // Type=simple: systemctl skončí úspěchem, i když proces hned potom spadne. Pravdu řekne až status.
   // https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Type=
   launch(S, host, name, ctx.budget);
@@ -416,11 +446,12 @@ function unitStatus(ctx, name, unit, source) {
   const proc = host.procs.find((p) => p.svc === name);
   const state = unit.active ? `active (running) since ${stamp(unit.since)}` : unit.failed ? "failed (Result: exit-code)" : 'inactive (dead)';
   ctx.out(`${unit.active ? '●' : unit.failed ? '×' : '○'} ${name}${unit.def.description ? ` - ${unit.def.description}` : ''}\n`);
-  ctx.out(`     Loaded: ${unit.def.problem ? 'bad-setting' : 'loaded'} (${SYSTEMD}/${name}; ${unit.enabled ? 'enabled' : 'disabled'})\n     Active: ${state}\n`);
+  if (unit.gone) ctx.out(`     Loaded: not-found (Reason: Unit ${name} not found.)\n     Active: ${state}\n`);
+  else ctx.out(`     Loaded: ${unit.def.problem ? 'bad-setting' : 'loaded'} (${SYSTEMD}/${name}; ${unit.enabled ? 'enabled' : 'disabled'})\n     Active: ${state}\n`);
   if (proc) ctx.out(`   Main PID: ${proc.pid} (krypta-server)\n`);
   if (source && unit.raw !== null && source.c !== unit.raw) ctx.out(`Warning: ${name} changed on disk. Run 'systemctl daemon-reload'.\n`);
   ctx.out('\n');
-  if (unit.def.problem) ctx.out(`${ctx.host} systemd[1]: ${name}: ${unit.def.problem}\n`);
+  if (unit.def.problem && !unit.gone) ctx.out(`${ctx.host} systemd[1]: ${name}: ${unit.def.problem}\n`);
   for (const line of host.journal.filter((j) => j.unit === name).slice(-6)) {
     noteDeath(ctx.S, line.text);
     ctx.out(`${stamp(line.t)} ${ctx.host} ${line.text}\n`);
@@ -458,13 +489,15 @@ export function journalctl(ctx, args) {
 // ---------------------------------------------------------------- nginx
 
 class NginxError extends Error {
-  constructor(message, line) {
+  /** `at` je direktiva, u které chyba je: { file, line }. */
+  constructor(message, at) {
     super(message);
-    this.line = line;
+    this.place = at ? ` in ${at.file}:${at.line}` : '';
   }
 }
 
-function nginxTree(text) {
+/** Rozebere soubor na direktivy: { name, args, file, line, block }. */
+function nginxTree(text, file) {
   const tokens = [];
   let line = 1;
   const pattern = /(\n)|([ \t\r]+)|(#[^\n]*)|([{};])|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s{};]+)/gy;
@@ -474,110 +507,224 @@ function nginxTree(text) {
     else if (!match[2] && !match[3]) tokens.push({ v: match[5] ?? match[6] ?? match[7], line });
   }
   let at = 0;
+  const wrong = (message, row) => new NginxError(message, { file, line: row });
   const block = (nested) => {
     const list = [];
     let words = [];
+    const directive = (extra) => {
+      list.push({ name: words[0].v, args: words.slice(1).map((w) => w.v), file, line: words[0].line, ...extra });
+      words = [];
+    };
     while (at < tokens.length) {
       const token = tokens[at];
       at += 1;
       if (!token.op) words.push(token);
       else if (token.v === ';') {
-        if (!words.length) throw new NginxError('unexpected ";"', token.line);
-        list.push({ name: words[0].v, args: words.slice(1).map((w) => w.v), line: words[0].line });
-        words = [];
+        if (!words.length) throw wrong('unexpected ";"', token.line);
+        directive({});
       } else if (token.v === '{') {
-        if (!words.length) throw new NginxError('unexpected "{"', token.line);
-        list.push({ name: words[0].v, args: words.slice(1).map((w) => w.v), line: words[0].line, block: block(true) });
-        words = [];
+        if (!words.length) throw wrong('unexpected "{"', token.line);
+        directive({ block: block(true) });
       } else {
-        if (words.length || !nested) throw new NginxError('unexpected "}"', token.line);
+        if (words.length || !nested) throw wrong('unexpected "}"', token.line);
         return list;
       }
     }
-    if (words.length) throw new NginxError('unexpected end of file, expecting ";" or "}"', line);
-    if (nested) throw new NginxError('unexpected end of file, expecting "}"', line);
+    if (words.length) throw wrong('unexpected end of file, expecting ";" or "}"', line);
+    if (nested) throw wrong('unexpected end of file, expecting "}"', line);
     return list;
   };
   return block(false);
 }
 
-const UPSTREAM_WORDS = ['server', 'least_conn', 'ip_hash', 'hash', 'random', 'keepalive', 'zone'];
-const SERVER_WORDS = /^(listen|server_name|location|access_log|error_log|root|index|return|add_header|client_\w+|proxy_\w+|keepalive_\w+)$/;
+/** Direktivy, které na provoz hry vliv nemají, takže je simulátor jen přejde. */
+const QUIET = /^(access_log|error_log|root|index|add_header|expires|etag|charset|default_type|error_page|autoindex|log_not_found|sendfile|server_tokens|send_timeout|types_hash_\w+|underscores_in_headers|large_client_\w+|tcp_\w+|gzip\w*|client_\w+|proxy_\w+|keepalive_\w+)$/;
+const WORDS = {
+  main: /^(user|pid|error_log|load_module|worker_\w+)$/, http: /^(log_format|limit_\w+_zone|server_names_hash_\w+|variables_hash_\w+)$/,
+  upstream: /^(least_conn|ip_hash|hash|random|keepalive\w*|zone)$/, server: /^(allow)$/, location: /^(try_files|allow)$/,
+};
+/** Skutečný nginx tohle umí, simulátor ne. Kdyby to přešel, choval by se jinak, než co v souboru stojí. */
+const NGINX_LATER = /^(if|rewrite|set|alias|internal|ssl\w*|auth_\w+|limit_\w+|stream|mirror|sub_filter\w*|fastcgi_\w+|uwsgi_\w+|scgi_\w+|grpc_\w+|http2|resolver\w*|geo|map|split_clients|satisfy|stub_status|types)$/;
+/** Soubory z balíčku nginx, které simulovaný server nemá, ale běžné konfigurace na ně odkazují. */
+const PACKAGED = /\/(mime\.types|proxy_params|fastcgi_params)$/;
 
-export function parseNginx(S, text) {
-  const conf = { servers: [], upstreams: {} };
-  const tree = nginxTree(text);
-  const unknown = (d) => { throw new NginxError(`unknown directive "${d.name}"`, d.line); };
-  const known = (address, line) => {
-    const name = address.split(':')[0];
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(name) && !hostByAddress(S, name)) throw new NginxError(`host not found in upstream "${address}"`, line);
-  };
-  for (const d of tree) {
-    if (d.name === 'upstream') {
-      if (!d.block || !d.args[0]) throw new NginxError('directive "upstream" has no opening "{"', d.line);
-      const servers = [];
-      for (const inner of d.block) {
-        if (!UPSTREAM_WORDS.includes(inner.name)) unknown(inner);
-        if (inner.name !== 'server') continue;
-        if (!inner.args[0]) throw new NginxError('invalid number of arguments in "server" directive', inner.line);
-        for (const option of inner.args.slice(1)) {
-          if (!/^(max_fails=\d+|fail_timeout=\d+\w*|weight=\d+|max_conns=\d+|backup|down|resolve)$/.test(option)) throw new NginxError(`invalid parameter "${option}"`, inner.line);
-        }
-        known(inner.args[0], inner.line);
-        if (!inner.args.includes('down')) servers.push(inner.args[0]);
-      }
-      if (!servers.length) throw new NginxError('no servers are inside upstream', d.line);
-      conf.upstreams[d.args[0]] = { servers };
-    } else if (d.name === 'server') {
-      if (!d.block) throw new NginxError('directive "server" has no opening "{"', d.line);
-      const site = { port: 80, target: null };
-      for (const inner of d.block) {
-        if (!SERVER_WORDS.test(inner.name)) unknown(inner);
-        if (inner.name === 'listen') site.port = Number(/(\d+)$/.exec(inner.args[0] ?? '')?.[1] ?? 80);
-        if (inner.name !== 'location') continue;
-        if (!inner.block) throw new NginxError('directive "location" has no opening "{"', inner.line);
-        for (const leaf of inner.block) {
-          if (!/^(proxy_\w+|root|index|try_files|return|add_header|deny|allow|access_log|client_\w+)$/.test(leaf.name)) unknown(leaf);
-          if (leaf.name !== 'proxy_pass') continue;
-          const match = /^https?:\/\/([^/]+)/.exec(leaf.args[0] ?? '');
-          if (!match) throw new NginxError('invalid URL prefix', leaf.line);
-          if (inner.args.at(-1) === '/') Object.assign(site, { target: match[1], line: leaf.line });
-        }
-      }
-      conf.servers.push(site);
-    } else if (!/^(map|log_format|include|proxy_\w+|gzip\w*|client_\w+|limit_\w+)$/.test(d.name)) unknown(d);
-  }
-  for (const site of conf.servers) if (site.target && !Object.hasOwn(conf.upstreams, site.target)) known(site.target, site.line);
-  return conf;
+const inside = (d) => {
+  if (!d.block) throw new NginxError(`directive "${d.name}" has no opening "{"`, d);
+  return d.block;
+};
+const single = (d, count = null) => {
+  if (d.block) throw new NginxError(`directive "${d.name}" is not terminated by ";"`, d);
+  if (count === null ? !d.args.length : d.args.length !== count) throw new NginxError(`invalid number of arguments in "${d.name}" directive`, d);
+  return d.args;
+};
+/** Direktiva, se kterou simulátor nic nedělá. Neznámou odmítne. */
+function pass(d, where) {
+  if (where !== 'main' && NGINX_LATER.test(d.name) && !WORDS[where].test(d.name)) throw new NginxError(`simulátor neumí direktivu "${d.name}"`, d);
+  if (!WORDS[where].test(d.name) && !(QUIET.test(d.name) && !['main', 'upstream'].includes(where))) throw new NginxError(`unknown directive "${d.name}"`, d);
+  if (d.block) throw new NginxError(`directive "${d.name}" is not terminated by ";"`, d);
 }
 
-/** Konfigurace po souborech: { name, conf }, nebo { name, error }, když v souboru je chyba. */
-export function nginxFiles(S, host) {
-  return vfs.children(host.fs, NGINX_CONF).filter((name) => name.endsWith('.conf') && host.fs[`${NGINX_CONF}/${name}`].t === 'f').map((name) => {
-    try {
-      return { name, conf: parseNginx(S, host.fs[`${NGINX_CONF}/${name}`].c) };
-    } catch (error) {
-      if (!(error instanceof NginxError)) throw error;
-      return { name, error };
-    }
+/** Vloží na místo include obsah souborů, na které ukazuje. */
+function included(host, list, depth = 0) {
+  return list.flatMap((d) => {
+    if (d.name !== 'include') return [d];
+    const pattern = vfs.resolve('/etc/nginx', single(d, 1)[0]);
+    if (depth > 9) throw new NginxError('simulátor: include se zanořuje moc hluboko', d);
+    const folder = vfs.parent(pattern);
+    const found = vfs.children(host.fs, folder).filter((name) => vfs.matches(vfs.base(pattern), name) && host.fs[`${folder}/${name}`].t === 'f');
+    if (!found.length && !/[*?]/.test(pattern) && !PACKAGED.test(pattern)) throw new NginxError(`open() "${pattern}" failed (2: No such file or directory)`, d);
+    return found.flatMap((name) => included(host, nginxTree(host.fs[`${folder}/${name}`].c, `${folder}/${name}`), depth + 1));
   });
 }
 
+/** `listen`: číslo portu, adresa s portem, nebo jen adresa. Vrací { ip, port, first }. */
+function readListen(d) {
+  const [place, ...options] = single(d);
+  const [, ip = '*', digits] = /^(?:(\[[^\]]*\]|[^:]+):)?(\d+)$/.exec(place) ?? [null, place, '80'];
+  const port = Number(digits);
+  if (port < 1 || port > 65535) throw new NginxError(`invalid port in "${place}" of the "listen" directive`, d);
+  for (const option of options) {
+    if (['ssl', 'http2', 'quic', 'proxy_protocol'].includes(option)) throw new NginxError(`simulátor neumí listen s volbou "${option}"`, d);
+    if (!/^(default_server|default|reuseport|deferred|(ipv6only|backlog|so_keepalive|rcvbuf|sndbuf)=\S+)$/.test(option)) throw new NginxError(`invalid parameter "${option}"`, d);
+  }
+  if (!/^(\*|localhost|\[[\da-f:]*\]|\d+(\.\d+){3})$/i.test(ip)) throw new NginxError(`host not found in "${place}" of the "listen" directive`, d);
+  const first = options.some((option) => option.startsWith('default'));
+  return { ip: ip === '0.0.0.0' ? '*' : ip === 'localhost' ? '127.0.0.1' : ip, port, ...(first ? { first } : {}) };
+}
+
+function readUpstream(S, d) {
+  const servers = [];
+  let main = 0;
+  let count = 0;
+  for (const inner of inside(d)) {
+    if (inner.name !== 'server') {
+      pass(inner, 'upstream');
+      continue;
+    }
+    const [target, ...options] = single(inner);
+    for (const option of options) {
+      if (!/^(max_fails=\d+|fail_timeout=\d+\w*|weight=[1-9]\d*|max_conns=\d+|backup|down|resolve)$/.test(option)) throw new NginxError(`invalid parameter "${option}"`, inner);
+    }
+    reachable(S, target, inner);
+    count += 1;
+    const backup = options.includes('backup');
+    if (!backup) main += 1;
+    if (!options.includes('down')) servers.push({ target, ...(backup ? { backup } : {}) });
+  }
+  if (!count) throw new NginxError('no servers are inside upstream', d);
+  if (!main) throw new NginxError(`no servers in upstream "${d.args[0]}"`, d);
+  return { servers };
+}
+
+function reachable(S, address, d) {
+  const name = address.split(':')[0];
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(name) && !hostByAddress(S, name)) throw new NginxError(`host not found in upstream "${address}"`, d);
+}
+
+/** Blok server: kde naslouchá, komu předává a jestli dotaz neutne dřív pevnou odpovědí. `proxies` sbírá cíle ke kontrole. */
+function readServer(host, d, proxies) {
+  const site = { listen: [], names: [], target: null, secure: false, status: null };
+  let own = null;
+  const denies = (leaf) => leaf.name === 'deny' && single(leaf, 1)[0] === 'all';
+  const status = (leaf) => (leaf.name === 'return' ? Number(single(leaf)[0]) || 302 : denies(leaf) ? 403 : null);
+  for (const inner of included(host, inside(d))) {
+    if (inner.name === 'listen') site.listen.push(readListen(inner));
+    else if (inner.name === 'server_name') site.names.push(...single(inner));
+    else if (['return', 'deny'].includes(inner.name)) own ??= status(inner);
+    else if (inner.name !== 'location') pass(inner, 'server');
+    else {
+      if (![1, 2].includes(inner.args.length)) throw new NginxError('invalid number of arguments in "location" directive', inner);
+      const everything = inner.args.at(-1) === '/' && [undefined, '^~'].includes(inner.args.at(-2));
+      for (const leaf of included(host, inside(inner))) {
+        if (['return', 'deny'].includes(leaf.name)) {
+          if (everything) site.status ??= status(leaf);
+        } else if (leaf.name === 'proxy_pass') {
+          const match = /^(https?):\/\/([^/]+)/.exec(single(leaf, 1)[0]);
+          if (!match) throw new NginxError('invalid URL prefix', leaf);
+          proxies.push([match[2], leaf]);
+          if (everything) Object.assign(site, { target: match[2], secure: match[1] === 'https' });
+        } else pass(leaf, 'location');
+      }
+    }
+  }
+  site.status = own ?? site.status;
+  if (!site.listen.length) site.listen.push({ ip: '*', port: 80 });
+  const twice = site.listen.find((one, i) => site.listen.findIndex(({ ip, port }) => ip === one.ip && port === one.port) !== i);
+  if (twice) throw new NginxError(`a duplicate listen ${twice.ip === '*' ? '0.0.0.0' : twice.ip}:${twice.port}`, d);
+  return site;
+}
+
+/** Obsah bloku http po souborech: { soubor: { servers, upstreams } }. Skupina serverů platí ve všech. */
+function readHttp(S, host, list, proxies = []) {
+  const conf = {};
+  const known = new Set();
+  for (const d of included(host, list)) {
+    const own = (conf[vfs.base(d.file)] ??= { servers: [], upstreams: {} });
+    if (d.name === 'upstream') {
+      if (d.args.length !== 1) throw new NginxError('invalid number of arguments in "upstream" directive', d);
+      if (known.has(d.args[0])) throw new NginxError(`duplicate upstream "${d.args[0]}"`, d);
+      known.add(d.args[0]);
+      own.upstreams[d.args[0]] = readUpstream(S, d);
+    } else if (d.name === 'server') own.servers.push(readServer(host, d, proxies));
+    else pass(d, 'http');
+  }
+  return conf;
+}
+
+const attempt = (work) => {
+  try {
+    return work();
+  } catch (error) {
+    if (!(error instanceof NginxError)) throw error;
+    return { error };
+  }
+};
+
+/** Soubory v conf.d každý zvlášť: { name, conf }, nebo { name, error }, když v souboru je chyba. */
+export function nginxFiles(S, host) {
+  return vfs.children(host.fs, NGINX_CONF).filter((name) => name.endsWith('.conf') && host.fs[`${NGINX_CONF}/${name}`].t === 'f').map((name) => {
+    const path = `${NGINX_CONF}/${name}`;
+    return { name, ...attempt(() => ({ conf: Object.values(readHttp(S, host, nginxTree(host.fs[path].c, path)))[0] ?? { servers: [], upstreams: {} } })) };
+  });
+}
+
+/** Direktivy z bloku http v hlavním souboru. */
+function nginxHttp(host) {
+  const text = vfs.textAt(host.fs, NGINX_MAIN);
+  if (text === undefined) throw new NginxError(`open() "${NGINX_MAIN}" failed (2: No such file or directory)`);
+  const tree = included(host, nginxTree(text, NGINX_MAIN));
+  for (const d of tree) if (!['http', 'events'].includes(d.name)) pass(d, 'main');
+  if (!tree.some(({ name }) => name === 'events')) throw new NginxError('no "events" section in configuration');
+  return tree.filter(({ name }) => name === 'http').flatMap(inside);
+}
+
+/** Hlavní soubor sám o sobě: { conf, includes }, nebo { error }. `includes` říká, jestli z něj nginx dojde až ke conf.d. */
+export const nginxMain = (S, host) => attempt(() => {
+  const list = nginxHttp(host);
+  const own = list.filter(({ name }) => name !== 'include');
+  return { conf: Object.values(readHttp(S, host, own))[0] ?? { servers: [], upstreams: {} }, includes: list.some(({ name, args }) => name === 'include' && args[0] === `${NGINX_CONF}/*.conf`) };
+});
+
 /** Přečte všechny konfigurace. Vrací { ok, conf, text } jako `nginx -t`. */
 export function nginxTest(S, host) {
-  const files = nginxFiles(S, host);
-  const bad = files.find(({ error }) => error);
-  if (bad) {
-    return {
-      ok: false,
-      text: `nginx: [emerg] ${bad.error.message} in ${NGINX_CONF}/${bad.name}:${bad.error.line}\nnginx: configuration file /etc/nginx/nginx.conf test failed\n`,
-    };
-  }
-  const conf = Object.fromEntries(files.map((file) => [file.name, file.conf]));
-  return {
-    ok: true, conf,
-    text: 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful\n',
-  };
+  const { conf, error } = attempt(() => {
+    const proxies = [];
+    const read = readHttp(S, host, nginxHttp(host), proxies);
+    const groups = Object.values(read).flatMap(({ upstreams }) => Object.keys(upstreams));
+    for (const [target, d] of proxies) {
+      const [name, port] = target.split(':');
+      if (groups.includes(name) && port) throw new NginxError(`upstream "${name}" may not have port ${port}`, d);
+      if (!groups.includes(name)) reachable(S, target, d);
+    }
+    for (const { ip, port } of Object.values(read).flatMap(({ servers }) => servers.flatMap(({ listen }) => listen))) {
+      const place = `${ip === '*' ? '0.0.0.0' : ip}:${port}`;
+      if (ip !== '*' && !ip.startsWith('[') && !bindAddress(host, ip)) throw new NginxError(`bind() to ${place} failed (99: Cannot assign requested address)`);
+      if (port === 22 || host.procs.some((proc) => proc.port === port)) throw new NginxError(`bind() to ${place} failed (98: Address already in use)`);
+    }
+    return { conf: read };
+  });
+  if (error) return { ok: false, text: `nginx: [emerg] ${error.message}${error.place}\nnginx: configuration file ${NGINX_MAIN} test failed\n` };
+  return { ok: true, conf, text: `nginx: the configuration file ${NGINX_MAIN} syntax is ok\nnginx: configuration file ${NGINX_MAIN} test is successful\n` };
 }
 
 export function nginxCommand(ctx, args) {
@@ -645,7 +792,10 @@ function nginxService(ctx, verb, name, { root, deny, flags = [] }) {
 // ---------------------------------------------------------------- logrotate
 
 const WHEN = ['hourly', 'daily', 'weekly', 'monthly', 'yearly', 'size'];
-const ROTATE_WORDS = [...WHEN, 'minsize', 'maxsize', 'maxage', 'rotate', 'compress', 'nocompress', 'delaycompress', 'nodelaycompress', 'missingok', 'nomissingok', 'notifempty', 'ifempty', 'copytruncate', 'copy', 'create', 'nocreate', 'dateext', 'sharedscripts', 'su', 'olddir', 'extension'];
+const ROTATE_WORDS = [...WHEN, 'minsize', 'maxsize', 'minage', 'maxage', 'rotate', 'start', 'su', 'olddir', 'extension', 'addextension', 'dateformat', 'dateyesterday', 'datehourago',
+  'compresscmd', 'uncompresscmd', 'compressext', 'compressoptions', 'maillast', 'mailfirst', 'mail', 'notifempty', 'ifempty', 'createolddir', 'taboopat', 'tabooext', 'shredcycles'];
+/** Volby, které jde vypnout i slovem s předponou no. Poslední zapsaná platí. */
+const SWITCHES = ['compress', 'delaycompress', 'missingok', 'copytruncate', 'copy', 'create', 'dateext', 'sharedscripts', 'olddir', 'mail', 'shred', 'createolddir', 'renamecopy', 'allowhardlink', 'ignoreduplicates'];
 const SCRIPT_WORDS = ['postrotate', 'prerotate', 'firstaction', 'lastaction'];
 
 /** Přečte pravidla. `when` je poslední zapsaný interval nebo size, protože ten u logrotate platí. Volby před první cestou platí pro všechny. */
@@ -675,14 +825,14 @@ export function parseLogrotate(text) {
       entries.push(entry);
       entry = null;
     } else if (entry && SCRIPT_WORDS.includes(name)) script = name;
-    else if (!ROTATE_WORDS.includes(name)) return { error: `${index + 1}: unknown option '${name}'` };
+    else if (![...ROTATE_WORDS, ...SWITCHES].includes(name) && !(name.startsWith('no') && SWITCHES.includes(name.slice(2)))) return { error: `${index + 1}: unknown option '${name}'` };
     else {
       const target = entry ?? common;
       const size = /^(\d+)([kMG]?)$/.exec(value);
       if (name.endsWith('size') && !size) return { error: `${index + 1}: bad size '${value}'` };
       if (name === 'rotate' && !/^-?\d+$/.test(value)) return { error: `${index + 1}: bad rotation count '${value}'` };
       if (WHEN.includes(name)) target.when = name;
-      if (name === 'nocompress') delete target.options.compress;
+      if (name.startsWith('no') && SWITCHES.includes(name.slice(2))) delete target.options[name.slice(2)];
       else target.options[name] = name.endsWith('size') ? size[1] * 1024 ** ' kMG'.indexOf(size[2] || ' ') : value || true;
     }
   }
@@ -690,7 +840,11 @@ export function parseLogrotate(text) {
   return paths.length ? { error: 'za cestou chybí "{"' } : { entries };
 }
 
-const matchesPath = (pattern, path) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`).test(path);
+/** Hvězdička v cestě nikdy nepřeskočí lomítko. */
+function matchesPath(pattern, path) {
+  const [wanted, real] = [pattern.split('/'), path.split('/')];
+  return wanted.length === real.length && wanted.every((part, i) => vfs.matches(part, real[i]));
+}
 
 /** Do jaké velikosti nechá pravidlo log při denní kontrole narůst. */
 function tolerated({ when, options }) {
@@ -739,7 +893,7 @@ export function rotate(S, host, entry, budget) {
       for (const proc of host.procs) if (proc.log === path) proc.log = `${path}.1`;
     }
   }
-  if (done.length && entry.script) runText(makeContext(S, { host: host.name, user: 'root', emit: () => {}, budget }), entry.script);
+  if (done.length && entry.script) runText(makeContext(S, { host: host.name, user: 'root', emit: () => {}, stdin: '', budget }), entry.script);
   const held = done.filter((path) => host.procs.some((proc) => proc.log === `${path}.1`));
   for (const path of done.filter((p) => !held.includes(p))) {
     const old = host.fs[`${path}.1`];

@@ -1,11 +1,11 @@
 // Mise. Krok je splněný, když sedí stav světa (check), ne když hráč napíše určitý příkaz.
 // Pátý stupeň nápovědy (solution) jsou skutečné akce pro terminál. Test je všechny spustí a ověří, že krok splní.
-import { APP, CHANGELOG_10, DOMAIN, GAME_NAME, GB, LOG_ROTATE, NEWS_11, NEWS_12, NGINX_CONF, NIGHT_LOG, PORT, REPO_URL, ZONE, addHost, appFiles, appOf, balancer, balancerBackends, diskFull, gameHosts, hears, resolveName, serves, snapshot, traffic } from '../engine/world.js';
-import { base, dir, file, parent, readable, resolve, subtree, textAt } from '../engine/fs.js';
-import { appLog, crash, inTime, keepsDeath, logProtected, loosenUnit, nginxFiles, nginxTest, parseLogrotate, protectingRule, putAside, reboot, showsDeath } from '../engine/services.js';
+import { APP, CHANGELOG_10, DOMAIN, GAME_NAME, GB, LOG_ROTATE, NEWS_11, NEWS_12, NGINX_CONF, NGINX_DEFAULT, NGINX_MAIN, NIGHT_LOG, PORT, REPO_URL, ZONE, addHost, appFiles, appOf, balancer, balancerBackends, diskFull, gameHosts, hears, resolveName, serves, siteOn, snapshot, sshEntry, traffic } from '../engine/world.js';
+import { base, can, dir, file, parent, readable, resolve, subtree, textAt } from '../engine/fs.js';
+import { appLog, boots, crash, inTime, keepsDeath, logProtected, loosenUnit, nginxFiles, nginxMain, nginxTest, parseLogrotate, protectingRule, putAside, reboot, showsDeath, unitFile } from '../engine/services.js';
 import { changes, cloneRepo, remoteHead, remoteVersion, runsLatest } from '../engine/git.js';
-import { dropSessions } from '../engine/net.js';
-import { hardNight, heals, isQuiet, reaches, settles, survives } from '../engine/night.js';
+import { dropSessions, sshConfig } from '../engine/net.js';
+import { hardNight, heals, isQuiet, reaches, settles, survives, trial, updates } from '../engine/night.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const NUMBERS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
@@ -19,11 +19,35 @@ export const gameDir = (S, name = 'vps-01') => {
   const host = S.hosts[name];
   return appOf(host)?.cwd ?? Object.keys(host.git)[0] ?? APP;
 };
-export const unitOf = (S, name = 'vps-01') => appOf(S.hosts[name])?.svc ?? Object.keys(S.hosts[name].units)[0] ?? 'krypta.service';
+export const unitOf = (S, name = 'vps-01') => {
+  const units = Object.entries(S.hosts[name].units);
+  return appOf(S.hosts[name])?.svc ?? (units.find(([, { gone }]) => !gone) ?? units[0])?.[0] ?? 'krypta.service';
+};
 const short = (path) => path.replace(/^\/home\/(deploy|dev)(?=\/|$)/, '~');
 /** Příkaz z historie zpátky na řádek terminálu. Slova se zvláštními znaky potřebují uvozovky. */
 const lineOf = (words) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(' ');
 const bare = (unit) => unit.replace(/\.service$/, '');
+
+/** Najde ssh server podle jména? Hráč si ~/.ssh/config může přepsat a pak po jménu nejde ssh, scp ani Ansible. */
+const hasAlias = (S, name) => {
+  const { hostname, user } = sshConfig(S, name);
+  return hostname === S.hosts[name].ip && user === 'deploy';
+};
+const nameless = (S) => Object.values(S.hosts).filter(({ role, name }) => role && !hasAlias(S, name)).map(({ name }) => name);
+/** Doplní zkratky všech serverů na začátek ~/.ssh/config, protože první nalezená platí. Zbytek souboru nechá být. */
+function restoreAliases(S) {
+  if (!nameless(S).length) return [];
+  const path = '/home/dev/.ssh/config';
+  const { fs } = S.hosts.notebook;
+  const text = Object.values(S.hosts).filter(({ role }) => role).map(({ name, ip }) => sshEntry(name, ip)).join('').trimStart();
+  const rest = textAt(fs, path) ?? '';
+  // Volby nad prvním Host platí pro všechny servery. Pod zkratkami by patřily jen té poslední.
+  const loose = /^(?:\s*(?:#.*)?\n)*\s*(?!host\b)[a-z]/i.test(rest);
+  return [
+    ...(fs[path] && !can(fs[path], 'dev', 2) ? [{ cmd: 'sudo chown dev ~/.ssh/config && chmod 600 ~/.ssh/config', why: 'Soubor teď nesmíš měnit. Tohle ho vrátí tobě.' }] : []),
+    { edit: path, text: `${text}\n${loose ? 'Host *\n' : ''}${rest}`, cmd: 'nano ~/.ssh/config', why: 'Vrátí zkratky serverů. Bez nich je podle jména nenajde ssh, scp ani Ansible.' },
+  ];
+}
 
 /** Jak se dostat z místa, kde hráč právě je, na daný stroj. */
 function go(S, host) {
@@ -33,7 +57,8 @@ function go(S, host) {
   if (here === host) return steps;
   for (const { host: from } of S.shell.slice(1).reverse()) steps.push({ cmd: 'exit', why: `Odhlásí tě ze serveru ${from}.` });
   if (host === 'notebook') return steps;
-  steps.push({ cmd: `ssh ${host}`, why: 'Přihlásí tě na server. Adresu a uživatele si vezme z ~/.ssh/config.' });
+  steps.push(hasAlias(S, host) ? { cmd: `ssh ${host}`, why: 'Přihlásí tě na server. Adresu a uživatele si vezme z ~/.ssh/config.' }
+    : { cmd: `ssh deploy@${S.hosts[host].ip}`, why: 'Přihlásí tě na server. V ~/.ssh/config pro něj teď zkratka není, tak celou adresou.' });
   if (!S.hosts[host].known) steps.push({ say: 'yes', why: 'Server vidíš poprvé, ssh se ptá, jestli mu věříš.' });
   return steps;
 }
@@ -43,11 +68,34 @@ const standing = (S, host) => ({ ...S, mode: null, shell: [{ host: 'notebook' },
 
 /** Hra stažená nebo spuštěná přes sudo patří rootovi. Dokud se to nespraví, deploy v její složce nic nezmění. */
 const rootOwned = (S, name) => subtree(S.hosts[name].fs, gameDir(S, name)).some((path) => S.hosts[name].fs[path].o !== 'deploy');
-const takeOver = (S, name) => (rootOwned(S, name) ? [{ cmd: `sudo chown -R deploy ${short(gameDir(S, name))}`, why: 'Složka patří rootovi, protože vznikla přes sudo. Tohle ji vrátí tobě.' }] : []);
+/** Vrátí hru do stavu, ve kterém jde spustit: správný vlastník, původní soubory a právo ke spuštění. */
+function takeOver(S, name) {
+  const host = S.hosts[name];
+  const folder = gameDir(S, name);
+  const steps = rootOwned(S, name) ? [{ cmd: `sudo chown -R deploy ${short(folder)}`, why: 'Složka patří rootovi, protože vznikla přes sudo. Tohle ji vrátí tobě.' }] : [];
+  const program = host.fs[`${folder}/krypta-server`];
+  if (!host.git[folder] || !host.fs[`${folder}/.git`]) {
+    return [
+      ...(host.fs[folder] ? [{ cmd: `sudo mv ${short(folder)} ${short(folder)}.${S.clock}`, why: 'Téhle složce chybí .git, takže do ní nejde stáhnout nová verze. Odloží ji vedle.' }] : []),
+      { cmd: `git clone ${REPO_URL} ${short(folder)}`, why: 'Stáhne hru znovu i s historií.' },
+    ];
+  }
+  const broken = blocked(S, name).edits || (!program?.bin || !textAt(host.fs, `${folder}/VERSION`)?.trim());
+  if (broken) steps.push({ cmd: `git -C ${short(folder)} restore --staged --worktree .`, why: 'Vrátí soubory hry, které chybí nebo je někdo přepsal.' });
+  if (program && !(program.m & 0o100)) steps.push({ cmd: `chmod +x ${short(folder)}/krypta-server`, why: 'Program hry přišel o právo ke spuštění. Tohle mu ho vrátí.' });
+  return steps;
+}
 
-/** Nastavení, se kterým hru neuslyší load balancer nebo hráči. */
-const deaf = (S, name) => /^\s*bind\s*=\s*(?!0\.0\.0\.0\s*$)/m.test(textAt(S.hosts[name].fs, `${gameDir(S, name)}/config.ini`) ?? '');
-const openUp = (S, name) => (deaf(S, name) ? [{ cmd: `rm ${short(gameDir(S, name))}/config.ini`, why: 'Bez vlastního nastavení hra naslouchá na všech adresách.' }] : []);
+/** Nastavení, se kterým hru neuslyší load balancer nebo hráči: jiná adresa, nebo jiný port. */
+const deaf = (S, name) => /^\s*(bind\s*=(?!\s*0\.0\.0\.0\s*$)|port\s*=(?!\s*8080\s*$))/m.test(textAt(S.hosts[name].fs, `${gameDir(S, name)}/config.ini`) ?? '');
+const openUp = (S, name) => (deaf(S, name) ? [{ cmd: `rm ${short(gameDir(S, name))}/config.ini`, why: 'Bez vlastního nastavení hra naslouchá na všech adresách a na portu 8080.' }] : []);
+/** Hra spuštěná rukou drží port, takže se vedle ní služba nerozběhne. */
+const stopManual = (S, name) => {
+  const app = appOf(S.hosts[name]);
+  return app && !app.svc ? [{ cmd: `${app.user === 'root' ? 'sudo ' : ''}pkill krypta`, why: 'Ukončí ručně spuštěnou hru, aby uvolnila port.' }] : [];
+};
+/** Proč hru na serveru neslyší hráči, i když běží. */
+const wrongPort = (host) => (appOf(host) && appOf(host).port !== PORT ? `Hra na ${host.name} naslouchá na portu ${appOf(host).port}, hráči ale chodí na ${PORT}. Port nastavuje config.ini.` : null);
 
 const unitText = (S, restart, name) => {
   const folder = gameDir(S, name);
@@ -65,16 +113,24 @@ WantedBy=multi-user.target
 `;
 };
 
-/** Spraví hru na serverech, kde by měla běžet a neběží, a dovede hráče na stroj `last`. */
-function mend(S, names, last) {
+/** Služba je zapnutá podle starého popisu, takže se po startu serveru nepustí. */
+const wrongTarget = (S, name) => {
+  const unit = S.hosts[name].units[unitOf(S, name)];
+  return Boolean(unit?.enabled && !boots(unit));
+};
+/** Běží hra na serveru a dosáhne na ni load balancer? */
+const heard = (S, name) => serves(S.hosts[name]) && hears(S.hosts[name], S.hosts[name].priv);
+/** Spraví hru na serverech, které neprojdou zkouškou `works`, a dovede hráče na stroj `last`. */
+function mend(S, names, last, works = heard) {
   const steps = [];
   let at = S;
   for (const name of names) {
     const host = S.hosts[name];
-    if (serves(host) && hears(host, host.priv)) continue;
+    if (works(S, name)) continue;
     const unit = unitOf(S, name);
-    steps.push(...go(at, name), ...takeOver(S, name), ...openUp(S, name),
+    steps.push(...go(at, name), ...stopManual(S, name), ...takeOver(S, name), ...openUp(S, name),
       ...(host.fs[`${SYSTEMD}/${unit}`]?.c === unitText(S, true, name) ? [] : [{ edit: `${SYSTEMD}/${unit}`, text: unitText(S, true, name), cmd: `sudo nano ${SYSTEMD}/${unit}`, why: 'Popis služby, se kterým se hra sama zvedne.' }, { cmd: 'sudo systemctl daemon-reload', why: 'Systemd si ho přečte znovu.' }]),
+      ...(wrongTarget(S, name) ? [{ cmd: `sudo systemctl reenable ${bare(unit)}`, why: 'Zapne službu znovu, tentokrát podle opraveného popisu.' }] : []),
       { cmd: `sudo systemctl restart ${bare(unit)}`, why: `Na ${name} hra teď neběží správně. Tohle ji zvedne.` });
     at = standing(S, name);
   }
@@ -84,6 +140,8 @@ function mend(S, names, last) {
 const list = (names) => (names.length > 4 ? `${names.slice(0, 3).join(', ')} a další ${names.length - 3}` : names.join(', '));
 /** Servery s vydanou aktualizací. Vrátit společný repozitář na 1.0 není aktualizace. */
 const current = (S) => (remoteVersion(S) === '1.0' ? [] : gameHosts(S).filter((h) => runsLatest(S, h)));
+/** Nová verze už na serveru leží, ale běží pořád ta stará. Stahování příště nic nezmění, takže ani handler službu nerestartuje. */
+const stale = (S) => gameHosts(S).filter((h) => appOf(h) && !runsLatest(S, h) && textAt(h.fs, `${appOf(h).cwd}/VERSION`)?.trim() === remoteVersion(S)).map((h) => h.name);
 const outdated = (S) => gameHosts(S).filter((h) => !runsLatest(S, h)).map((h) => h.name);
 const fragile = (S) => gameHosts(S).filter((h) => !survives(S, 'crash', h.name) || !survives(S, 'reboot', h.name)).map((h) => h.name);
 /** vps-01 se vzpamatuje z pádu hry i z restartu celého serveru. */
@@ -94,6 +152,8 @@ const everyHost = (S, fault) => gameHosts(S).every((h) => survives(S, fault, h.n
 
 /** Když hra vůbec neběží, je to důležitější než cokoliv, co krok zrovna učí. */
 export function trouble(S) {
+  const lost = nameless(S);
+  if (lost.length) return `V ~/.ssh/config chybí ${list(lost)}, takže ho podle jména nenajde ssh, scp ani Ansible. Vrať tam blok Host s HostName a User deploy, nebo se přihlas celou adresou: ssh deploy@${S.hosts[lost[0]].ip}.`;
   if (!S.stars.m2?.done) return null;
   const dead = gameHosts(S).filter((h) => h.up && !appOf(h)).map((h) => h.name);
   if (!dead.length || S.mission === 'm3' && dead.includes('vps-02')) return null;
@@ -160,7 +220,7 @@ const m1 = {
       id: 'start', title: 'Spusť ji',
       goal: 'Rozběhni server hry tak, aby se na něj hráči připojili. Jak se spouští, píše README.',
       check: open,
-      nudge: (S) => onLaptop(S) ?? (appOf(vps1(S)) ? 'Hra běží, ale na veřejné adrese ji hráči neslyší. Podívej se do config.ini, kde má naslouchat.' : null),
+      nudge: (S) => onLaptop(S) ?? wrongPort(vps1(S)) ?? (appOf(vps1(S)) ? 'Hra běží, ale na veřejné adrese ji hráči neslyší. Podívej se do config.ini, kde má naslouchat.' : null),
       hints: [
         'Přečti si README.md ve složce hry. A když ti systém něco odmítne, přečti si pořádně proč.',
         'Linux u každého souboru hlídá, kdo ho smí číst, měnit a spustit. Stažený skript právo ke spuštění mít nemusí. Uvidíš to v ls -l jako chybějící písmeno x.',
@@ -219,7 +279,7 @@ const m2 = {
         'Server jede, takže problém bude v tom, co na něm běží. Nebo neběží.',
         'Každý spuštěný program je proces a má svoje číslo. Když proces skončí, hra neexistuje, i kdyby na disku ležely všechny soubory.',
         'Procesy vypíše ps aux. Jeden konkrétní najdeš přes grep nebo rovnou pgrep.',
-        '`ps aux | grep krypta`: ps vypíše všechno, svislítko pošle výpis do grepu a ten nechá jen řádky se slovem krypta. Prázdno znamená, že neběží.',
+        '`ps aux | grep krypta`: ps vypíše všechno, svislítko pošle výpis do grepu a ten nechá jen řádky se slovem krypta. Skutečný Linux v něm ukáže ještě samotný grep, ten se nepočítá. Když tam nic jiného není, hra neběží.',
       ],
       solution: (S) => [...go(S, 'vps-01'), { cmd: 'ps aux', why: 'Vypíše všechny běžící procesy. krypta-server mezi nimi chybí.' }],
       learned: '„Server jede“ a „aplikace jede“ jsou dvě různé věci. První krok u každého výpadku je zjistit, která z nich neplatí.',
@@ -247,6 +307,7 @@ const m2 = {
         const host = vps1(S);
         const app = appOf(host);
         const unit = Object.values(host.units)[0];
+        if (wrongPort(host)) return wrongPort(host);
         if (app && !app.svc) return 'Hra běží, ale pořád ručně z terminálu. Port 8080 je tím obsazený, takže ji před spuštěním služby ukonči (pkill krypta).';
         if (app?.svc && app.user !== 'deploy') return `Služba běží pod uživatelem ${app.user}. Kdyby v ní někdo našel díru, má celý server. Přidej do [Service] řádek User=deploy.`;
         if (unit?.failed) return 'Služba se pokusila naběhnout a umřela. Důvod najdeš v systemctl status nebo journalctl -u.';
@@ -261,7 +322,7 @@ const m2 = {
       ],
       solution: (S) => [
         ...go(S, 'vps-01'),
-        ...(appOf(vps1(S)) && !isService(S) ? [{ cmd: `${appOf(vps1(S)).user === 'root' ? 'sudo ' : ''}pkill krypta`, why: 'Ukončí ručně spuštěnou hru, aby uvolnila port.' }] : []),
+        ...stopManual(S, 'vps-01'),
         ...(isService(S) ? [{ cmd: `sudo systemctl stop ${bare(unitOf(S))}`, why: 'Zastaví službu, která běží pod špatným uživatelem.' }] : []),
         ...takeOver(S, 'vps-01'),
         ...openUp(S, 'vps-01'),
@@ -281,8 +342,10 @@ const m2 = {
         const host = vps1(S);
         const unit = host.units[unitOf(S)];
         const saved = host.fs[`${SYSTEMD}/${unitOf(S)}`];
-        if (!isService(S)) return 'Hra teď neběží jako služba.';
+        if (!isService(S)) return appOf(host) ? 'Hra teď běží ručně, ne jako služba. Drží port, takže ji ukonči (pkill krypta) a spusť službu.' : 'Hra teď neběží jako služba.';
+        if (wrongPort(host)) return wrongPort(host);
         if (unit && saved && unit.raw !== saved.c) return 'Soubor služby jsi změnil, ale systemd si pamatuje starou verzi. Chybí sudo systemctl daemon-reload.';
+        if (unit?.enabled && !boots(unit)) return `Služba je zapnutá pro ${unit.targets.join(', ')}, takový cíl ale server při startu nemá. Do WantedBy= patří multi-user.target a po opravě znovu daemon-reload a enable.`;
         const crashOk = survives(S, 'crash', 'vps-01');
         const bootOk = survives(S, 'reboot', 'vps-01');
         if (crashOk && !bootOk) return 'Pád už ustojí. Restart serveru ještě ne: služba není zapnutá pro start systému.';
@@ -297,6 +360,7 @@ const m2 = {
       ],
       solution: (S) => [
         ...go(S, 'vps-01'),
+        ...stopManual(S, 'vps-01'),
         ...takeOver(S, 'vps-01'),
         ...openUp(S, 'vps-01'),
         { edit: `${SYSTEMD}/${unitOf(S)}`, text: unitText(S, true), cmd: `sudo nano ${SYSTEMD}/${unitOf(S)}`, why: 'Přibyl řádek Restart=on-failure.' },
@@ -310,7 +374,7 @@ const m2 = {
       id: 'verify', title: 'Ověř to očima hráče',
       goal: `Z notebooku (ne ze serveru) se zeptej hry na adrese http://${GAME_NAME}:8080/health, jak se má.`,
       check: (S) => Boolean(S.facts['curl:notebook:vps-01']),
-      nudge: (S) => (S.shell.at(-1).host !== 'notebook' ? 'Jsi pořád na serveru. Odtud se dostaneš i na věci, které hráč nevidí. Odhlas se příkazem exit.' : null),
+      nudge: (S) => wrongPort(vps1(S)) ?? (S.shell.at(-1).host !== 'notebook' ? 'Jsi pořád na serveru. Odtud se dostaneš i na věci, které hráč nevidí. Odhlas se příkazem exit.' : null),
       hints: [
         'Zelený status na serveru neříká, že se k hře dostane hráč. Musíš se podívat odjinud.',
         'Hra poslouchá na portu 8080 a na adrese /health odpovídá, jestli je v pořádku. Takové adrese se říká health check.',
@@ -332,9 +396,11 @@ const m2 = {
 
 const lb = (S) => S.hosts['lb-01'];
 const throughBalancer = (S) => {
-  const heard = (balancerBackends(S, lb(S)) ?? []).filter(({ host, address }) => serves(host) && hears(host, address));
+  const heard = (balancerBackends(S, lb(S)) ?? []).filter(({ host, address, backup }) => !backup && serves(host) && hears(host, address));
   return new Set(heard.map(({ host }) => host.name));
 };
+/** Smí hráč zónový soubor přepsat? */
+const zoneIsMine = (S) => subtree(S.hosts.notebook.fs, parent(ZONE)).every((path) => can(S.hosts.notebook.fs[path], 'dev', 2));
 const zoneText = (ip) => `; Zjednodušená zóna. Skutečná má navíc záznam SOA.
 $ORIGIN ${DOMAIN}.
 $TTL 300
@@ -343,6 +409,14 @@ play    IN  A   ${ip}
 `;
 /** Adresa, na které hru uslyší load balancer: vnitřní, jen když hra naslouchá výhradně na veřejné, tak ta. */
 const innerAddress = (host) => (appOf(host) && !hears(host, host.priv) && hears(host, host.ip) ? host.ip : host.priv);
+/** Jméno hry vede jen na load balancer. */
+const pointsRight = (S) => S.dns.records[GAME_NAME]?.ip === lb(S).ip && !S.dns.records[GAME_NAME].others;
+const pointToBalancer = (S) => [
+  ...(S.hosts.notebook.fs['/home/dev/dns'] && !zoneIsMine(S) ? [{ cmd: 'sudo chown -R dev ~/dns && chmod -R u+rwX ~/dns', why: 'Do složky se zónou teď nesmíš psát. Tohle ji vrátí tobě.' }] : []),
+  ...(S.dns.records[GAME_NAME]?.ip === '203.0.113.11' && !S.dns.records[GAME_NAME].others && textAt(S.hosts.notebook.fs, ZONE)?.includes('203.0.113.11')
+    ? [{ cmd: `sed -i 's/203.0.113.11/${lb(S).ip}/' ~/dns/${DOMAIN}.zone`, why: 'Vymění starou adresu za adresu load balanceru.' }]
+    : [...(S.hosts.notebook.fs['/home/dev/dns'] ? [] : [{ cmd: 'mkdir ~/dns', why: 'Složka pro zónový soubor.' }]), { edit: ZONE, text: zoneText(lb(S).ip), cmd: `nano ~/dns/${DOMAIN}.zone`, why: 'Zóna s adresou load balanceru.' }]),
+];
 const nginxText = (addresses) => `upstream krypta {
 ${addresses.map((a) => `    server ${a}:8080;\n`).join('')}}
 
@@ -355,6 +429,12 @@ server {
 }
 `;
 
+/** Víc místa na vps-01. Omezení počtu hráčů se řídí tím, kolik server unese, takže roste s ním. */
+function grow(S, by) {
+  vps1(S).capacity += by;
+  if (S.limit) S.limit = vps1(S).capacity;
+}
+
 function buySecondServer(S) {
   const host = snapshot(S, 'vps-01', 'vps-02', 12);
   host.fs[`${gameDir(S)}/config.ini`] = file('# Kuba: testoval jsem to jen u sebe\nbind = 127.0.0.1\n', 'deploy');
@@ -362,9 +442,18 @@ function buySecondServer(S) {
   addHost(S, balancer());
 }
 
+/** Bere si konfigurace port hry, nebo jméno skupiny, kterou používá řešení? */
+const claims = ({ servers, upstreams }) => Object.hasOwn(upstreams, 'krypta') || servers.some(({ listen }) => listen.some(({ port }) => port === PORT));
+/** Hlavní soubor nginxu, který hře nestojí v cestě: jde přečíst a vede ke conf.d. */
+const mainWorks = (S) => {
+  const { conf, includes } = nginxMain(S, lb(S));
+  return Boolean(includes) && !claims(conf);
+};
+
 /** Rozdělování hráčů na lb-01 od nuly, ať už tam teď je cokoliv. */
 const balancing = (S) => [
-  ...nginxFiles(S, lb(S)).filter(({ name, conf }) => name !== 'krypta.conf' && (!conf || conf.servers.some(({ port }) => port === PORT)))
+  ...(mainWorks(S) ? [] : [{ edit: NGINX_MAIN, text: NGINX_DEFAULT, cmd: `sudo nano ${NGINX_MAIN}`, why: 'Hlavní soubor nginxu je rozbitý nebo do něj zasahuje. Tohle je jeho původní podoba.' }]),
+  ...nginxFiles(S, lb(S)).filter(({ name, conf }) => name !== 'krypta.conf' && (!conf || claims(conf)))
     .map(({ name }) => ({ cmd: `sudo mv ${NGINX_CONF}/${name} ${NGINX_CONF}/${name}.zaloha`, why: 'Tenhle soubor je rozbitý nebo bere port 8080 pro sebe. Bez koncovky .conf ho nginx nečte.' })),
   { edit: `${NGINX_CONF}/krypta.conf`, text: nginxText(['vps-01', 'vps-02'].map((name) => innerAddress(S.hosts[name]))), cmd: `sudo nano ${NGINX_CONF}/krypta.conf`, why: 'Skupina dvou serverů a pravidlo, že všechno z portu 8080 jde na ni.' },
   { cmd: 'sudo nginx -t', why: 'Kontrola nanečisto. S chybou by reload neprošel.' },
@@ -413,13 +502,13 @@ const m3 = {
       options: [
         {
           id: 'bigger', name: 'Koupit výkonnější server', cost: 160, text: 'Stejný server, víc výkonu. Nic nemusíš nastavovat.',
-          apply(S) { vps1(S).capacity = 800; vps1(S).price = 60; },
-          result: 'Vejde se 800 hráčů místo 500. Fronta se zkrátila na 50 lidí a zítra jich přijde víc. A když tenhle jeden drahý stroj spadne, spadne všechno.',
+          apply(S) { grow(S, 300); vps1(S).price = 60; },
+          result: 'Vejde se o 300 hráčů víc. Fronta se zkrátila, ale pořád tam je a zítra jich přijde ještě víc. A když tenhle jeden drahý stroj spadne, spadne všechno.',
         },
         {
           id: 'tune', name: 'Optimalizovat, co máš', cost: 0, text: 'Zadarmo, stojí to jen tvůj večer.',
-          apply(S) { vps1(S).capacity += 100; S.clock += 3 * 3600; },
-          result: 'Tři hodiny práce a server zvládne o sto hráčů víc. Hezký, ale fronta zůstala.',
+          apply(S) { grow(S, 40); S.clock += 3 * 3600; },
+          result: 'Tři hodiny práce a server zvládne o čtyřicet hráčů víc. Hezký, ale fronta zůstala.',
         },
         {
           id: 'limit', name: 'Omezit počet hráčů', cost: 0, text: 'Pustíš jen tolik lidí, kolik server unese. Ostatní počkají.',
@@ -450,6 +539,8 @@ const m3 = {
       nudge(S) {
         const app = appOf(S.hosts['vps-02']);
         if (!app) return 'Na vps-02 teď hra vůbec neběží.';
+        if (!app.svc) return 'Hra na vps-02 teď běží ručně, ne jako služba. Drží port 8080, takže ji ukonči (pkill krypta) a spusť službu.';
+        if (wrongPort(S.hosts['vps-02'])) return wrongPort(S.hosts['vps-02']);
         const conf = textAt(S.hosts['vps-02'].fs, `${app.cwd}/config.ini`) ?? '';
         return /^\s*bind\s*=\s*(127|localhost)/m.test(conf) ? null : 'Nastavení je opravené, ale běžící hra ho četla při startu. Restartuj službu.';
       },
@@ -461,9 +552,10 @@ const m3 = {
       ],
       solution: (S) => [
         ...go(S, 'vps-02'),
-        { cmd: 'ss -tlnp', why: 'Hra poslouchá na 127.0.0.1, tedy jen sama pro sebe.' },
+        { cmd: 'ss -tlnp', why: 'Ukáže, na jaké adrese a portu hra poslouchá. 127.0.0.1 znamená, že jen sama pro sebe.' },
+        ...stopManual(S, 'vps-02'),
         ...takeOver(S, 'vps-02'),
-        /=\s*127\.0\.0\.1/.test(textAt(S.hosts['vps-02'].fs, `${gameDir(S, 'vps-02')}/config.ini`) ?? '')
+        /^\s*bind\s*=\s*127\.0\.0\.1\s*$/m.test(textAt(S.hosts['vps-02'].fs, `${gameDir(S, 'vps-02')}/config.ini`) ?? '') && !/^\s*port\s*=/m.test(textAt(S.hosts['vps-02'].fs, `${gameDir(S, 'vps-02')}/config.ini`) ?? '')
           ? { cmd: `sed -i 's/127.0.0.1/0.0.0.0/' ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Přepíše adresu v nastavení.' }
           : { cmd: `echo 'bind = 0.0.0.0' > ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Nastavení s adresou, na které hru uslyší všichni.' },
         { cmd: `sudo systemctl restart ${bare(unitOf(S, 'vps-02'))}`, why: 'Hra čte nastavení jen při startu.' },
@@ -482,6 +574,11 @@ const m3 = {
         if (!Object.keys(test.conf).length) return null;
         if (JSON.stringify(test.conf) !== JSON.stringify(host.nginx.loaded)) return 'Konfigurace je v pořádku, ale nginx jede podle staré. Načti ji: sudo systemctl reload nginx.';
         const seen = throughBalancer(S);
+        const [first] = Object.values(test.conf).flatMap(({ servers }) => servers).filter(({ listen }) => listen.some(({ port }) => port === PORT));
+        if (first?.status) return `nginx na portu 8080 všem rovnou odpoví ${first.status} a nikoho nepředá dál. Zruš tam return nebo deny.`;
+        if (first?.secure) return 'proxy_pass míří na https, hra ale mluví jen http.';
+        if (first && !first.listen.some(({ ip }) => ip === '*' || ip === host.ip)) return 'nginx naslouchá na adrese, na kterou se hráč z internetu nedostane. Stačí listen 8080;';
+        if (/\bbackup\b/.test(JSON.stringify(test.conf))) return 'Server označený backup dostane hráče, až když ostatní spadnou. Střídat se mají oba.';
         return seen.size === 1 ? `Provoz jde zatím jen na ${[...seen][0]}.` : 'nginx nikoho na port 8080 herních serverů neposílá. Zkontroluj listen, upstream a proxy_pass.';
       },
       hints: [
@@ -501,9 +598,11 @@ const m3 = {
     {
       id: 'dns', title: 'Přesměruj hráče na load balancer',
       goal: `Jméno ${GAME_NAME} pořád ukazuje na vps-01. Změň ho v zónovém souboru ~/dns na notebooku na adresu lb-01.`,
-      check: (S) => S.dns.records[GAME_NAME]?.ip === lb(S).ip,
+      check: pointsRight,
       nudge(S) {
         const record = S.dns.records[GAME_NAME];
+        if (S.hosts.notebook.fs[ZONE] && !zoneIsMine(S)) return 'Soubor zóny teď nesmíš měnit, patří někomu jinému. Vrať si ho: sudo chown dev, nebo ho uprav přes sudo nano.';
+        if (record?.others) return `Jméno play má teď víc adres: ${[record.ip, ...record.others].join(', ')}. DNS je střídá, takže část hráčů pořád chodí na starou. Starý řádek smaž.`;
         if (!record) return `V zóně chybí záznam play, hráči teď ${GAME_NAME} vůbec nenajdou.`;
         return record.ip.startsWith('10.') ? 'To je vnitřní adresa datacentra. Z internetu na ni nikdo nedosáhne, potřebuješ veřejnou.' : null;
       },
@@ -513,20 +612,17 @@ const m3 = {
         `Seznam pro tvoji doménu je soubor ${ZONE.replace('/home/dev', '~')}. Veřejnou adresu lb-01 najdeš na mapě nebo v ~/.ssh/config.`,
         'Na řádku `play IN A 203.0.113.11` přepiš adresu na 203.0.113.5. Po uložení se zóna zveřejní sama.',
       ],
-      solution: (S) => [
-        ...go(S, 'notebook'),
-        ...(S.dns.records[GAME_NAME]?.ip === '203.0.113.11' && textAt(S.hosts.notebook.fs, ZONE)?.includes('203.0.113.11')
-          ? [{ cmd: `sed -i 's/203.0.113.11/${lb(S).ip}/' ~/dns/${DOMAIN}.zone`, why: 'Vymění starou adresu za adresu load balanceru.' }]
-          : [...(S.hosts.notebook.fs['/home/dev/dns'] ? [] : [{ cmd: 'mkdir ~/dns', why: 'Složka pro zónový soubor.' }]), { edit: ZONE, text: zoneText(lb(S).ip), cmd: `nano ~/dns/${DOMAIN}.zone`, why: 'Zóna s adresou load balanceru.' }]),
-      ],
+      solution: (S) => [...go(S, 'notebook'), ...pointToBalancer(S)],
       learned: 'Hráči si pamatují jméno, ty měníš adresu za ním. Proto se servery dají vyměnit, aniž by si toho někdo všiml.',
     },
     {
       id: 'ttl', title: 'Počkej, až si toho všimnou hráči',
       goal: 'Zónu jsi změnil, ale provoz jde pořád na vps-01. Zjisti proč a počkej, až se přesune.',
-      check: (S) => resolveName(S, GAME_NAME)?.ip === lb(S).ip && traffic(S).queue === 0 && traffic(S).players >= 850,
+      check: (S) => resolveName(S, GAME_NAME)?.ip === lb(S).ip && pointsRight(S) && traffic(S).queue === 0 && traffic(S).players >= 850,
       nudge(S) {
         const seen = resolveName(S, GAME_NAME);
+        if (S.dns.records[GAME_NAME]?.others) return 'V zóně jsou pro play dvě adresy, takže část hráčů chodí pořád na starou. Nech tam jen adresu lb-01.';
+        if (!pointsRight(S)) return `Zóna už zase nemíří na load balancer. Záznam play má mít adresu ${lb(S).ip}.`;
         if (seen?.cached && seen.ip !== lb(S).ip) return `Resolvery si starou adresu pamatují ještě ${Math.round(seen.ttl)} vteřin.`;
         return throughBalancer(S).size < 2 ? 'DNS už míří na lb-01, ale za ním teď neběží oba herní servery.' : null;
       },
@@ -538,6 +634,7 @@ const m3 = {
       ],
       solution: (S) => [
         ...(throughBalancer(S).size < 2 ? [...mend(S, ['vps-01', 'vps-02'], 'lb-01'), ...balancing(S), ...go(standing(S, 'lb-01'), 'notebook')] : go(S, 'notebook')),
+        ...(pointsRight(S) ? [] : pointToBalancer(S)),
         { cmd: `dig ${GAME_NAME}`, why: 'Stará adresa z paměti a vteřiny, které jí zbývají.' },
         { cmd: `dig @ns1.${DOMAIN} ${GAME_NAME}`, why: 'Přímo u zdroje už je nová.' },
         { cmd: `sleep ${Math.max(300, Math.ceil(resolveName(S, GAME_NAME)?.cached ? resolveName(S, GAME_NAME).ttl : 0))}`, why: 'Počká, až uložené odpovědi vyprší.' },
@@ -573,12 +670,10 @@ function growFleet(S) {
   const host = lb(S);
   const { fs, nginx } = host;
   const whole = () => nginxTest(S, host).ok && (balancerBackends(S, { ...host, up: true, nginx: { active: true, loaded: nginxTest(S, host).conf } }) ?? []).length === 10;
-  // Upstream, přes který teď hra jede, dostane řádky navíc.
-  const onPort = ({ conf }) => conf?.servers.some((site) => site.port === PORT && site.target);
-  const used = nginxFiles(S, host).find(onPort);
-  if (used) {
-    const path = `${NGINX_CONF}/${used.name}`;
-    const { target } = used.conf.servers.find((site) => site.port === PORT && site.target);
+  // Skupina serverů, přes kterou teď hra jede, dostane řádky navíc. Leží v conf.d nebo přímo v hlavním souboru.
+  const target = siteOn({ nginx: { loaded: nginxTest(S, host).conf ?? {} } }, PORT, host.ip)?.target;
+  const path = Object.keys(fs).find((one) => (one === NGINX_MAIN || (parent(one) === NGINX_CONF && one.endsWith('.conf'))) && new RegExp(`\\bupstream\\s+${escaped(target ?? '')}\\s*\\{`).test(textAt(fs, one) ?? ''));
+  if (target && path) {
     const before = fs[path].c;
     const added = FLEET.slice(2).map((name) => `    server ${innerAddress(S.hosts[name])}:${PORT};\n`).join('');
     fs[path].c = before.replace(new RegExp(`(\\bupstream\\s+${escaped(target)}\\s*\\{[^}]*?)[ \\t]*\\n?[ \\t]*\\}`), (all, body) => `${body.trimEnd()}\n${added}}`);
@@ -586,7 +681,11 @@ function growFleet(S) {
   }
   if (!whole()) {
     // Bez funkčního rozdělování by mise nešla hrát. Odloží se jen soubory, které tomu brání, a zůstanou vedle.
-    const moved = nginxFiles(S, host).filter((item) => item.error || item.conf.servers.some((site) => site.port === PORT)).map(({ name }) => base(putAside(host, `${NGINX_CONF}/${name}`)));
+    const moved = nginxFiles(S, host).filter(({ conf }) => !conf || claims(conf)).map(({ name }) => base(putAside(host, `${NGINX_CONF}/${name}`)));
+    if (!mainWorks(S)) {
+      if (fs[NGINX_MAIN]) moved.push(base(putAside(host, NGINX_MAIN)));
+      fs[NGINX_MAIN] = file(NGINX_DEFAULT);
+    }
     let name = 'krypta.conf';
     for (let n = 2; fs[`${NGINX_CONF}/${name}`]; n += 1) name = `krypta-${n}.conf`;
     fs[`${NGINX_CONF}/${name}`] = file(nginxText(FLEET.map((server) => innerAddress(S.hosts[server]))));
@@ -653,33 +752,73 @@ const releaseSteps = (S) => [
 ];
 
 /** Co na serveru stojí stažení nové verze v cestě: cizí vlastník nebo ručně přepsané soubory. */
-const blocked = (S) => gameHosts(S).reduce((found, host) => {
-  const path = gameDir(S, host.name);
-  if (!host.git[path]) return found;
+function blocked(S, name) {
+  const host = S.hosts[name];
+  const path = gameDir(S, name);
+  if (!host.git[path] || !host.fs[`${path}/.git`]) return { owner: false, edits: false };
   const { staged, modified } = changes(S, host, path);
-  return { owner: found.owner || host.fs[`${path}/.git`]?.o !== 'deploy', edits: found.edits || staged.length + modified.length > 0 };
-}, { owner: false, edits: false });
-const updateLine = (S) => [
-  `cd ${short(gameDir(S))}`, blocked(S).owner && 'sudo chown -R deploy .', blocked(S).edits && 'git restore --staged --worktree .',
-  'git pull', `sudo systemctl restart ${bare(unitOf(S))}`,
+  return { owner: host.fs[`${path}/.git`].o !== 'deploy', edits: staged.length + modified.length > 0 };
+}
+/** Jeden server odliší složka, jméno služby i to, co mu na něm překáží. */
+const updateLine = (S, name) => [
+  `cd ${short(gameDir(S, name))}`, blocked(S, name).owner && 'sudo chown -R deploy .', blocked(S, name).edits && 'git restore --staged --worktree .',
+  'git pull', `sudo systemctl restart ${bare(unitOf(S, name))}`,
 ].filter(Boolean).join(' && ');
-const deployScript = (S) => `#!/usr/bin/env bash
-# Nasadí nejnovější verzi hry na všechny servery.
-set -uo pipefail
-
+/** Stačí na serveru obvyklý příkaz, aby na něm běžela nová verze? */
+const updatable = (S, name) => updates(S, name, updateLine(S, name));
+/** Servery, na kterých by aktualizace neprošla, a jejich oprava. Hráč při ní vychází z notebooku a vrátí se na něj. */
+const sick = (S, names, works = updatable) => names.filter((name) => !works(S, name));
+const cure = (S, names) => (names.length ? mend(standing(S, 'notebook'), names, 'notebook', () => false) : []);
+/** Proč se na server nová verze nedostane. */
+function obstacle(S, names) {
+  const [name] = sick(S, names);
+  if (!name) return null;
+  const host = S.hosts[name];
+  const folder = gameDir(S, name);
+  const app = appOf(host);
+  if (app && !app.svc) return `Hra na ${name} běží ručně, ne jako služba. Drží port, takže se služba nerozběhne. Ukonči ji tam (pkill krypta).`;
+  if (deaf(S, name)) return `Na ${name} má hra v config.ini jinou adresu nebo port, než na které ji load balancer hledá.`;
+  if (!host.git[folder] || !host.fs[`${folder}/.git`]) return `Na ${name} v ${short(folder)} chybí .git, takže tam nejde stáhnout nová verze. Naklonuj projekt znovu.`;
+  if (!(host.fs[`${folder}/krypta-server`]?.m & 0o100)) return `Na ${name} přišel program krypta-server o právo ke spuštění. Vrátí ho chmod +x.`;
+  if (host.units[unitOf(S, name)]?.gone || !unitFile(host, unitOf(S, name))) return `Na ${name} chybí soubor služby. Vezmi si ho z jiného serveru nebo ho napiš znovu.`;
+  return `Na ${name} obvyklá aktualizace neprojde. Zkus ji tam pustit ručně a přečti si, co odpoví.`;
+}
+/** Smyčka přes všechny servery. Když se některé liší, dostanou vlastní. */
+const deployScript = (S) => {
+  const groups = new Map();
+  for (const name of FLEET) groups.set(updateLine(S, name), [...(groups.get(updateLine(S, name)) ?? []), name]);
+  const loop = (line, names) => (names.length === FLEET.length ? `
 for i in {01..10}; do
-  server="vps-$i"
+  server="vps-$i"` : `
+for server in ${names.join(' ')}; do`) + `
   echo "== $server"
-  ssh -o StrictHostKeyChecking=accept-new "$server" '${updateLine(S)}'
+  ssh -o StrictHostKeyChecking=accept-new "$server" '${line}'
 done
 `;
+  return `#!/usr/bin/env bash
+# Nasadí nejnovější verzi hry na všechny servery.
+set -uo pipefail
+${[...groups].map(([line, names]) => loop(line, names)).join('')}`;
+};
+
+const most = (values) => [...new Set(values)].reduce((best, one) => (values.filter((v) => v === one).length > values.filter((v) => v === best).length ? one : best));
+/** Jak vypadá většina serverů: složka hry a jméno služby. Podle ní se playbookem srovnají ostatní. */
+const standard = (S) => ({ folder: most(FLEET.map((name) => gameDir(S, name))), unit: most(FLEET.map((name) => unitOf(S, name))) });
+/** Služby hry s jiným jménem, než má většina. Dokud běží, drží port a ta správná se nerozběhne. */
+const strays = (S) => FLEET.flatMap((name) => Object.entries(S.hosts[name].units)
+  .filter(([unit, { active, enabled }]) => unit !== standard(S).unit && (active || enabled) && /krypta-server|start\.sh/.test(unitFile(S.hosts[name], unit)?.c ?? ''))
+  .map(([unit]) => ({ cmd: `ssh ${name} 'sudo systemctl disable --now ${bare(unit)} && sudo rm ${SYSTEMD}/${unit} && sudo systemctl daemon-reload'`, why: `Na ${name} se služba hry jmenuje jinak než všude jinde. Zruší ji a playbook tam založí tu společnou.` })));
 const inventoryText = `[krypta]
 vps-[01:10]
 
 [krypta:vars]
 ansible_user=deploy
 `;
-const playbookText = (S) => `- name: Krypta Online na všech serverech
+const playbookText = (S) => {
+  const { folder, unit } = standard(S);
+  const edits = FLEET.some((name) => blocked(S, name).edits);
+  const owner = FLEET.some((name) => blocked(S, name).owner);
+  return `- name: Krypta Online na všech serverech
   hosts: krypta
   become: true
 
@@ -687,27 +826,27 @@ const playbookText = (S) => `- name: Krypta Online na všech serverech
     - name: Kód hry v nejnovější verzi
       ansible.builtin.git:
         repo: ${REPO_URL}
-        dest: ${gameDir(S)}
-        version: main${blocked(S).edits ? '\n        force: true' : ''}
-      become: ${blocked(S).owner}
+        dest: ${folder}
+        version: main${edits ? '\n        force: true' : ''}
+      become: ${owner}
       notify: Restartuj hru
 
 ${FLEET.some((name) => deaf(S, name)) ? `    - name: Žádné vlastní nastavení, hra naslouchá na všech adresách
       ansible.builtin.file:
-        path: ${gameDir(S)}/config.ini
+        path: ${folder}/config.ini
         state: absent
       notify: Restartuj hru
 
 ` : ''}    - name: Popis služby
       ansible.builtin.copy:
-        src: ${unitOf(S)}
-        dest: ${SYSTEMD}/${unitOf(S)}
+        src: ${unit}
+        dest: ${SYSTEMD}/${unit}
         mode: "0644"
       notify: Restartuj hru
 
     - name: Služba běží a startuje se serverem
       ansible.builtin.systemd:
-        name: ${bare(unitOf(S))}
+        name: ${bare(unit)}
         state: started
         enabled: true
         daemon_reload: true
@@ -715,10 +854,11 @@ ${FLEET.some((name) => deaf(S, name)) ? `    - name: Žádné vlastní nastaven�
   handlers:
     - name: Restartuj hru
       ansible.builtin.systemd:
-        name: ${bare(unitOf(S))}
+        name: ${bare(unit)}
         state: restarted
         daemon_reload: true
 `;
+};
 
 const RUN_SITE = 'ansible-playbook -i inventory.ini site.yml';
 function makeAnsible(S) {
@@ -726,6 +866,12 @@ function makeAnsible(S) {
   if (!fs[ANSIBLE]) return [{ cmd: 'mkdir -p ~/ansible', why: 'Všechno kolem Ansiblu na jednom místě.' }];
   if (subtree(fs, ANSIBLE).every((path) => fs[path].o === 'dev' && fs[path].m & 0o200) && fs[ANSIBLE].m & 0o100) return [];
   return [{ cmd: 'sudo chown -R dev ~/ansible && chmod -R 755 ~/ansible', why: 'Do složky teď nesmíš psát, nejspíš vznikla přes sudo. Tohle ji vrátí tobě.' }];
+}
+/** Poradí si s tímhle serverem playbook sám? Neumí ukončit ručně spuštěnou hru, vrátit složce .git ani znovu zapnout službu se starým cílem. */
+const manageable = (S, name) => updatable(S, name) && !wrongTarget(S, name);
+function lame(S) {
+  const names = FLEET.filter((name) => wrongTarget(S, name));
+  return names.length ? `Na ${list(names)} je služba zapnutá podle starého popisu a po startu serveru se nepustí. Ansible vidí, že zapnutá je, a nechá ji být. Pomůže tam sudo systemctl reenable ${bare(unitOf(S, names[0]))}.` : null;
 }
 const makeInventory = (S) => (textAt(S.hosts.notebook.fs, `${ANSIBLE}/inventory.ini`) === inventoryText ? [] : [{ edit: `${ANSIBLE}/inventory.ini`, text: inventoryText, cmd: 'nano ~/ansible/inventory.ini', why: 'Skupina krypta a v ní deset serverů.' }]);
 
@@ -735,16 +881,21 @@ const fetch = (S, name, path, to, why) => (readable(S.hosts[name].fs, path, 'dep
 
 /** Celý playbook od nuly. Vzor služby si vezme ze serveru, na kterém opravdu funguje. */
 function writePlaybook(S) {
-  const unit = unitOf(S);
-  const pattern = FLEET.find((name) => S.hosts[name].fs[`${SYSTEMD}/${unit}`] && survives(S, 'crash', name) && survives(S, 'reboot', name));
+  const { folder, unit } = standard(S);
+  const pattern = FLEET.find((name) => S.hosts[name].fs[`${SYSTEMD}/${unit}`] && gameDir(S, name) === folder && survives(S, 'crash', name) && survives(S, 'reboot', name));
+  const usual = FLEET.find((name) => gameDir(S, name) === folder);
   return [
     ...go(S, 'notebook'),
+    ...restoreAliases(S),
+    ...cure(S, sick(S, FLEET, manageable)),
+    ...strays(S),
     ...makeAnsible(S),
     pattern ? fetch(S, pattern, `${SYSTEMD}/${unit}`, `~/ansible/${unit}`, 'Vezme si fungující soubor služby jako vzor pro všechny.')
-      : { edit: `${ANSIBLE}/${unit}`, text: unitText(S, true), cmd: `nano ~/ansible/${unit}`, why: 'Vzorový popis služby pro všechny servery.' },
+      : { edit: `${ANSIBLE}/${unit}`, text: unitText(S, true, usual), cmd: `nano ~/ansible/${unit}`, why: 'Vzorový popis služby pro všechny servery.' },
     { edit: `${ANSIBLE}/site.yml`, text: playbookText(S), cmd: 'nano ~/ansible/site.yml', why: 'Úlohy popisují stav a handler restartuje jen tam, kde se něco změnilo.' },
     ...makeInventory(S),
     { cmd: 'cd ~/ansible', why: 'Playbook hledá soubory vedle sebe.' },
+    ...(stale(S).length ? [{ cmd: `ansible ${stale(S).join(',')} -i inventory.ini -b -m systemd -a "name=${bare(unit)} state=restarted"`, why: 'Tady už nová verze leží, ale běží stará. Playbook by na kódu nic nezměnil, takže by službu nerestartoval.' }] : []),
     { cmd: RUN_SITE, why: 'Pustí ho na všech deset. Žluté changed znamená, že něco opravil.' },
   ];
 }
@@ -816,8 +967,10 @@ const m4 = {
       check: (S) => current(S).length >= 3,
       nudge(S) {
         if (remoteVersion(S) === '1.0') return 'Ve společném repozitáři je zase verze 1.0, takže servery nemají co stáhnout. Vydej znovu 1.1.';
-        const waiting = gameHosts(S).filter((h) => appOf(h) && textAt(h.fs, `${appOf(h).cwd}/VERSION`)?.trim() !== appOf(h).ver);
-        if (waiting.length) return `Na ${list(waiting.map((h) => h.name))} je nová verze stažená, ale běží stará. Program v paměti se sám nevymění, restartuj službu.`;
+        const waiting = stale(S);
+        const stuck = obstacle(S, waiting);
+        if (stuck) return stuck;
+        if (waiting.length) return `Na ${list(waiting)} je nová verze stažená, ale běží stará. Program v paměti se sám nevymění, restartuj službu.`;
         return current(S).length ? `Hotovo ${current(S).length} ze 3.` : null;
       },
       hints: [
@@ -826,13 +979,19 @@ const m4 = {
         'Novou verzi stáhne git pull, program vymění systemctl restart.',
         'ssh umí příkaz jen pustit a hned se vrátit: `ssh vps-01 \'příkazy\'`. Pozor na apostrofy, bez nich by se část za && spustila u tebe.',
       ],
-      solution: (S) => [
-        ...(remoteVersion(S) === '1.0' ? releaseSteps(S) : go(S, 'notebook')),
-        ...FLEET.filter((name) => !current(S).includes(S.hosts[name])).slice(0, Math.max(0, 3 - current(S).length)).flatMap((name) => [
-          { cmd: `ssh ${name} '${updateLine(S)}'`, why: `Aktualizuje ${name}.` },
-          ...(S.hosts[name].known ? [] : [{ say: 'yes', why: 'Nový server, neznámý otisk klíče.' }]),
-        ]),
-      ],
+      solution(S) {
+        const next = FLEET.filter((name) => !current(S).includes(S.hosts[name])).slice(0, Math.max(0, 3 - current(S).length));
+        const ill = sick(S, next);
+        return [
+          ...(remoteVersion(S) === '1.0' ? releaseSteps(S) : go(S, 'notebook')),
+          ...restoreAliases(S),
+          ...cure(S, ill),
+          ...next.flatMap((name) => [
+            { cmd: `ssh ${name} '${updateLine(S, name)}'`, why: `Aktualizuje ${name}.` },
+            ...(S.hosts[name].known || ill.includes(name) ? [] : [{ say: 'yes', why: 'Nový server, neznámý otisk klíče.' }]),
+          ]),
+        ];
+      },
       learned: 'Tři hotové, sedm zbývá. Příště to bude dvacet. Téhle opakované ruční práci se říká toil a dobré týmy ji cíleně hubí.',
     },
     {
@@ -844,6 +1003,8 @@ const m4 = {
         const unknown = gameHosts(S).filter((h) => !h.known);
         if (!node) return null;
         if (unknown.length && !/StrictHostKeyChecking/.test(node.c)) return `Skript se nemá koho zeptat na otisk klíče u ${list(unknown.map((h) => h.name))}. Přidej ssh volbu -o StrictHostKeyChecking=accept-new.`;
+        const stuck = obstacle(S, FLEET);
+        if (stuck) return stuck;
         return outdated(S).length ? `Stará verze pořád běží na: ${list(outdated(S))}.` : 'Všude je nová verze. Pusť skript jednou celý, ať vidíš, že to zvládne sám.';
       },
       hints: [
@@ -854,6 +1015,8 @@ const m4 = {
       ],
       solution: (S) => [
         ...go(S, 'notebook'),
+        ...restoreAliases(S),
+        ...cure(S, sick(S, FLEET)),
         { edit: '/home/dev/deploy.sh', text: deployScript(S), cmd: 'nano ~/deploy.sh', why: 'Smyčka přes deset serverů, na každém stejné tři příkazy.' },
         { cmd: 'chmod +x ~/deploy.sh', why: 'Dá skriptu právo ke spuštění.' },
         { cmd: '~/deploy.sh', why: 'A jede to samo.' },
@@ -880,6 +1043,7 @@ const m4 = {
       ],
       solution: (S) => [
         ...go(S, 'notebook'),
+        ...restoreAliases(S),
         ...makeAnsible(S),
         ...makeInventory(S),
         { cmd: 'ansible all -i ~/ansible/inventory.ini -m ping', why: 'Zkusí se přihlásit na každý z nich.' },
@@ -892,8 +1056,11 @@ const m4 = {
       check: described,
       nudge(S) {
         if (!S.facts.playbook) return null;
+        const stuck = lame(S) ?? obstacle(S, FLEET);
+        if (stuck) return stuck;
         if (!S.facts.playbook.ok) return 'Poslední běh skončil chybou. Řádky fatal ve výpisu říkají, který server a proč.';
         if (!fullRun(S)) return `Playbook prošel jen na ${S.facts.playbook.hosts.length} z 10 serverů.`;
+        if (stale(S).length) return `Na ${list(stale(S))} nová verze leží, ale běží stará. Některý z předchozích běhů skončil chybou dřív, než došlo na handler, a teď už se kód nemění. Restartuj je jednou naráz: ansible ${stale(S).join(',')} -i inventory.ini -b -m systemd -a "name=${bare(standard(S).unit)} state=restarted".`;
         if (outdated(S).length) return `Hotovo bez chyb, ale stará verze běží na: ${list(outdated(S))}. Když se změní kód, musí se restartovat služba (notify a handler).`;
         if (fragile(S).length) return `Pád nebo restart pořád neustojí: ${list(fragile(S))}. Playbook musí hlídat i soubor služby a enabled.`;
         return healing(S) ? null : 'Servery teď v pořádku jsou, ale playbook je tak neudrží. Musí umět nasadit novou verzi, vrátit soubor služby a zapnout ji, i když je zase někdo rukou rozbije.';
@@ -917,6 +1084,8 @@ const m4 = {
       check: (S) => described(S) && S.facts.playbook.repeated && isQuiet(S.facts.playbook),
       nudge(S) {
         const { playbook } = S.facts;
+        const stuck = lame(S) ?? obstacle(S, FLEET);
+        if (stuck) return stuck;
         if (playbook?.repeated === false && S.facts.ran?.length > 1) return `${base(playbook.path)} běžel poprvé. Pusť znovu ten samý playbook, který servery popisuje.`;
         if (fullRun(S) && !healing(S)) return `${base(playbook.path)} servery nepopisuje. Pusť znovu ten, kterým jsi je v minulém kroku srovnal.`;
         if (playbook?.touched && !playbook.changed) return 'Playbook hlásí changed=0, ale servery při tom změnil nebo restartoval. changed_when: false změnu jen schová, úloha má popisovat stav.';
@@ -932,7 +1101,7 @@ const m4 = {
         const { site } = S.facts;
         const works = site && heals(S, site) && settles(S, site);
         return [
-          ...(works ? [...go(S, 'notebook'), ...makeAnsible(S), { cmd: `cd ${short(site.cwd)}`, why: 'Tam, odkud jsi ho pouštěl.' }] : writePlaybook(S)),
+          ...(works ? [...go(S, 'notebook'), ...restoreAliases(S), ...cure(S, sick(S, FLEET, manageable)), ...makeAnsible(S), { cmd: `cd ${short(site.cwd)}`, why: 'Tam, odkud jsi ho pouštěl.' }] : writePlaybook(S)),
           { cmd: works ? lineOf(site.cmd) : RUN_SITE, why: 'changed=0 na všech deseti.' },
         ];
       },
@@ -953,7 +1122,7 @@ const m4 = {
 // ---------------------------------------------------------------- boss
 
 const EATEN = 'vps-03';
-const rotateText = (S, name) => `${gameDir(S, name)}/logs/*.log {
+const rotateText = (S, names) => `${[...new Set(names.map((name) => `${gameDir(S, name)}/logs/*.log`))].join('\n')} {
     su deploy deploy
     daily
     rotate 7
@@ -1017,7 +1186,7 @@ const boss = {
       solution(S) {
         const { inventory, prepare } = ansibleFrom(S);
         return [
-          ...go(S, 'notebook'), ...prepare,
+          ...go(S, 'notebook'), ...restoreAliases(S), ...prepare,
           { cmd: `${lineOf(['ansible', 'all', ...inventory])} -a "df -h /"`, why: 'Zeptá se všech deseti na volné místo.' },
           ...go(standing(S, 'notebook'), EATEN), { cmd: 'df -h', why: 'Tady je to vidět: 100 %.' },
         ];
@@ -1053,14 +1222,20 @@ const boss = {
         'Otevřený log je lepší vyprázdnit než smazat. Umí to truncate.',
         '`truncate -s 0 server.log` nastaví velikost na nulu a hra píše do stejného souboru dál. Když už jsi ho smazal, pomůže restart služby.',
       ],
-      solution: (S) => [
-        ...go(S, EATEN),
-        ...takeOver(S, EATEN),
-        ...openUp(S, EATEN),
-        ...bigLogs(S).map((path) => ({ cmd: `sudo truncate -s 0 ${short(path)}`, why: 'Vyprázdní log a nesmaže ho.' })),
-        ...(S.hosts[EATEN].leaked || !serves(S.hosts[EATEN]) && (!appOf(S.hosts[EATEN]) || !bigLogs(S).length) ? [{ cmd: `sudo systemctl restart ${bare(unitOf(S, EATEN))}`, why: 'Pustí hru znovu. Zavře tím i smazaný soubor a místo po něm se uvolní.' }] : []),
-        { cmd: 'df -h', why: 'Kontrola, že se místo opravdu vrátilo.' },
-      ],
+      solution(S) {
+        const empty = bigLogs(S).map((path) => ({ cmd: `sudo truncate -s 0 ${short(path)}`, why: 'Vyprázdní log a nesmaže ho.' }));
+        return [
+          ...go(S, EATEN),
+          ...empty,
+          ...(rescued(trial(S, EATEN, empty.map(({ cmd }) => cmd).join('; '))) ? [] : [
+            ...stopManual(S, EATEN),
+            ...takeOver(S, EATEN),
+            ...openUp(S, EATEN),
+            { cmd: `sudo systemctl restart ${bare(unitOf(S, EATEN))}`, why: 'Pustí hru znovu. Zavře tím i smazaný soubor a místo po něm se uvolní.' },
+          ]),
+          { cmd: 'df -h', why: 'Kontrola, že se místo opravdu vrátilo.' },
+        ];
+      },
       learned: 'Smazaný soubor, který má program otevřený, zabírá místo dál. Proto se živé logy vyprazdňují, ne mažou.',
     },
     {
@@ -1089,7 +1264,7 @@ const boss = {
       ],
       solution: (S) => [
         ...go(S, EATEN),
-        { edit: `${LOG_ROTATE}/krypta`, text: rotateText(S, EATEN), cmd: `sudo nano ${LOG_ROTATE}/krypta`, why: 'Pravidlo pro všechny logy hry.' },
+        { edit: `${LOG_ROTATE}/krypta`, text: rotateText(S, [EATEN]), cmd: `sudo nano ${LOG_ROTATE}/krypta`, why: 'Pravidlo pro všechny logy hry.' },
         ...(rightRule(S.hosts[EATEN].fs[`${LOG_ROTATE}/krypta`]) ? [] : [{ cmd: `sudo chown root ${LOG_ROTATE}/krypta && sudo chmod 644 ${LOG_ROTATE}/krypta`, why: 'Cizí nebo všem otevřené pravidlo logrotate přeskočí.' }]),
         { cmd: `sudo logrotate -d ${LOG_ROTATE}/krypta`, why: 'Zkouška nanečisto odhalí překlepy.' },
       ],
@@ -1102,6 +1277,8 @@ const boss = {
       nudge(S) {
         if (trouble(S)) return trouble(S);
         const left = gameHosts(S).filter((h) => !logProtected(S, h)).map((h) => h.name);
+        const elsewhere = left.filter((name) => gameDir(S, name) !== gameDir(S, EATEN));
+        if (elsewhere.length && left.length < 9) return `Na ${list(elsewhere)} leží hra v jiné složce (${short(gameDir(S, elsewhere[0]))}), takže tam pravidlo míří vedle. Jedno pravidlo může mít cest víc.`;
         return left.length < 9 ? `Pravidlo ještě chybí na: ${list(left)}.` : null;
       },
       hints: [
@@ -1115,9 +1292,11 @@ const boss = {
         const dead = gameHosts(S).filter((h) => !appOf(h)).map((h) => h.name);
         const name = protectingRule(S, S.hosts[EATEN]);
         const rule = `${LOG_ROTATE}/${name}`;
+        const same = FLEET.every((one) => gameDir(S, one) === gameDir(S, EATEN));
         return [
-          ...go(S, 'notebook'), ...prepare,
-          name ? fetch(S, EATEN, rule, 'krypta.logrotate', 'Hotové pravidlo jako vzor.') : { edit: `${cwd}/krypta.logrotate`, text: rotateText(S, EATEN), cmd: 'nano krypta.logrotate', why: `Vzorové pravidlo. To na ${EATEN} už neplatí.` },
+          ...go(S, 'notebook'), ...restoreAliases(S), ...prepare,
+          name && same ? fetch(S, EATEN, rule, 'krypta.logrotate', 'Hotové pravidlo jako vzor.')
+            : { edit: `${cwd}/krypta.logrotate`, text: rotateText(S, FLEET), cmd: 'nano krypta.logrotate', why: same ? `Vzorové pravidlo. To na ${EATEN} už neplatí.` : 'Hra neleží všude ve stejné složce, tak pravidlo vyjmenuje všechny.' },
           { edit: `${cwd}/logy.yml`, text: `- name: Logy hry se samy otáčejí
   hosts: all
   become: true

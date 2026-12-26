@@ -17,15 +17,28 @@ export class Exit extends Error {
   }
 }
 
+/** `break` a `continue`: přeskočí zbytek smyčky, `levels` říká, kolika najednou. */
+export class Jump extends Error {
+  constructor(kind, levels) {
+    super(kind);
+    Object.assign(this, { kind, levels });
+  }
+}
+
+/** Proměnné, které vidí i spuštěné programy a skripty. Ostatní jsou jen pro tenhle shell, dokud je hráč neexportuje. */
+export const EXPORTED = ['HOME', 'USER', 'SHELL', 'PATH'];
+
 /** Nový kontext na stroji. `emit(druh, text)` dostává výstup: "out" nebo "err". */
-export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, via = 'ssh', sid = 0, budget }) {
+export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, exported = [], via = 'ssh', sid = 0, stdin = null, muted = false, budget }) {
   const home = user === 'root' ? '/root' : `/home/${user}`;
   return {
     S, host, user, login: user, home,
     cwd: cwd ?? home,
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
-    emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin: null, mode: null,
-    options: {},
+    exported: new Set([...EXPORTED, ...exported]),
+    emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin, mode: null,
+    // Smyčky, ve kterých příkaz běží. `toFile`: výstup jde do souboru nebo do roury. `muted`: výstup nikdo neuvidí.
+    loops: 0, toFile: false, muted, options: {},
     // Společné pro celý řádek hráče: limity, skripty, které z něj na notebooku běžely, a servery, na které sáhl.
     budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0, scripts: [], reached: [] },
     get H() { return S.hosts[this.host]; },
@@ -63,6 +76,9 @@ function nested(ctx, work) {
   }
 }
 
+/** Proměnné, které dostane spuštěný skript. */
+export const environment = (ctx) => Object.fromEntries(Object.entries(ctx.env).filter(([name]) => ctx.exported.has(name)));
+
 /** Odvozený kontext: sdílí stroj i stav, ale přepsané vlastnosti se nevrací zpátky. */
 export function derive(ctx, changes) {
   const made = Object.create(Object.getPrototypeOf(ctx), Object.getOwnPropertyDescriptors(ctx));
@@ -97,7 +113,7 @@ function braces(text) {
 function capture(ctx, text) {
   let out = '';
   const inner = derive(ctx, {
-    tty: false,
+    tty: false, toFile: true, loops: 0,
     emit: (kind, value) => (kind === 'out' ? (out += value) : ctx.emit(kind, value)),
     env: { __proto__: null, ...ctx.env },
   });
@@ -155,9 +171,8 @@ function glob(ctx, pattern) {
   const folder = slash < 0 ? '' : pattern.slice(0, slash + 1);
   if (/[*?]/.test(folder)) return [pattern];
   const last = pattern.slice(slash + 1);
-  const test = new RegExp(`^${last.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
   const names = vfs.children(ctx.fs, ctx.path(folder || '.'))
-    .filter((name) => test.test(name) && (last.startsWith('.') || !name.startsWith('.')));
+    .filter((name) => vfs.matches(last, name) && (last.startsWith('.') || !name.startsWith('.')));
   return names.length ? names.map((name) => folder + name) : [pattern];
 }
 
@@ -179,7 +194,19 @@ function expandWord(ctx, parts) {
     };
     variant.forEach((part, index) => {
       if (part.q === "'") current = (current ?? '') + part.s;
-      else if (part.q === '"') current = (current ?? '') + variables(ctx, part.s);
+      else if (part.q === '"') {
+        // "$@" je každý argument zvlášť, i s mezerami. Bez argumentů nezbude ani prázdné slovo.
+        const around = part.s.includes('$(') ? [part.s] : part.s.split(/\$(?:@|\{@\})/);
+        around.forEach((text, n) => {
+          if (n) {
+            ctx.args.forEach((arg, order) => {
+              if (order) push();
+              current = (current ?? '') + arg;
+            });
+          }
+          if (text || around.length === 1) current = (current ?? '') + variables(ctx, text);
+        });
+      }
       else {
         let text = part.s;
         if (index === 0 && (text === '~' || text.startsWith('~/'))) text = ctx.home + text.slice(1);
@@ -232,7 +259,7 @@ export function runText(ctx, text) {
 }
 
 export function runScript(ctx, text, name, args = [], options = {}) {
-  const inner = derive(ctx, { name, args, scripted: true, mode: null, env: { __proto__: null, ...ctx.env }, options: { ...options } });
+  const inner = derive(ctx, { name, args, scripted: true, mode: null, loops: 0, env: { __proto__: null, ...environment(ctx) }, exported: new Set(ctx.exported), options: { ...options } });
   const code = runText(inner, text);
   if (inner.mode) ctx.mode = inner.mode;
   return code;
@@ -247,8 +274,9 @@ function runList(ctx, items, guarded = false) {
       code = runPipeline(ctx, node, op === '&', guarded || op === '&&' || op === '||');
       ctx.last = code;
       if (ctx.mode) return code; // otevřený editor, dotaz nebo program na popředí: zbytek řádku se už nespustí
-      // set -e: konec při chybě, kromě příkazů v podmínce a před && a ||.
-      if (code && ctx.options.e && !guarded && op !== '&&' && op !== '||' && !node.negate) throw new Exit(code);
+      // set -e: konec při chybě, kromě příkazů v podmínce a před && a ||. Smyčka a podmínka vrací jen chybu, kterou už uvnitř nic neřešilo.
+      const block = node.commands.length === 1 && node.commands[0].type !== 'simple';
+      if (code && ctx.options.e && !guarded && op !== '&&' && op !== '||' && !node.negate && !block) throw new Exit(code);
     }
     // Přeskočený příkaz kód nemění, takže `a && b || c` spustí c po chybě v a i v b.
     skip = (op === '&&' && code !== 0) || (op === '||' && code === 0);
@@ -264,10 +292,16 @@ function runPipeline(ctx, { commands, negate }, background, guarded) {
     const lastOne = index === commands.length - 1;
     let piped = '';
     const inner = commands.length === 1 ? ctx : derive(ctx, {
-      stdin, tty: false,
+      stdin, tty: false, toFile: !lastOne || ctx.toFile,
       emit: lastOne ? ctx.emit : (kind, value) => (kind === 'out' ? (piped += value) : ctx.emit(kind, value)),
     });
-    code = runCommand(inner, command, background, guarded);
+    try {
+      code = runCommand(inner, command, background, guarded);
+    } catch (error) {
+      // Každá část roury běží ve vlastním shellu, takže exit ukončí jen ji.
+      if (!(error instanceof Exit) || commands.length === 1) throw error;
+      code = error.code;
+    }
     if (code) failed = code;
     stdin = piped;
   });
@@ -278,24 +312,39 @@ function runPipeline(ctx, { commands, negate }, background, guarded) {
 
 function runCommand(ctx, node, background, guarded) {
   if ((ctx.budget.left -= 1) < 0) stop(ctx);
-  if (node.type === 'for') {
-    const { scripted } = ctx;
-    let code = 0;
-    ctx.scripted = true;
-    for (const value of node.words.flatMap((parts) => expandWord(ctx, parts))) {
-      ctx.env[node.name] = value;
-      code = runList(ctx, node.body, guarded);
-      if (ctx.mode) break;
-    }
-    ctx.scripted = scripted;
-    return code;
-  }
+  if (node.type === 'for') return redirected(ctx, node.redirects, (run) => loop(run, node, guarded));
   if (node.type === 'if') {
-    if (runList(ctx, node.test, true) === 0) return runList(ctx, node.yes, guarded);
-    return node.no ? runList(ctx, node.no, guarded) : 0;
+    return redirected(ctx, node.redirects, (run) => {
+      if (runList(run, node.test, true) === 0) return runList(run, node.yes, guarded);
+      return node.no ? runList(run, node.no, guarded) : 0;
+    });
   }
   const code = runSimple(ctx, node, background);
   syncZone(ctx.S, (text) => ctx.err(text));
+  return code;
+}
+
+function loop(ctx, node, guarded) {
+  const { scripted } = ctx;
+  let code = 0;
+  ctx.scripted = true;
+  ctx.loops += 1;
+  try {
+    for (const value of node.words.flatMap((parts) => expandWord(ctx, parts))) {
+      ctx.env[node.name] = value;
+      try {
+        code = runList(ctx, node.body, guarded);
+      } catch (error) {
+        if (!(error instanceof Jump)) throw error;
+        code = 0;
+        if (error.levels > 1 && ctx.loops > 1) throw new Jump(error.kind, error.levels - 1);
+        if (error.kind === 'break') break;
+      }
+      if (ctx.mode) break;
+    }
+  } finally {
+    Object.assign(ctx, { scripted, loops: ctx.loops - 1 });
+  }
   return code;
 }
 
@@ -305,62 +354,73 @@ function runSimple(ctx, node, background) {
     for (const { name, parts } of node.assigns) ctx.env[name] = expandSingle(ctx, parts);
     if (!node.redirects.length) return node.assigns.some(({ parts }) => parts.some((p) => p.s.includes('$('))) ? ctx.last : 0;
   }
-  let run = ctx;
+  return redirected(ctx, node.redirects, (outer) => {
+    if (ctx.options.x) ctx.err(`+ ${words.join(' ')}\n`);
+    if (!words.length) return 0;
+    if (!node.assigns.length) return execute(outer, words, background);
+    // Přiřazení před příkazem platí jen pro něj a on ho dostane do prostředí.
+    const own = Object.fromEntries(node.assigns.map(({ name, parts }) => [name, expandSingle(ctx, parts)]));
+    const run = derive(outer, { env: { __proto__: null, ...ctx.env, ...own }, exported: new Set([...ctx.exported, ...Object.keys(own)]) });
+    const code = execute(run, words, background);
+    if (run.mode) outer.mode = run.mode;
+    outer.cwd = run.cwd;
+    return code;
+  });
+}
+
+/** Provede `work` s přesměrovaným vstupem a výstupem. Co se nasbíralo, zapíše, i když práce skončí předčasně. */
+function redirected(ctx, redirects, work) {
+  if (!redirects.length) return work(ctx);
+  const run = derive(ctx, {});
   const files = { out: null, err: null };
   const collected = { out: '', err: '' };
-  if (node.redirects.length || node.assigns.length) {
-    run = derive(ctx, {});
-    if (node.assigns.length && words.length) {
-      run.env = { __proto__: null, ...ctx.env };
-      for (const { name, parts } of node.assigns) run.env[name] = expandSingle(ctx, parts);
-    }
-    try {
-      for (const { op, parts } of node.redirects) openRedirect(ctx, run, files, op, parts && ctx.path(expandSingle(ctx, parts)));
-    } catch (error) {
-      if (!(error instanceof vfs.FsError)) throw error;
-      ctx.err(`bash: ${error.target}: ${error.message}\n`);
-      return 1;
-    }
-    run.emit = (kind, value) => {
-      const file = files[kind];
-      if (!file) ctx.emit(kind, value);
-      else if (file === 'terminal') ctx.emit('out', value);
-      else if (file.path !== '/dev/null') collected[file.key] += value;
-    };
+  try {
+    for (const { op, parts } of redirects) openRedirect(ctx, run, files, op, parts && ctx.path(expandSingle(ctx, parts)));
+  } catch (error) {
+    if (!(error instanceof vfs.FsError)) throw error;
+    ctx.err(`bash: ${error.target}: ${error.message}\n`);
+    return 1;
   }
-  if (ctx.options.x) ctx.err(`+ ${words.join(' ')}\n`);
-  let code = words.length ? execute(run, words, background) : 0;
-  for (const key of ['out', 'err']) {
-    const file = files[key];
-    if (file?.path && file.key === key && file.path !== '/dev/null') {
+  run.emit = (kind, value) => {
+    const file = files[kind];
+    if (!file) ctx.emit(kind, value);
+    else if (file.stream) ctx.emit(file.stream, value);
+    else collected[file.key] += value;
+  };
+  if (files.out?.path) Object.assign(run, { toFile: true, muted: files.out.path === '/dev/null' });
+  let code;
+  let refused = false;
+  try {
+    code = work(run);
+  } finally {
+    if (run.mode) ctx.mode = run.mode;
+    ctx.cwd = run.cwd;
+    for (const key of ['out', 'err']) {
+      const file = files[key];
+      if (!file?.path || file.key !== key) continue;
       try {
         vfs.write(ctx.fs, file.path, collected[key], ctx.user, { append: true });
       } catch (error) {
         if (!(error instanceof vfs.FsError)) throw error;
         ctx.err(`bash: ${file.path}: ${error.message}\n`);
-        code = 1;
+        refused = true;
       }
     }
   }
-  if (run !== ctx) {
-    if (run.mode) ctx.mode = run.mode;
-    ctx.cwd = run.cwd;
-  }
-  return code;
+  return refused ? 1 : code;
 }
 
 function openRedirect(ctx, run, files, op, path) {
-  if (op === '2>&1') {
-    files.err = files.out ?? 'terminal';
-    return;
-  }
+  if (op === '2>&1') files.err = files.out ?? { stream: 'out' };
+  if (op.endsWith('>&2')) files.out = files.err ?? { stream: 'err' };
+  if (!path) return;
   try {
     if (op === '<') {
       run.stdin = ctx.read(path);
       return;
     }
     // Soubor vznikne nebo se vyprázdní hned, ještě než příkaz poběží.
-    if (path !== '/dev/null') vfs.write(ctx.fs, path, '', ctx.user, { append: op.includes('>>') });
+    vfs.write(ctx.fs, path, '', ctx.user, { append: op.includes('>>') });
   } catch (error) {
     if (error instanceof vfs.FsError) error.target = path;
     throw error;
@@ -433,7 +493,7 @@ export function look(ctx, text) {
 export function runFile(ctx, name, args, options = {}, flags = []) {
   const path = ctx.path(name);
   const { scripts, reached } = ctx.budget;
-  const script = { cwd: ctx.cwd, cmd: ['bash', ...flags, path, ...args], env: { ...ctx.env } };
+  const script = { cwd: ctx.cwd, cmd: ['bash', ...flags, path, ...args], env: environment(ctx) };
   const before = reached.length;
   const code = runScript(ctx, vfs.read(ctx.fs, path, ctx.user), name, args, options);
   if (ctx.host === 'notebook') scripts.push({ ...script, hosts: new Set(reached.slice(before)) });

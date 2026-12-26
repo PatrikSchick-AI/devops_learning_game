@@ -24,6 +24,30 @@ export function resolve(cwd, path, home = '/') {
   return `/${out.join('/')}`;
 }
 
+/**
+ * Sedí text na vzor s hvězdičkami a otazníky? Regulární výraz by se u vzoru s mnoha hvězdičkami zasekl,
+ * tohle se vrací vždycky jen k poslední z nich.
+ */
+export function matches(pattern, text) {
+  let [p, t, star, mark] = [0, 0, -1, 0];
+  while (t < text.length) {
+    if (pattern[p] === '*') {
+      star = p;
+      p += 1;
+      mark = t;
+    } else if (pattern[p] === '?' || pattern[p] === text[t]) {
+      p += 1;
+      t += 1;
+    } else if (star >= 0) {
+      p = star + 1;
+      mark += 1;
+      t = mark;
+    } else return false;
+  }
+  while (pattern[p] === '*') p += 1;
+  return p === pattern.length;
+}
+
 export const base = (path) => path.slice(path.lastIndexOf('/') + 1);
 export const parent = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
 const prefix = (path) => (path === '/' ? '/' : `${path}/`);
@@ -47,8 +71,12 @@ export function can(node, user, bit) {
 export const sizeOf = (node) =>
   node.t === 'd' ? 4096 : node.size ?? new TextEncoder().encode(node.c).length;
 
+/** Zahodí všechno, co se do něj zapíše, a čte se jako prázdný. Na disku nic neleží, takže ho nejde ani přepsat. */
+const NOWHERE = '/dev/null';
+
 /** Uzel na cestě. K souboru se uživatel dostane, jen když smí projít každou nadřazenou složkou. */
 export function at(fs, path, user) {
+  if (path === NOWHERE) return file('', 'root', 0o666);
   for (let up = path; up !== '/';) {
     up = parent(up);
     if (fs[up]?.t === 'd' && !can(fs[up], user, 1)) throw new FsError('Permission denied');
@@ -96,6 +124,7 @@ export function readable(fs, path, user) {
 /** Zápis hráče. Značka `mine` pozná jeho soubory pro inventář. */
 export function write(fs, path, content, user, { append = false, mode = 0o644 } = {}) {
   const node = at(fs, path, user);
+  if (path === NOWHERE) return node;
   if (node?.t === 'd') throw new FsError('Is a directory');
   if (content.length + (append && node ? node.c.length : 0) > TEXT_LIMIT) throw new FsError('File too large');
   if (!node) {
@@ -106,6 +135,7 @@ export function write(fs, path, content, user, { append = false, mode = 0o644 } 
   if (!can(node, user, 2)) throw new FsError('Permission denied');
   node.mine = true;
   node.c = append ? node.c + content : content;
+  if (!append) delete node.bin; // z přepsaného programu je obyčejný text
   // Soubor s předstíranou velikostí (log): přepsání ho vyprázdní, přidání řádku na ní nic nezmění.
   if (!append && node.size !== undefined) node.size = content.length;
   return node;
@@ -132,20 +162,37 @@ export function remove(fs, path, user) {
   for (const key of keys) delete fs[key];
 }
 
-export function copy(fs, from, to, user, targetFs = fs) {
+/**
+ * Kopie jednoho souboru. Nový dostane práva předlohy, přepsanému zůstanou jeho vlastní.
+ * `keep` je cp -p a cp -a: práva předlohy platí vždycky a pod rootem i vlastník.
+ */
+export function copyFile(node, targetFs, target, user, keep = false) {
+  const fresh = !targetFs[target];
+  const made = write(targetFs, target, node.c, user);
+  if (fresh || keep) made.m = node.m;
+  if (keep && user === 'root') made.o = node.o;
+  if (node.bin) made.bin = node.bin;
+}
+
+export function copy(fs, from, to, user, keep = false) {
+  if (from === NOWHERE) return void write(fs, to, '', user);
+  const folders = [];
   for (const key of subtree(fs, from)) {
     const node = fs[key];
     const target = to + key.slice(from.length);
-    if (node.t === 'd') {
-      if (!can(node, user, 4)) throw new FsError('Permission denied');
-      if (!targetFs[target]) mkdir(targetFs, target, user);
-      else if (targetFs[target].t !== 'd') throw new FsError('cannot overwrite non-directory with directory');
-    } else {
-      const made = write(targetFs, target, read(fs, key, user), user);
-      made.m = node.m;
-      if (node.bin) made.bin = node.bin;
+    if (node.t === 'f') {
+      read(fs, key, user);
+      copyFile(node, fs, target, user, keep);
+      continue;
     }
+    if (!can(node, user, 4)) throw new FsError('Permission denied');
+    if (!fs[target]) {
+      mkdir(fs, target, user);
+      folders.push([node, target]);
+    } else if (fs[target].t !== 'd') throw new FsError('cannot overwrite non-directory with directory');
   }
+  // Práva složek až nakonec, do zavřené by se nedalo nic zkopírovat.
+  for (const [node, target] of folders) Object.assign(fs[target], { m: node.m }, keep && user === 'root' ? { o: node.o } : {});
 }
 
 export function move(fs, from, to, user) {
@@ -172,8 +219,8 @@ export function modeText(node) {
 /** Složky, bez kterých by se simulovaný stroj rozpadl. Mazat ani přesouvat je nejde ani se sudo. */
 export const essential = (path) => path === '/' || parent(path) === '/' || parent(path) === '/home';
 
-/** Práva po `chmod výraz`, nebo null, když výraz nedává smysl. */
-export function chmodMode(mode, text) {
+/** Práva po `chmod výraz`, nebo null, když výraz nedává smysl. Velké X spouštění přidá jen složce a tomu, co už spustit jde. */
+export function chmodMode(mode, text, folder = false) {
   if (/^[0-7]{3,4}$/.test(text)) return parseInt(text.slice(-3), 8);
   let result = mode;
   for (const clause of text.split(',')) {
@@ -183,7 +230,7 @@ export function chmodMode(mode, text) {
     let bits = 0;
     if (match[3].includes('r')) bits |= 4;
     if (match[3].includes('w')) bits |= 2;
-    if (/x/i.test(match[3])) bits |= 1;
+    if (match[3].includes('x') || (match[3].includes('X') && (folder || mode & 0o111))) bits |= 1;
     for (const [letter, shift] of [['u', 6], ['g', 3], ['o', 0]]) {
       if (!who.includes(letter)) continue;
       if (match[2] === '+') result |= bits << shift;

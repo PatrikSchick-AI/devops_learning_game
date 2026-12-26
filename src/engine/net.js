@@ -1,18 +1,18 @@
 // Síť: ssh, scp, curl, ping, dig, ip, ss a zónový soubor DNS.
 import * as vfs from './fs.js';
 import { Exit, makeContext, runText } from './shell.js';
-import { PORT, ZONE, DOMAIN, answers, appOf, balancerBackends, diskFull, hears, hostByAddress, listensOutside, resolveName, stamp } from './world.js';
+import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, resolveName, siteOn, stamp } from './world.js';
 import { hangup, noteLog, reboot } from './services.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
   const found = {};
-  let active = false;
+  let active = true; // volby nad prvním Host platí pro všechny
   for (const raw of (S.hosts.notebook.fs['/home/dev/.ssh/config']?.c ?? '').split('\n')) {
     const [key, ...rest] = raw.trim().split(/[\s=]+/);
     if (!key || key.startsWith('#')) continue;
     if (key.toLowerCase() === 'host') {
-      active = rest.some((p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(name));
+      active = rest.some((pattern) => vfs.matches(pattern, name));
     } else if (active && found[key.toLowerCase()] === undefined) found[key.toLowerCase()] = rest.join(' ');
   }
   return found;
@@ -32,8 +32,11 @@ export function sshTarget(ctx, target, explicitUser) {
   if (!host) return { error: `ssh: Could not resolve hostname ${address}: Name or service not known` };
   if (!host.up || (ctx.host === 'notebook' && address === host.priv)) return { error: `ssh: connect to host ${address} port 22: Connection timed out` };
   if (host.role === undefined) return { error: `ssh: connect to host ${address} port 22: Connection refused` };
-  return { host, user, address, denied: ctx.host !== 'notebook' || user !== 'deploy' ? `${user}@${address}: Permission denied (publickey).` : null };
+  return { host, user, address, strict: config.stricthostkeychecking?.toLowerCase(), denied: ctx.host !== 'notebook' || user !== 'deploy' ? `${user}@${address}: Permission denied (publickey).` : null };
 }
+
+/** Přijme ssh klíč neznámého serveru bez ptaní? Rozhoduje volba -o a po ní ~/.ssh/config. */
+export const acceptsNew = (strict) => ['accept-new', 'no', 'off'].includes(strict);
 
 export function trust(S, host) {
   host.known = true;
@@ -72,7 +75,7 @@ export function ssh(ctx, args) {
   const command = args.slice(i + 1).join(' ');
   const { host } = found;
   if (!host.known && ctx.host === 'notebook') {
-    if (['accept-new', 'no'].includes(options.stricthostkeychecking)) {
+    if (acceptsNew(options.stricthostkeychecking ?? found.strict)) {
       trust(S, host);
       ctx.err(`Warning: Permanently added '${found.address}' (ED25519) to the list of known hosts.\n`);
     } else if (ctx.tty && !ctx.scripted && options.batchmode !== 'yes') {
@@ -108,7 +111,7 @@ export function enter(ctx, host, { user, denied, address }, command) {
   }
   if (command) {
     ctx.budget.reached.push(host.name);
-    const remote = makeContext(S, { host: host.name, user, emit: ctx.emit, budget: ctx.budget });
+    const remote = makeContext(S, { host: host.name, user, emit: ctx.emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget });
     return runText(remote, command);
   }
   if (!ctx.tty || ctx.scripted) {
@@ -159,6 +162,8 @@ export function restartServer(ctx) {
 }
 
 export function scp(ctx, args) {
+  const policy = args.map((a, i) => /^(?:-o)?StrictHostKeyChecking[= ](\S+)$/i.exec(a.startsWith('-o') || args[i - 1] === '-o' ? a : '')?.[1]).find(Boolean)?.toLowerCase();
+  args = args.filter((a, i) => !/^-o.?/.test(a) && args[i - 1] !== '-o');
   const strange = args.find((a) => a.startsWith('-') && !/^-[pqCv]+$/.test(a));
   if (strange) {
     ctx.err(`simulátor: scp neumí volbu ${strange}, nic se nezkopírovalo\n`);
@@ -174,6 +179,7 @@ export function scp(ctx, args) {
     if (!match) return { fs: ctx.fs, user: ctx.user, path: ctx.path(text) };
     const found = sshTarget(ctx, match[1]);
     if (found.error || found.denied) return { error: found.error ?? found.denied };
+    if (!found.host.known && acceptsNew(policy ?? found.strict)) trust(ctx.S, found.host);
     if (!found.host.known) return { error: 'Host key verification failed.' };
     return { fs: found.host.fs, user: found.user, path: vfs.resolve(`/home/${found.user}`, match[2] || '.', `/home/${found.user}`), host: found.host };
   };
@@ -187,7 +193,7 @@ export function scp(ctx, args) {
     const target = to.fs[to.path]?.t === 'd' ? `${to.path === '/' ? '' : to.path}/${vfs.base(from.path)}` : to.path;
     const content = vfs.read(from.fs, from.path, from.user);
     noteLog(ctx.S, from.host ?? ctx.H, from.path);
-    vfs.write(to.fs, target, content, to.user);
+    vfs.copyFile(from.fs[from.path] ?? vfs.file(content), to.fs, target, to.user, args.some((a) => /^-\w*p/.test(a)));
     ctx.out(`${vfs.base(from.path).padEnd(40)} 100% ${String(content.length).padStart(5)}\n`);
     return 0;
   } catch (error) {
@@ -211,62 +217,94 @@ function reach(ctx, name) {
   return { host, ip, local: host === ctx.H };
 }
 
-function answer(S, host, port, address) {
-  const app = appOf(host);
-  if (app?.port === port && hears(host, address)) {
-    if (diskFull(host)) return { code: 503, text: 'Service Unavailable', body: '{"status":"chyba","duvod":"No space left on device"}' };
-    return { code: 200, text: 'OK', body: `{"status":"ok","verze":"${app.ver}","server":"${host.name}"}` };
-  }
-  if (host.nginx?.active) {
-    const ports = Object.values(host.nginx.loaded).flatMap((c) => c.servers.map((s) => s.port));
-    if (ports.includes(port)) {
-      if (port !== PORT) return { code: 200, text: 'OK', body: 'nginx' };
-      const alive = (balancerBackends(S, host) ?? []).filter(answers);
-      if (!alive.length) return { code: 502, text: 'Bad Gateway', body: '<h1>502 Bad Gateway</h1>' };
-      S.turn = ((S.turn ?? -1) + 1) % alive.length;
-      return answer(S, alive[S.turn].host, PORT, alive[S.turn].address);
-    }
-    if (port === 80) return { code: 200, text: 'OK', body: 'Welcome to nginx!' };
-  }
-  return null;
+/** Odpověď hry na dotaz. Zdraví hlásí jen na /health, jinak mluví vlastním protokolem. */
+function gameAnswer(host, path) {
+  if (path !== '/health') return path === '/' ? { code: 200, text: 'OK', body: `Krypta Online ${appOf(host).ver}. Jak se server má, řekne /health.` } : { code: 404, text: 'Not Found', body: '404 Not Found' };
+  if (diskFull(host)) return { code: 503, text: 'Service Unavailable', body: '{"status":"chyba","duvod":"No space left on device"}' };
+  return { code: 200, text: 'OK', body: `{"status":"ok","verze":"${appOf(host).ver}","server":"${host.name}"}` };
 }
+
+function answer(S, host, port, address, path) {
+  if (appOf(host)?.port === port && hears(host, address)) return gameAnswer(host, path);
+  if (!host.nginx?.active) return null;
+  const site = siteOn(host, port, address);
+  if (!site) return port === 80 && !listening(host).length ? { code: 200, text: 'OK', body: 'Welcome to nginx!' } : null;
+  if (site.status) return { code: site.status, text: site.status < 400 ? 'OK' : 'Error', body: `<h1>${site.status}</h1>` };
+  if (!site.target) return { code: 404, text: 'Not Found', body: '<h1>404 Not Found</h1>' };
+  const alive = inTurn(balancerBackends(S, host, port, address) ?? []);
+  if (!alive.length) return { code: 502, text: 'Bad Gateway', body: '<h1>502 Bad Gateway</h1>' };
+  S.turn = ((S.turn ?? -1) + 1) % alive.length;
+  return gameAnswer(alive[S.turn].host, path);
+}
+
+const CURL_VALUES = { '-o': 'file', '--output': 'file', '-w': 'format', '--write-out': 'format', '-m': 'time', '--max-time': 'time', '--connect-timeout': 'time', '-H': 'header', '--header': 'header', '-X': 'method', '--request': 'method' };
+const CURL_WORDS = { '--silent': 's', '--show-error': 'S', '--location': 'L', '--insecure': 'k', '--fail': 'f', '--include': 'i', '--head': 'I', '--verbose': 'v' };
 
 export function curl(ctx, args) {
   const { S } = ctx;
   let url;
   const flags = new Set();
+  const given = {};
   for (let i = 0; i < args.length; i += 1) {
-    if (['-o', '-w', '-m', '--max-time', '--connect-timeout', '-H', '-X', '--output'].includes(args[i])) i += 1;
-    else if (args[i].startsWith('--')) flags.add(args[i]);
-    else if (args[i].startsWith('-')) for (const c of args[i].slice(1)) flags.add(c);
-    else url = args[i];
+    const arg = args[i];
+    // Zkrácený zápis jako -so soubor: poslední písmeno může chtít hodnotu.
+    const last = /^-[a-zA-Z]{2,}$/.test(arg) ? `-${arg.at(-1)}` : arg;
+    const letters = CURL_WORDS[arg] ?? (/^-[a-zA-Z]+$/.test(arg) ? arg.slice(1, Object.hasOwn(CURL_VALUES, last) ? -1 : undefined) : '');
+    const strange = [...letters].find((letter) => !'sSLkfiIv'.includes(letter));
+    if (strange || (arg.startsWith('-') && !letters && !Object.hasOwn(CURL_VALUES, last))) {
+      ctx.err(`simulátor: curl neumí volbu ${strange ? `-${strange}` : arg}\n`);
+      return 2;
+    }
+    for (const letter of letters) flags.add(letter);
+    if (Object.hasOwn(CURL_VALUES, last)) given[CURL_VALUES[last]] = args[(i += 1)] ?? '';
+    else if (!arg.startsWith('-')) url = arg;
   }
-  const match = /^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/.exec(url ?? '');
+  const match = /^(?:(https?):\/\/)?([^/:?]+)(?::(\d+))?(\/[^?]*)?(?:\?.*)?$/.exec(url ?? '');
   if (!match) {
     ctx.err("curl: try 'curl --help' for more information\n");
     return 2;
   }
-  const port = Number(match[3] ?? (match[1] === 'https' ? 443 : 80));
-  const target = reach(ctx, match[2]);
-  if (target.fail === 'dns') {
-    ctx.err(`curl: (6) Could not resolve host: ${match[2]}\n`);
-    return 6;
+  if (given.method && !['GET', 'HEAD'].includes(given.method)) {
+    ctx.err(`simulátor: hra umí odpovídat jen na GET, ${given.method} ne\n`);
+    return 2;
   }
-  if (target.fail) {
-    ctx.err(`curl: (28) Failed to connect to ${match[2]} port ${port} after 5000 ms: Timeout was reached\n`);
-    return 28;
+  const [, scheme = 'http', name, , path = '/'] = match;
+  const port = Number(match[3] ?? (scheme === 'https' ? 443 : 80));
+  const complain = (code, text) => {
+    if (!flags.has('s') || flags.has('S')) ctx.err(`curl: (${code}) ${text}\n`);
+    if (given.format) ctx.out(given.format.replaceAll('%{http_code}', '000').replaceAll('\\n', '\n'));
+    return code;
+  };
+  if (/%\{(?!http_code\})/.test(given.format ?? '')) {
+    ctx.err('simulátor: curl -w umí jen %{http_code}\n');
+    return 2;
   }
-  const got = answer(S, target.host, port, target.ip);
+  const target = reach(ctx, name);
+  if (target.fail === 'dns') return complain(6, `Could not resolve host: ${name}`);
+  if (target.fail) return complain(28, `Failed to connect to ${name} port ${port} after 5000 ms: Timeout was reached`);
+  const got = answer(S, target.host, port, target.ip, path);
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
-    ctx.err(`curl: (7) Failed to connect to ${match[2]} port ${port} after 1 ms: Couldn't connect to server (Connection refused)\n`);
-    return 7;
+    return complain(7, `Failed to connect to ${name} port ${port} after 1 ms: Couldn't connect to server (Connection refused)`);
   }
-  if (target.host.role === 'app' && got.code === 200) S.facts[`curl:${ctx.host}:${target.host.name}`] = true;
-  if (target.host.role === 'app' && got.code === 503) S.facts[`disk:${target.host.name}`] = true;
-  if (flags.has('I') || flags.has('i') || flags.has('v') || flags.has('--head')) ctx.out(`HTTP/1.1 ${got.code} ${got.text}\ncontent-type: application/json\n\n`);
-  if (!flags.has('I') && !flags.has('--head')) ctx.out(`${got.body}\n`);
-  return flags.has('f') && got.code >= 400 ? 22 : 0;
+  if (scheme === 'https') return complain(35, 'OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number (tady se mluví http, ne https)');
+  if (path === '/health' && target.host.role === 'app' && got.code === 200) S.facts[`curl:${ctx.host}:${target.host.name}`] = true;
+  if (path === '/health' && target.host.role === 'app' && got.code === 503) S.facts[`disk:${target.host.name}`] = true;
+  if (flags.has('f') && got.code >= 400) return complain(22, `The requested URL returned error: ${got.code}`);
+  const head = `HTTP/1.1 ${got.code} ${got.text}\ncontent-type: ${got.body.startsWith('{') ? 'application/json' : 'text/plain'}\n\n`;
+  if (flags.has('v')) ctx.err(head);
+  const text = `${flags.has('I') || flags.has('i') ? head : ''}${flags.has('I') ? '' : `${got.body}\n`}`;
+  if (given.file === undefined) ctx.out(text);
+  else {
+    try {
+      vfs.write(ctx.fs, ctx.path(given.file), text, ctx.user);
+    } catch (error) {
+      if (!(error instanceof vfs.FsError)) throw error;
+      return complain(23, `Failure writing output to destination: ${given.file}: ${error.message}`);
+    }
+  }
+  if (given.format) ctx.out(given.format.replaceAll('%{http_code}', String(got.code)).replaceAll('\\n', '\n'));
+  return 0;
 }
 
 export function ping(ctx, args) {
@@ -275,6 +313,12 @@ export function ping(ctx, args) {
     ctx.err('ping: usage error: Destination address required\n');
     return 2;
   }
+  const asked = args.map((a, i) => /^-c(\d+)$/.exec(a)?.[1] ?? (args[i - 1] === '-c' ? a : null)).find(Boolean) ?? '3';
+  if (!/^[1-9]\d*$/.test(asked)) {
+    ctx.err(`ping: invalid argument: '${asked}'\n`);
+    return 1;
+  }
+  const count = Math.min(Number(asked), 50);
   const target = reach(ctx, name);
   if (target.fail === 'dns') {
     ctx.err(`ping: ${name}: Name or service not known\n`);
@@ -282,12 +326,12 @@ export function ping(ctx, args) {
   }
   ctx.out(`PING ${name} (${target.ip}) 56(84) bytes of data.\n`);
   if (target.fail) {
-    ctx.out(`\n--- ${name} ping statistics ---\n3 packets transmitted, 0 received, 100% packet loss\n`);
+    ctx.out(`\n--- ${name} ping statistics ---\n${count} packets transmitted, 0 received, 100% packet loss\n`);
     return 1;
   }
   const time = target.local ? '0.04' : ctx.host === 'notebook' ? '12.4' : '0.41';
-  for (let n = 1; n < 4; n += 1) ctx.out(`64 bytes from ${target.ip}: icmp_seq=${n} ttl=57 time=${time} ms\n`);
-  ctx.out(`\n--- ${name} ping statistics ---\n3 packets transmitted, 3 received, 0% packet loss\n`);
+  for (let n = 1; n <= count; n += 1) ctx.out(`64 bytes from ${target.ip}: icmp_seq=${n} ttl=57 time=${time} ms\n`);
+  ctx.out(`\n--- ${name} ping statistics ---\n${count} packets transmitted, ${count} received, 0% packet loss\n`);
   return 0;
 }
 
@@ -310,9 +354,10 @@ export function dig(ctx, args) {
     if (!short) ctx.out(`;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN\n;; QUESTION SECTION:\n;${name}.\t\tIN\tA\n`);
     return 0;
   }
-  if (short) ctx.out(`${record.ip}\n`);
+  const all = [record.ip, ...(record.others ?? [])];
+  if (short) ctx.out(all.map((ip_) => `${ip_}\n`).join(''));
   else {
-    ctx.out(`;; ->>HEADER<<- opcode: QUERY, status: NOERROR\n;; ANSWER SECTION:\n${name}.\t${Math.max(1, Math.round(record.ttl))}\tIN\tA\t${record.ip}\n\n`);
+    ctx.out(`;; ->>HEADER<<- opcode: QUERY, status: NOERROR\n;; ANSWER SECTION:\n${all.map((ip_) => `${name}.\t${Math.max(1, Math.round(record.ttl))}\tIN\tA\t${ip_}\n`).join('')}\n`);
     ctx.out(direct ? `;; SERVER: ns1.${DOMAIN} (autoritativní server, odpověď rovnou ze zóny)\n` : ';; SERVER: 127.0.0.53 (resolver, odpověď může být z cache)\n');
   }
   return 0;
@@ -348,42 +393,73 @@ export function ss(ctx, args) {
     if (!flags.includes('l') && listensOutside(host)) for (let n = 4; n < 7; n += 1) rows.push(['ESTAB', `${host.ip}:${app.port}`, `198.51.100.${n * 9}:5${n}210`, '']);
   }
   if (host.nginx?.active) {
-    const ports = new Set([80, ...Object.values(host.nginx.loaded).flatMap((c) => c.servers.map((s) => s.port))]);
-    for (const port of ports) rows.push(['LISTEN', `0.0.0.0:${port}`, '0.0.0.0:*', owner('nginx')]);
+    const open = listening(host);
+    for (const place of new Set(open.length ? open.map(({ ip: at, port }) => `${at === '*' ? '0.0.0.0' : at}:${port}`) : ['0.0.0.0:80'])) rows.push(['LISTEN', place, '0.0.0.0:*', owner('nginx')]);
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);
-  if (!app && host.role === 'app') ctx.S.facts.seenDown = true;
+  if (!app && host.role === 'app' && !ctx.muted) ctx.S.facts.seenDown = true;
   return 0;
 }
 
 // ---------------------------------------------------------------- DNS zóna
 
+/** Doba platnosti: vteřiny, nebo zápis s jednotkami jako 5m a 1h30m. Vrací vteřiny, nebo null. */
+function duration(text = '') {
+  if (/^\d+$/.test(text)) return Number(text);
+  if (!/^(\d+[smhdw])+$/i.test(text)) return null;
+  return [...text.toLowerCase().matchAll(/(\d+)([smhdw])/g)].reduce((sum, [, count, unit]) => sum + count * { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[unit], 0);
+}
+
+const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
+const RECORDS = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CNAME', 'SOA', 'SRV', 'CAA'];
+
 export function parseZone(text) {
   const records = {};
   let ttl = 3600;
+  let origin = DOMAIN;
+  let previous = null;
+  let open = ''; // rozepsaný záznam v závorkách, třeba SOA
+  const full = (name) => (name === '@' ? origin : name.endsWith('.') ? name.slice(0, -1) : `${name}.${origin}`);
   for (const [index, raw] of text.split('\n').entries()) {
-    const line = raw.replace(/;.*$/, '').trimEnd();
+    const line = open + raw.replace(/;.*$/, '').trimEnd();
+    const wrong = (reason) => ({ error: `řádek ${index + 1}: ${reason}` });
+    open = '';
     if (!line.trim()) continue;
-    const words = line.trim().split(/\s+/);
-    if (words[0] === '$TTL') {
-      ttl = Number(words[1]);
-      if (!Number.isInteger(ttl)) return { error: `řádek ${index + 1}: $TTL není číslo` };
+    if (line.includes('(') && !line.includes(')')) {
+      open = `${line} `;
       continue;
     }
-    if (words[0] === '$ORIGIN') continue;
-    const name = words.shift();
-    const own = /^\d+$/.test(words[0]) ? Number(words.shift()) : ttl;
-    if (words[0]?.toUpperCase() === 'IN') words.shift();
+    const words = line.trim().split(/\s+/);
+    if (words[0] === '$TTL') {
+      ttl = duration(words[1]);
+      if (ttl === null) return wrong('$TTL není doba platnosti, píše se třeba 300 nebo 5m');
+      continue;
+    }
+    if (words[0] === '$ORIGIN') {
+      if (!words[1]?.endsWith('.')) return wrong('$ORIGIN musí končit tečkou');
+      origin = words[1].slice(0, -1);
+      continue;
+    }
+    // Řádek, který začíná mezerou, patří ke jménu z předchozího.
+    const name = /^\s/.test(line) ? previous : full(words.shift());
+    if (!name) return wrong('záznam nemá jméno');
+    previous = name;
+    // Doba platnosti a IN jsou nepovinné a můžou stát v libovolném pořadí.
+    let own = ttl;
+    while (words.length && (words[0].toUpperCase() === 'IN' || duration(words[0]) !== null)) {
+      const word = words.shift();
+      if (word.toUpperCase() !== 'IN') own = duration(word);
+    }
     const type = words.shift()?.toUpperCase();
-    if (!['A', 'NS', 'MX', 'TXT', 'CNAME'].includes(type) || !words.length) return { error: `řádek ${index + 1}: tomuhle záznamu nerozumím` };
+    if (!RECORDS.includes(type) || !words.length) return wrong('tomuhle záznamu nerozumím');
     if (type !== 'A') continue;
-    const parts = words[0].split('.');
-    if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return { error: `řádek ${index + 1}: „${words[0]}“ není IPv4 adresa` };
-    const full = name === '@' ? DOMAIN : name.endsWith('.') ? name.slice(0, -1) : `${name}.${DOMAIN}`;
-    records[full] = { ip: words[0], ttl: own };
+    if (!isIPv4(words[0])) return wrong(`„${words[0]}“ není IPv4 adresa`);
+    const known = Object.hasOwn(records, name) ? records[name] : null;
+    if (!known) records[name] = { ip: words[0], ttl: own };
+    else if (![known.ip, ...(known.others ?? [])].includes(words[0])) known.others = [...(known.others ?? []), words[0]];
   }
-  return { records };
+  return open ? { error: 'chybí uzavírací závorka' } : { records };
 }
 
 /** Zónový soubor se zveřejní, jakmile se změní, ať ho přepsal editor, sed nebo přesměrování. */

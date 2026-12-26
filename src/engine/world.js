@@ -8,12 +8,19 @@ export const REPO_URL = 'https://git.example.com/krypta/server.git';
 export const APP = '/home/deploy/apps/server';
 export const LOG_ROTATE = '/etc/logrotate.d';
 export const NGINX_CONF = '/etc/nginx/conf.d';
+export const NGINX_MAIN = '/etc/nginx/nginx.conf';
+export const NGINX_DEFAULT = `user www-data;
+events { worker_connections 4096; }
+http {
+    include ${NGINX_CONF}/*.conf;
+}
+`;
 export const ZONE = `/home/dev/dns/${DOMAIN}.zone`;
 export const PORT = 8080;
 /** Co zabírá na serveru systém a o kolik za noc naroste podrobný log verze 1.2. */
 export const SYSTEM_DISK = 6.4 * GB;
 export const NIGHT_LOG = 12 * GB;
-const START_CLOCK = Date.UTC(2027, 0, 8, 20, 0, 0) / 1000;
+export const START_CLOCK = Date.UTC(2027, 0, 8, 20, 0, 0) / 1000;
 
 const START_SCRIPT = `#!/usr/bin/env bash
 # Spustí server hry Krypta Online.
@@ -65,7 +72,8 @@ function machine(name, extra) {
 }
 
 const SSH_CONFIG_HEAD = '# Zkratky pro ssh. Díky nim stačí psát `ssh vps-01`.\n';
-const sshHost = (name, ip) => `\nHost ${name}\n    HostName ${ip}\n    User deploy\n`;
+/** Zkratka serveru pro ~/.ssh/config. */
+export const sshEntry = (name, ip) => `\nHost ${name}\n    HostName ${ip}\n    User deploy\n`;
 
 function notebook() {
   const host = machine('notebook', { ip: '192.168.1.20', user: 'dev', known: true });
@@ -74,7 +82,7 @@ function notebook() {
     '/home/dev/.ssh': dir('dev', 0o700),
     '/home/dev/.ssh/id_ed25519': file('(Tady by byl tvůj soukromý klíč. Simulátor žádný opravdový nemá. Z notebooku nikdy neodchází.)\n', 'dev', 0o600),
     '/home/dev/.ssh/id_ed25519.pub': file('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKryptaOnlineVerejnyKlic dev@notebook\n', 'dev'),
-    '/home/dev/.ssh/config': file(SSH_CONFIG_HEAD + sshHost('vps-01', '203.0.113.11'), 'dev', 0o600),
+    '/home/dev/.ssh/config': file(SSH_CONFIG_HEAD + sshEntry('vps-01', '203.0.113.11'), 'dev', 0o600),
     '/home/dev/.ssh/known_hosts': file('', 'dev', 0o600),
     '/home/dev/poznamky.txt': file(`Server od poskytovatele:
   jméno:    vps-01
@@ -105,7 +113,7 @@ export function balancer() {
   Object.assign(host, { role: 'lb', price: 10 });
   Object.assign(host.fs, {
     '/etc/nginx': dir(), [NGINX_CONF]: dir(),
-    '/etc/nginx/nginx.conf': file('user www-data;\nevents { worker_connections 4096; }\nhttp {\n    include /etc/nginx/conf.d/*.conf;\n}\n'),
+    [NGINX_MAIN]: file(NGINX_DEFAULT),
   });
   host.nginx = { active: true, enabled: true, loaded: {} };
   return host;
@@ -114,7 +122,7 @@ export function balancer() {
 export function addHost(S, host) {
   S.hosts[host.name] = host;
   const config = S.hosts.notebook.fs['/home/dev/.ssh/config'];
-  if (config?.t === 'f' && !new RegExp(`^Host ${host.name}$`, 'm').test(config.c)) config.c += sshHost(host.name, host.ip);
+  if (config?.t === 'f' && !new RegExp(`^Host ${host.name}$`, 'm').test(config.c)) config.c += sshEntry(host.name, host.ip);
 }
 
 /** Další server jako kopie disku a služeb jiného serveru, tak jak to umí snapshot u poskytovatele. */
@@ -202,24 +210,44 @@ export function resolveName(S, name) {
   return record ? { ip: record.ip, ttl: record.ttl, cached: false } : null;
 }
 
+/** Kde server v nginxu naslouchá. Postup uložený starší verzí hry zná jen port. */
+const listensOn = (site) => site.listen ?? [{ ip: '*', port: site.port }];
+/** Všechny adresy a porty, na kterých nginx opravdu poslouchá. */
+export const listening = (host) => Object.values(host.nginx.loaded).flatMap((conf) => conf.servers.flatMap(listensOn));
+
+/** Blok server, který dotaz na danou adresu a port obslouží: podle jména hry, výchozí, jinak první. */
+export function siteOn(host, port, address) {
+  const fits = (at) => at.port === port && ['*', address].includes(at.ip);
+  const all = Object.values(host.nginx.loaded).flatMap((conf) => conf.servers).filter((site) => listensOn(site).some(fits));
+  return all.find((site) => site.names?.includes(GAME_NAME)) ?? all.find((site) => listensOn(site).some((at) => fits(at) && at.first)) ?? all[0] ?? null;
+}
+
 /** Herní servery, kterým load balancer předává hráče, i s adresou, na kterou se k nim připojuje. */
-export function balancerBackends(S, host) {
+export function balancerBackends(S, host, port = PORT, at = host?.ip) {
   if (!host?.nginx?.active || !host.up) return null;
-  const site = Object.values(host.nginx.loaded).flatMap((conf) => conf.servers.map((s) => ({ ...s, upstreams: conf.upstreams })))
-    .find((s) => s.port === PORT && s.target);
-  if (!site) return null;
-  const list = Object.hasOwn(site.upstreams, site.target) ? site.upstreams[site.target].servers : [site.target];
-  const found = list.map((target) => {
-    const [address, port] = target.split(':');
+  const site = siteOn(host, port, at);
+  if (!site?.target || site.status) return null;
+  if (site.secure) return []; // hra šifrované spojení nezná
+  const upstreams = Object.assign({}, ...Object.values(host.nginx.loaded).map((conf) => conf.upstreams));
+  const list = Object.hasOwn(upstreams, site.target) ? upstreams[site.target].servers : [site.target];
+  const found = list.map((entry) => {
+    const { target, backup = false } = typeof entry === 'string' ? { target: entry } : entry;
+    const [address, own] = target.split(':');
     const backend = hostByAddress(S, address);
-    if (backend?.role !== 'app' || Number(port ?? 80) !== PORT) return null;
-    return { host: backend, address: address === backend.name ? backend.priv : address }; // jména zná datacentrum jako vnitřní adresy
+    if (backend?.role !== 'app' || Number(own ?? 80) !== PORT) return null;
+    return { host: backend, address: address === backend.name ? backend.priv : address, backup }; // jména zná datacentrum jako vnitřní adresy
   }).filter(Boolean);
   return found.filter((one, index) => found.findIndex((other) => other.host === one.host) === index);
 }
 
+/** Servery, mezi které se dotazy opravdu střídají. Záložní (backup) dostane slovo, až když žádný jiný neodpovídá. */
+export function inTurn(backends) {
+  const alive = backends.filter(answers);
+  return alive.some(({ backup }) => !backup) ? alive.filter(({ backup }) => !backup) : alive;
+}
+
 /** Odpovídá server load balanceru? S plným diskem ano, jen chybou, takže hráče dostává dál. */
-export const answers = ({ host, address }) => host.up && hears(host, address) && appOf(host).port === PORT;
+const answers = ({ host, address }) => host.up && hears(host, address) && appOf(host).port === PORT;
 
 /** Kdo teď hraje, kdo čeká a jak moc jsou servery zatížené. */
 export function traffic(S) {
@@ -230,7 +258,7 @@ export function traffic(S) {
   const empty = { demand, players: 0, queue: demand, latency: 0, entry: entry?.name ?? null, load: {}, backends: [], failing: 0, reachable: false };
   if (!entry || !entry.up) return empty;
   const backends = entry.role === 'lb' ? balancerBackends(S, entry) ?? [] : [{ host: entry, address }];
-  const alive = backends.filter(answers).map(({ host }) => host);
+  const alive = inTurn(backends).map(({ host }) => host);
   const names = backends.map(({ host }) => host.name);
   if (!alive.length) return { ...empty, backends: names };
   const share = Math.min(demand, S.limit ?? demand) / alive.length;

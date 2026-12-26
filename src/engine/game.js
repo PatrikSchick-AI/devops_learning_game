@@ -1,6 +1,6 @@
 // Herní smyčka nad simulací: spouští řádky terminálu, hlídá úkoly, hvězdy a dovednosti a ukládá postup.
 import * as vfs from './fs.js';
-import { makeContext, runText } from './shell.js';
+import { EXPORTED, makeContext, runText } from './shell.js';
 import { COMMANDS } from './commands.js';
 import { enter, syncZone, trust } from './net.js';
 import { noteLog, showsDeath, stopProcess } from './services.js';
@@ -41,7 +41,7 @@ function print(S, kind, text) {
 
 function contextFor(S, frame) {
   const ctx = makeContext(S, {
-    host: frame.host, user: frame.user, cwd: frame.cwd, sid: frame.sid, tty: true, env: frame.env,
+    host: frame.host, user: frame.user, cwd: frame.cwd, sid: frame.sid, tty: true, env: frame.env, exported: frame.exported,
     emit: (kind, text) => {
       if (!text) return;
       if (showsDeath(S, text)) S.facts.seenDeath = true;
@@ -65,11 +65,14 @@ const gameVerb = (line) => Object.hasOwn(COMMANDS, line.split(/\s+/)[0]) && COMM
 /** Příkazy hry jdou napsat, i když terminál drží hra na popředí. Přesně tak totiž končí mise 01. */
 export const accepts = (S, line) => !S.mode || (S.mode.type === 'app' && gameVerb(line.trim()));
 
+/** Dva vykřičníky znamenají předchozí příkaz, i uvnitř dvojitých uvozovek. V apostrofech a za zpětným lomítkem zůstanou, jak jsou. */
+const recall = (input, before) => input.replace(/'[^']*'|\\.|"(?:[^"\\]|\\.)*"|!!/gs, (part) => (/^['\\]/.test(part) ? part : part.replaceAll('!!', () => before)));
+
 /** Spustí jeden řádek terminálu. */
 export function run(S, input) {
   if (!accepts(S, input)) return [];
   const frame = S.shell.at(-1);
-  const line = input.replaceAll('!!', () => S.history.at(-1) ?? '').trim();
+  const line = recall(input, S.history.at(-1) ?? '').trim();
   if (Math.max(input.length, line.length) > LINE_LIMIT) {
     print(S, 'err', `bash: řádek je moc dlouhý, vejde se ${LINE_LIMIT} znaků\n`);
     frame.last = 1;
@@ -94,6 +97,7 @@ export function run(S, input) {
   frame.last = ctx.last;
   const { OLDPWD, HOME, USER, SHELL, PATH, ...own } = ctx.env;
   frame.env = { ...own, ...(OLDPWD ? { OLDPWD } : {}) };
+  frame.exported = [...ctx.exported].filter((name) => !EXPORTED.includes(name));
   void [HOME, USER, SHELL, PATH];
   settle(S, ctx.mode);
   noteScripts(S, ctx.budget.scripts);
@@ -326,7 +330,8 @@ export const canSleep = (S) => Boolean(S.stars.m1?.done);
 export function goToSleep(S) {
   if (!canSleep(S)) return null;
   const report = sleepNight(S);
-  if (report.manual) {
+  if (report.manual && !report.outages) say(S, 'Bohouš', 'V noci to jelo. Vyšla ale záplata a na servery ji zatím nikdo nedostal.');
+  else if (report.manual) {
     say(S, 'Pepa69', report.availability < 90 ? 'Ty vole, já byl u posledního bosse. Zas to celou noc nejelo.' : 'V noci to chvíli blblo, jen říkám.');
   } else say(S, 'MamaVolalaKObedu', report.outages ? 'V noci to na chvíli spadlo a pak se to samo zvedlo. Komu mám poděkovat?' : 'Celá noc bez jedinýho výpadku. Komu mám poděkovat?');
   if (S.stars.boss?.done && hardNight(report)) S.achievements.obsolete = true;

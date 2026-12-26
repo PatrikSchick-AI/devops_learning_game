@@ -3,11 +3,24 @@ import yaml from '../../vendor/js-yaml.mjs';
 import * as vfs from './fs.js';
 import { derive, makeContext, runText } from './shell.js';
 import { hostByAddress, rehearsal } from './world.js';
-import { sshConfig } from './net.js';
+import { acceptsNew, sshConfig, trust } from './net.js';
 import { changes, dubious, git, pullRepo } from './git.js';
 import { erase, systemctl } from './services.js';
 
 class AnsibleError extends Error {}
+
+/** Ansible čte YAML 1.1, ve kterém je číslo s nulou na začátku osmičkové: `mode: 0644` jsou práva 644, `mode: 644` něco úplně jiného. */
+const YAML_11 = yaml.DEFAULT_SCHEMA.extend({
+  implicit: [new yaml.Type('tag:yaml.org,2002:int', {
+    kind: 'scalar', resolve: (text) => text !== null && /^[-+]?(0b[01_]+|0x[\da-f_]+|0o?[0-7]+|0|[1-9][\d_]*)$/i.test(text),
+    construct(text) {
+      const [, sign, digits] = /^([-+]?)(.*)$/.exec(text.replaceAll('_', '').toLowerCase());
+      const value = /^0[0-7]/.test(digits) ? parseInt(digits, 8) : Number(digits);
+      return sign === '-' ? -value : value;
+    },
+    predicate: Number.isInteger, represent: String,
+  })],
+});
 
 const TASK_WORDS = new Set(['name', 'become', 'become_user', 'notify', 'register', 'tags', 'ignore_errors', 'changed_when', 'vars', 'args', 'no_log', 'listen']);
 const PLAY_WORDS = new Set(['name', 'hosts', 'become', 'become_user', 'vars', 'tasks', 'handlers', 'serial', 'gather_facts', 'remote_user', 'pre_tasks', 'post_tasks', 'tags']);
@@ -44,7 +57,7 @@ export function parseInventory(text) {
     if (kind === 'vars') groupVars.set(group, { ...groupVars.get(group), ...pairs([line.replace(/\s*=\s*/, '=')]) });
     else if (kind === 'children') nested.push([group, line]);
     else {
-      const [name, ...vars] = line.split(/\s+/);
+      const [name, ...vars] = line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [line];
       if (vars.some((v) => !v.includes('='))) throw new AnsibleError(`Inventář, řádek ${index + 1}: za jménem serveru smí být jen proměnné klíč=hodnota`);
       for (const host of hostRange(name)) {
         hosts.set(host, { ...hosts.get(host), ...pairs(vars) });
@@ -70,14 +83,14 @@ function pick(inventory, pattern) {
   for (const part of String(pattern).split(/[,:]/).map((p) => p.trim()).filter(Boolean)) {
     const drop = part.startsWith('!');
     const name = drop ? part.slice(1) : part;
-    const test = new RegExp(`^${name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-    const found = inventory.groups.has(name) ? [...inventory.groups.get(name)] : [...inventory.hosts.keys()].filter((h) => test.test(h));
+    const found = inventory.groups.has(name) ? [...inventory.groups.get(name)] : [...inventory.hosts.keys()].filter((h) => vfs.matches(name, h));
     for (const host of found) if (drop) picked.delete(host); else picked.add(host);
   }
   return [...picked];
 }
 
-function connect(S, name, vars, login) {
+/** Přihlášení na server. `relaxed` říká, že nastavení Ansiblu otisky klíčů nekontroluje. */
+function connect(S, name, vars, login, relaxed) {
   const config = sshConfig(S, name);
   const address = vars.ansible_host ?? config.hostname ?? name;
   const user = vars.ansible_user ?? login ?? config.user ?? 'dev';
@@ -85,6 +98,9 @@ function connect(S, name, vars, login) {
   const fail = (msg) => ({ error: `Failed to connect to the host via ssh: ${msg}` });
   if (!host) return fail(`ssh: Could not resolve hostname ${address}: Name or service not known`);
   if (!host.up || address === host.priv) return fail(`ssh: connect to host ${address} port 22: Connection timed out`);
+  if (vars.ansible_port !== undefined && String(vars.ansible_port) !== '22') return fail(`ssh: connect to host ${address} port ${vars.ansible_port}: Connection refused`);
+  const strict = /StrictHostKeyChecking[= ]([\w-]+)/i.exec(`${vars.ansible_ssh_common_args ?? ''} ${vars.ansible_ssh_extra_args ?? ''}`)?.[1]?.toLowerCase();
+  if (!host.known && (relaxed || acceptsNew(strict ?? config.stricthostkeychecking?.toLowerCase()))) trust(S, host);
   if (!host.known) return fail('Host key verification failed.');
   if (user !== 'deploy') return fail(`${user}@${address}: Permission denied (publickey).`);
   return { host };
@@ -109,7 +125,7 @@ function fileOwner(value, now, { host, user }) {
 
 function runContext(task) {
   const made = { out: '', err: '' };
-  const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, emit: (kind, text) => { made[kind] += text; } });
+  const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, stdin: '', emit: (kind, text) => { made[kind] += text; } });
   return { ctx, made };
 }
 const onServer = (path) => vfs.resolve('/home/deploy', path, '/home/deploy');
@@ -153,8 +169,12 @@ const copyLike = (folder) => (task, args) => {
 };
 
 function service(task, args) {
-  if (!args.name) return { failed: 'missing required arguments: name' };
   const { ctx, made } = runContext(task);
+  // Samotné načtení souborů služeb se žádné konkrétní netýká.
+  if (!args.name && yes(args.daemon_reload) && args.state === undefined && args.enabled === undefined) {
+    return systemctl(ctx, ['daemon-reload']) ? { failed: made.err.trim() } : { changed: false };
+  }
+  if (!args.name) return { failed: 'missing required arguments: name' };
   const name = /\.\w+$/.test(args.name) ? args.name : `${args.name}.service`;
   let changed = false;
   const call = (...words) => systemctl(ctx, words) === 0;
@@ -226,7 +246,7 @@ function checkout(task, args) {
   const { S, host, user } = task;
   const dest = onServer(args.dest);
   const { ctx, made } = runContext(task);
-  if (!host.git[dest]) {
+  if (!host.git[dest] || !host.fs[`${dest}/.git`]) {
     if (git(ctx, ['clone', args.repo, dest])) return { failed: made.err.trim() };
     return { changed: true };
   }
@@ -262,6 +282,12 @@ const MODULES = {
 };
 Object.assign(MODULES, { systemd_service: MODULES.systemd, service: MODULES.systemd, package: MODULES.apt });
 
+/** Práva zapsaná v YAML jako číslo. 420 a 0644 je totéž, 644 bez nuly jsou ale práva 1204. */
+function octal(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0o7777) throw new AnsibleError(`mode must be in octal or symbolic form: ${value}`);
+  return value.toString(8).padStart(4, '0');
+}
+
 const plain = (value) => value === null || value === undefined || typeof value !== 'object' || value instanceof Date;
 const textOf = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : plain(value) ? String(value) : JSON.stringify(value));
 
@@ -274,7 +300,7 @@ function callModule(name, task, given) {
       if (key !== '_raw' && !params.includes(key)) throw new AnsibleError(`Unsupported parameters for (${name}) module: ${key}. Simulátor u něj umí: ${params.join(', ')}`);
       if (value === null || value === undefined) continue;
       if (!plain(value) && !['content', 'msg'].includes(key) && !(key === 'name' && Array.isArray(value))) throw new AnsibleError(`argument '${key}' is of type ${Array.isArray(value) ? 'list' : 'dict'} and we were unable to convert to str`);
-      args[key] = textOf(value);
+      args[key] = key === 'mode' && typeof value === 'number' ? octal(value) : textOf(value);
     }
     return run(task, args);
   } catch (error) {
@@ -339,7 +365,7 @@ function checkTask(task, where) {
 function readPlaybook(text) {
   let plays;
   try {
-    plays = yaml.load(text);
+    plays = yaml.load(text, { schema: YAML_11 });
   } catch (error) {
     const at = error.mark ? ` (řádek ${error.mark.line + 1}, sloupec ${error.mark.column + 1})` : '';
     throw new AnsibleError(`YAML nejde přečíst: ${error.reason ?? error.message}${at}`);
@@ -392,7 +418,7 @@ function renderer(vars, name) {
 
 const title = (text) => `${text} ${'*'.repeat(Math.max(3, 70 - text.length))}\n`;
 
-function playRun(S, plays, inventory, { out, folder, limit, check, become, login, budget }) {
+function playRun(S, plays, inventory, { out, folder, limit, check, become, login, relaxed, budget }) {
   const stats = new Map();
   const stat = (name) => {
     if (!stats.has(name)) stats.set(name, { host: null, ok: 0, changed: 0, unreachable: 0, failed: 0, skipped: 0 });
@@ -421,16 +447,17 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become, login
         const hosts = active.filter((h) => !only || only.has(h));
         if (!hosts.length) return;
         for (const target of hosts) {
-          const vars = inventory.hosts.get(target);
-          const link = connect(S, target, vars, play.remote_user ?? login);
+          // Proměnné playbooku přebíjejí inventář a ansible_become i to, co stojí u úlohy.
+          const vars = { ...inventory.hosts.get(target), ...play.vars, ...task.vars };
+          const link = connect(S, target, vars, play.remote_user ?? login, relaxed);
           if (link.error) {
             drop(target, 'unreachable', link.error);
             continue;
           }
           stat(target).host = link.host.name;
           budget.reached.push(link.host.name);
-          const render = renderer({ ...play.vars, ...vars, ...task.vars }, target);
-          const user = yes(task.become ?? play.become ?? become) ? textOf(task.become_user ?? play.become_user ?? 'root') : link.host.user;
+          const render = renderer(vars, target);
+          const user = yes(vars.ansible_become ?? task.become ?? play.become ?? become) ? textOf(vars.ansible_become_user ?? task.become_user ?? play.become_user ?? 'root') : link.host.user;
           let result;
           try {
             const args = render({ ...moduleArgs(name, task[key]), ...task.args });
@@ -514,9 +541,13 @@ function options(args, valued, known) {
 const VALUED = { '-i': 'inventory', '--inventory': 'inventory', '-l': 'limit', '--limit': 'limit', '-u': 'login', '--user': 'login', '-f': 'forks', '--forks': 'forks' };
 const KNOWN = ['-b', '--become', '-C', '--check', '-D', '--diff', '-v'];
 
+/** Hodnota z ansible.cfg v aktuální složce. */
+const configured = (ctx, name) => new RegExp(`^\\s*${name}\\s*=\\s*(\\S+)`, 'm').exec(ctx.fs[ctx.path('ansible.cfg')]?.t === 'f' ? ctx.read('ansible.cfg') : '')?.[1];
+/** Vypnutá kontrola otisků klíčů: proměnnou prostředí, nebo v ansible.cfg. */
+const isRelaxed = (ctx) => /^(false|no|off|0)$/i.test((ctx.exported.has('ANSIBLE_HOST_KEY_CHECKING') ? ctx.env.ANSIBLE_HOST_KEY_CHECKING : undefined) ?? configured(ctx, 'host_key_checking') ?? '');
+
 function openInventory(ctx, path) {
-  const config = ctx.fs[ctx.path('ansible.cfg')]?.t === 'f' ? ctx.read('ansible.cfg') : '';
-  const wanted = path ?? /^\s*inventory\s*=\s*(\S+)/m.exec(config)?.[1];
+  const wanted = path ?? configured(ctx, 'inventory');
   if (!wanted) throw new AnsibleError('Nevím, na kterých serverech pracovat. Přidej -i inventory.ini');
   if (wanted.endsWith(',')) return parseInventory(wanted.split(',').filter(Boolean).join('\n'));
   if (ctx.fs[ctx.path(wanted)]?.t !== 'f') throw new AnsibleError(`Unable to parse ${ctx.path(wanted)} as an inventory source`);
@@ -563,9 +594,9 @@ export function ansible(ctx, args) {
     let code = 0;
     for (const alias of names) {
       const vars = inventory.hosts.get(alias);
-      const { host, error } = connect(S, alias, vars, opts.login);
+      const { host, error } = connect(S, alias, vars, opts.login, isRelaxed(ctx));
       if (host) ctx.budget.reached.push(host.name);
-      const task = host && { S, host, user: opts.become ? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget };
+      const task = host && { S, host, user: opts.become || yes(vars.ansible_become) ? vars.ansible_become_user ?? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget };
       const result = host ? callModule(name, task, given) : null;
       if (!result) {
         ctx.err(`${alias} | UNREACHABLE! => ${error}\n`);
@@ -604,7 +635,7 @@ export function ansiblePlaybook(ctx, args) {
     const before = opts.check ? '' : shapeOf(ctx.S);
     const stats = [...playRun(target(ctx, opts), plays, inventory, {
       out: (text) => ctx.out(text), folder: vfs.parent(path), limit: opts.limit === undefined ? null : pick(inventory, opts.limit),
-      check: opts.check, become: opts.become, login: opts.login, budget: ctx.budget,
+      check: opts.check, become: opts.become, login: opts.login, relaxed: isRelaxed(ctx), budget: ctx.budget,
     }).values()];
     const bad = stats.some((s) => s.failed || s.unreachable);
     if (!opts.check) {

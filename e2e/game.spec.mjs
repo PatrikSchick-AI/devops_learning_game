@@ -113,6 +113,23 @@ test('postup přežije obnovení stránky, misi i celou hru jde začít znovu', 
   expect(Object.keys((await state(page)).skills)).toEqual([]);
 });
 
+test('na úvodu další mise nejde omylem zahodit tu dohranou', async ({ page }) => {
+  await page.goto('/');
+  await type(page, 'start');
+  await playMission(page);
+  await type(page, 'dalsi');
+  const again = page.getByRole('button', { name: 'Tuhle misi od začátku' });
+  await page.getByRole('button', { name: 'Znovu' }).click();
+  await expect(page.getByRole('button', { name: 'Smazat a začít od nuly' })).toBeVisible();
+  await expect(again).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Jdu na to' }).click();
+  await page.getByRole('button', { name: 'Znovu' }).click();
+  await again.click();
+  const { mission, stage, stars } = await state(page);
+  expect([mission, stage, stars.m1.done]).toEqual(['m2', 'intro', true]);
+});
+
 test('uložený postup, kterému hra nerozumí, nezmizí bez řeči', async ({ page }) => {
   await page.addInitScript(() => localStorage.getItem('production-save-zaloha') ?? localStorage.setItem('production-save', '{"v":99,"moje":"hra"}'));
   await page.goto('/');

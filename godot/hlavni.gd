@@ -32,7 +32,8 @@ const KAREL: Array[String] = [
 func _ready() -> void:
 	mesto = _pridej("res://mesto/mesto.tscn")
 	sklo = _pridej("res://mesto/sklo.tscn")
-	_pridej("res://zivot/para.tscn")
+	var para := _pridej("res://zivot/para.tscn") as Node3D
+	if para: para.position = Vector3(4.10, 0.755, -4.06)  # hrnek na psacím stole
 	_pridej("res://zivot/prach.tscn")
 	_pridej("res://zivot/ladeni.tscn")
 	hud = _pridej("res://hud/hud.tscn")

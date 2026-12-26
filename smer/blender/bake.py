@@ -148,6 +148,11 @@ def bake(objs, img):
     mats = {m for o in objs for m in o.data.materials if m}
     for m in mats:
         nt = m.node_tree; n = nt.nodes.get('PEČENÍ') or nt.nodes.new('ShaderNodeTexImage'); n.name = 'PEČENÍ'; n.image = img
+        # Bez výslovné mapy by si textury při pečení braly souřadnice z atlasu světla.
+        for q in list(nt.nodes):
+            if q.type == 'NORMAL_MAP': q.uv_map = 'UVMap'
+            if q.type == 'TEX_IMAGE' and q != n and not q.inputs['Vector'].is_linked:
+                u = nt.nodes.new('ShaderNodeUVMap'); u.uv_map = 'UVMap'; nt.links.new(u.outputs['UV'], q.inputs['Vector'])
         for q in nt.nodes: q.select = False
         n.select = True; nt.nodes.active = n
     for o in bpy.context.view_layer.objects: o.select_set(False)
@@ -182,6 +187,37 @@ def fill(px, mask):
     for c, w in levels[-2::-1]:
         up = up.repeat(2, 0).repeat(2, 1); up = np.where((w > 0)[..., None], c / np.maximum(w, 1e-6)[..., None], up)
     return up
+
+
+def strands(o, px, cell=0.008, keep=(0.55, 1.6)):
+    """Vyhladí světlo ve vlasech a vousech. Pramen má v atlase pár bodů, takže by sousední prameny náhodně svítily a zhasínaly.
+    Světlo se zprůměruje v prostoru kolem hlavy a z původního zůstane jen mírný rozdíl mezi prameny."""
+    me = o.data; side = px.shape[0]; hair = [i for i, m in enumerate(me.materials) if m and any(k in m.name for k in ('vlasy', 'vousy'))]
+    me.calc_loop_triangles(); nt = len(me.loop_triangles); tl = np.empty(nt * 3, np.int32); tm = np.empty(nt, np.int32); tv = np.empty(nt * 3, np.int32)
+    me.loop_triangles.foreach_get('loops', tl); me.loop_triangles.foreach_get('material_index', tm); me.loop_triangles.foreach_get('vertices', tv)
+    pick = np.isin(tm, hair)
+    if not pick.any(): return px
+    uv = np.empty(len(me.loops) * 2, np.float32); me.uv_layers['LM'].data.foreach_get('uv', uv); co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co)
+    uv = uv.reshape(-1, 2)[tl.reshape(-1, 3)[pick]] * side; co = co.reshape(-1, 3)[tv.reshape(-1, 3)[pick]]
+    # Každý trojúhelník se pokryje hustou sítí vzorků, každý vzorek zná své místo v prostoru i bod v atlase.
+    n = int(min(24, np.ceil(np.linalg.norm(uv - uv[:, [1, 2, 0]], axis=2).max()) * 1.5 + 1)); g = [(a / n, b / n) for a in range(n + 1) for b in range(n + 1 - a)]
+    w = np.array([(a, b, 1 - a - b) for a, b in g], np.float32); P = np.einsum('sk,tkd->tsd', w, co).reshape(-1, 3); T = np.einsum('sk,tkd->tsd', w, uv).reshape(-1, 2)
+    ij = np.clip(np.floor(T).astype(np.int64), 0, side - 1); key, first = np.unique(ij[:, 1] * side + ij[:, 0], return_index=True); P = P[first]; y, x = key // side, key % side
+    val = px[y, x]; lum = val.mean(1); val = val * np.minimum(1, np.percentile(lum, 97) / np.maximum(lum, 1e-6))[:, None]
+    lo = P.min(0) - cell * 4; c = np.floor((P - lo) / cell).astype(int); dim = c.max(0) + 5; S = np.zeros((*dim, 3)); W = np.zeros(dim)
+    np.add.at(S, tuple(c.T), val); np.add.at(W, tuple(c.T), 1)
+    for _ in range(3):
+        for ax in range(3): S = (np.roll(S, 1, ax) + S * 2 + np.roll(S, -1, ax)) / 4; W = (np.roll(W, 1, ax) + W * 2 + np.roll(W, -1, ax)) / 4
+    # Trojlineární čtení, aby na vlasech nebyly vidět hranice buněk.
+    f = (P - lo) / cell - 0.5; b = np.floor(f).astype(int); f -= b; out = np.zeros_like(val, np.float64); ww = np.zeros(len(P))
+    for d in np.ndindex(2, 2, 2):
+        q = np.prod(np.where(np.array(d), f, 1 - f), axis=1); at = tuple((b + d).T); out += S[at] * q[:, None]; ww += W[at] * q
+    out /= np.maximum(ww, 1e-9)[:, None]; ratio = np.clip(val.mean(1) / np.maximum(out.mean(1), 1e-6), *keep) ** 0.5
+    new = np.zeros_like(px); have = np.zeros(px.shape[:2], np.float32); new[y, x] = out * ratio[:, None]; have[y, x] = 1
+    # Okraj o jeden bod navíc, protože hra při čtení mísí sousední body.
+    num = sum(np.roll(new, (a, b_), (0, 1)) for a in (-1, 0, 1) for b_ in (-1, 0, 1)); den = sum(np.roll(have, (a, b_), (0, 1)) for a in (-1, 0, 1) for b_ in (-1, 0, 1))
+    rim = (den > 0) & (have == 0); px = px.copy(); px[have > 0] = new[have > 0]; px[rim] = num[rim] / den[rim][:, None]
+    return px
 
 
 def main():
@@ -220,7 +256,10 @@ def main():
         mask = sum(r.sum(2) for r in raw.values()) > 0
         for layer, r in raw.items():
             img = bpy.data.images.new('výstup', SIDE, SIDE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
-            px = np.ones((SIDE, SIDE, 4), np.float32); px[..., :3] = np.maximum(denoise(fill(r, mask)), 0); img.pixels.foreach_set(px.ravel()); img.update()
+            px = np.ones((SIDE, SIDE, 4), np.float32); clean = np.maximum(denoise(fill(r, mask)), 0)
+            for g in gs:
+                if g in ('hráč', 'Karel'): clean = strands(joined[g], clean)
+            px[..., :3] = clean; img.pixels.foreach_set(px.ravel()); img.update()
             q = s.render.image_settings; q.file_format = 'OPEN_EXR'; q.color_depth = '16'; q.exr_codec = 'ZIP'; q.color_mode = 'RGB'
             img.save_render(os.path.join(DATA, 'svetlo', f'{layer}_{name}.exr'), scene=s); bpy.data.images.remove(img)
         log('uloženo', name, 'využití', round(float(mask.mean()), 3))

@@ -10,6 +10,7 @@ import { achievement, advice, inventoryView, reportBody, reportsView, treeView }
 
 const SAVE = 'production-save';
 const CHECKPOINT = 'production-checkpoint';
+const UNREADABLE = 'production-save-zaloha';
 const TABS = [['provoz', 'Provoz'], ['strom', 'Strom'], ['inventar', 'Inventář'], ['reporty', 'Noční reporty']];
 const PLAIN_TOAST = { step: 'Hotovo', mission: 'Mise splněná', star: 'Hvězda', skill: 'Nová dovednost' };
 
@@ -20,7 +21,16 @@ const storage = {
 };
 
 const newSeed = () => Math.floor(Math.random() * 1e6) + 1;
-let S = game.restore(storage.get(SAVE) ?? '') ?? game.newGame(newSeed());
+const stored = storage.get(SAVE);
+let S = game.restore(stored ?? '');
+if (!S) {
+  S = game.newGame(newSeed());
+  if (stored) {
+    // Postup, kterému hra nerozumí, by první uložení přepsalo. Zůstane vedle, ať se dá zachránit.
+    storage.set(UNREADABLE, stored);
+    S.term.push({ k: 'note', s: `Uložený postup nejde načíst, takže hra začíná znovu. Původní zůstal v prohlížeči pod klíčem ${UNREADABLE}.\n` });
+  }
+}
 let view = 'provoz';
 let selected = 'linux';
 let saved = true;

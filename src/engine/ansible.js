@@ -117,14 +117,17 @@ const onServer = (path) => vfs.resolve('/home/deploy', path, '/home/deploy');
 function putFile(task, path, content, args) {
   const { host, user } = task;
   const node = vfs.at(host.fs, path, user);
+  if (node?.t === 'd') return { failed: `can not use content with a dir as dest: ${path}` };
+  if (content.length > vfs.TEXT_LIMIT) return { failed: `${path}: File too large` };
   if (node && args.force !== undefined && !yes(args.force)) return { changed: false };
   const mode = fileMode(args.mode, node?.m ?? 0o644);
   const owner = fileOwner(args.owner, node?.o ?? user, task);
-  if (node?.t === 'f' && node.c === content && node.m === mode && node.o === owner) return { changed: false };
+  if (node && node.c === content && node.m === mode && node.o === owner) return { changed: false };
   const folder = host.fs[vfs.parent(path)];
   if (folder?.t !== 'd') return { failed: `Destination directory ${vfs.parent(path)} does not exist` };
   if (!vfs.can(folder, user, 2) && !(node && vfs.can(node, user, 2))) return { failed: `Destination ${vfs.parent(path)} not writable (chybí become: true?)` };
-  host.fs[path] = vfs.file(content, owner, mode, node?.mine ? { mine: true } : {});
+  // Nový nebo přepsaný soubor je hráčův, i když ho za něj zapsal Ansible.
+  host.fs[path] = vfs.file(content, owner, mode, node?.mine || node?.c !== content ? { mine: true } : {});
   return { changed: true };
 }
 
@@ -204,7 +207,7 @@ function fileState(task, args) {
   if (!node && state === 'file') return { failed: `file (${path}) is absent, cannot continue` };
   if (node && (state === 'directory') !== (node.t === 'd') && state !== 'touch') return { failed: `${path} already exists as a ${node.t === 'd' ? 'directory' : 'file'}` };
   if (!node && state === 'directory') vfs.mkdir(host.fs, path, user, true);
-  if (!node && state === 'touch') host.fs[path] = { ...vfs.write(host.fs, path, '', user), mine: undefined };
+  if (!node && state === 'touch') vfs.write(host.fs, path, '', user);
   let changed = !node || state === 'touch';
   for (const key of yes(args.recurse) ? vfs.subtree(host.fs, path) : [path]) {
     const item = host.fs[key];
@@ -367,9 +370,12 @@ function renderer(vars, name) {
   const all = { inventory_hostname: name, ...vars };
   const render = (value) => {
     if (typeof value === 'string') {
+      let size = value.length;
       const text = value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
         if (!Object.hasOwn(all, key)) throw new AnsibleError(`'${key}' is undefined`);
-        return textOf(all[key]);
+        const found = textOf(all[key]);
+        if ((size += found.length) > vfs.TEXT_LIMIT) throw new AnsibleError('po dosazení proměnných je text moc dlouhý');
+        return found;
       });
       if (/\{[{%]/.test(text)) throw new AnsibleError(`simulátor umí v šablonách jen {{ promenna }}: ${text.slice(0, 80)}`);
       return text;
@@ -422,6 +428,7 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become, login
             continue;
           }
           stat(target).host = link.host.name;
+          budget.reached.push(link.host.name);
           const render = renderer({ ...play.vars, ...vars, ...task.vars }, target);
           const user = yes(task.become ?? play.become ?? become) ? textOf(task.become_user ?? play.become_user ?? 'root') : link.host.user;
           let result;
@@ -491,13 +498,15 @@ function options(args, valued, known) {
     const short = /^-\w./.test(arg) ? arg.slice(0, 2) : '';
     if (Object.hasOwn(valued, key)) {
       found[valued[key]] = joined ?? args[(i += 1)];
-      if (found[valued[key]] === undefined) throw new AnsibleError(`volbě ${key} chybí hodnota`);
+      // Další volba není hodnota: `-f --check` by jinak --check spolklo a změna by se provedla doopravdy.
+      if (found[valued[key]] === undefined || (joined === undefined && /^-\S+$/.test(found[valued[key]]))) throw new AnsibleError(`volbě ${key} chybí hodnota, nic se nespustilo`);
     } else if (Object.hasOwn(valued, short)) found[valued[short]] = arg.slice(2);
     else if (known.includes(arg)) found.flags.add(arg);
     else if (short && [...arg.slice(1)].every((letter) => known.includes(`-${letter}`))) for (const letter of arg.slice(1)) found.flags.add(`-${letter}`);
     else if (arg.startsWith('-')) throw new AnsibleError(`simulátor neumí volbu ${arg}, nic se nespustilo`);
     else found.words.push(arg);
   }
+  if (found.forks !== undefined && !/^[1-9]\d*$/.test(found.forks)) throw new AnsibleError(`volba -f chce kladné číslo, ne „${found.forks}“, nic se nespustilo`);
   found.check = found.flags.has('--check') || found.flags.has('-C');
   found.become = found.flags.has('-b') || found.flags.has('--become');
   return found;
@@ -523,6 +532,11 @@ function guarded(ctx, work) {
     return 4;
   }
 }
+
+/** Podoba serverů mimo logy. Když je před během a po něm stejná, playbook opravdu nic nezměnil, ať o sobě hlásí cokoliv. */
+const shapeOf = (S) => JSON.stringify(Object.values(S.hosts).filter(({ role }) => role).map(({ fs, procs, units, nginx }) => [
+  Object.entries(fs).filter(([path]) => !path.includes('/logs/')), procs.map(({ pid }) => pid), Object.entries(units).map(([name, { active, enabled }]) => [name, active, enabled]), nginx,
+]));
 
 /** S --check běží všechno nad kopií světa, takže se na serverech opravdu nic nezmění. */
 const target = (ctx, { check }) => (check ? rehearsal(ctx.S) : ctx.S);
@@ -550,6 +564,7 @@ export function ansible(ctx, args) {
     for (const alias of names) {
       const vars = inventory.hosts.get(alias);
       const { host, error } = connect(S, alias, vars, opts.login);
+      if (host) ctx.budget.reached.push(host.name);
       const task = host && { S, host, user: opts.become ? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget };
       const result = host ? callModule(name, task, given) : null;
       if (!result) {
@@ -586,6 +601,7 @@ export function ansiblePlaybook(ctx, args) {
       return 0;
     }
     const inventory = openInventory(ctx, opts.inventory);
+    const before = opts.check ? '' : shapeOf(ctx.S);
     const stats = [...playRun(target(ctx, opts), plays, inventory, {
       out: (text) => ctx.out(text), folder: vfs.parent(path), limit: opts.limit === undefined ? null : pick(inventory, opts.limit),
       check: opts.check, become: opts.become, login: opts.login, budget: ctx.budget,
@@ -595,7 +611,7 @@ export function ansiblePlaybook(ctx, args) {
       const { facts } = ctx.S;
       facts.playbook = {
         path, cwd: ctx.cwd, cmd: ['ansible-playbook', ...args], ok: !bad, repeated: Boolean(facts.ran?.includes(path)),
-        hosts: stats.filter((s) => s.host && !s.failed && !s.unreachable).map((s) => s.host), changed: stats.reduce((sum, s) => sum + s.changed, 0),
+        hosts: stats.filter((s) => s.host && !s.failed && !s.unreachable).map((s) => s.host), changed: stats.reduce((sum, s) => sum + s.changed, 0), touched: before !== shapeOf(ctx.S),
       };
       if (!bad) facts.ran = [...new Set([...(facts.ran ?? []), path])];
     }

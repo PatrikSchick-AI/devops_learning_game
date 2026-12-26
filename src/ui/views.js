@@ -81,8 +81,8 @@ export function inventoryView(S) {
   return h('div', { class: 'view' },
     h('header', { class: 'view-head' }, h('h1', {}, 'Inventář'),
       h('p', { class: 'lead' }, files.length ? 'Soubory, které jsi napsal. Jsou opravdové, po úpravě adres je použiješ i na skutečném serveru.' : 'Zatím prázdný. Jakmile v editoru napíšeš první soubor, objeví se tady a půjde stáhnout.')),
-    h('ul', { class: 'inventory' }, files.map(({ host, path, name, content }) => h('li', { class: 'panel' },
-      h('div', { class: 'inventory-head' }, h('h2', {}, name), h('p', { class: 'comment' }, `${host}:${path}`),
+    h('ul', { class: 'inventory' }, files.map(({ host, hosts, path, name, content }) => h('li', { class: 'panel' },
+      h('div', { class: 'inventory-head' }, h('h2', {}, name), h('p', { class: 'comment' }, `${host}:${path}${hosts.length > 1 ? `, stejný i na ${hosts.slice(1).join(', ')}` : ''}`),
         h('button', { type: 'button', class: 'secondary', 'data-key': `dl-${host}:${path}`, 'aria-label': `Stáhnout ${name} (${host}:${path})`, onclick: () => download(name, content) }, 'Stáhnout')),
       h('details', {}, h('summary', {}, 'Ukázat obsah'), h('pre', {}, content))))));
 }
@@ -103,6 +103,7 @@ export function reportBody(report, slow = false) {
 const LESSON = { m1: 'mise 01', m2: 'mise 02', m3: 'mise 03', m4: 'mise 04', boss: 'boss Disk Eater' };
 
 export function advice(S, report) {
+  if (!report.manual && report.outages) return 'V noci něco spadlo, ale zvedlo se to bez tebe. O tom je automatizace.';
   if (!report.manual) return S.stars.boss?.done ? 'Nikdo tě nebudil. Celou noc.' : 'Klidná noc. S každou další misí ale přibude něco, co se může pokazit.';
   const id = report.events.find((event) => !event.ok)?.learn;
   if (!id) return null;

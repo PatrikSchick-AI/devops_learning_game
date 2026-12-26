@@ -2,10 +2,18 @@
 // host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání } }; historii drží S.remote.
 import * as vfs from './fs.js';
 import { derive } from './shell.js';
-import { REPO_URL, diskFull } from './world.js';
+import { REPO_URL, appOf, diskFull } from './world.js';
 
 export const remoteHead = (S) => S.remote.commits.at(-1);
 export const remoteVersion = (S) => (remoteHead(S).files.VERSION ?? '').trim();
+
+/** Běží na serveru opravdu poslední vydání? Přepsat číslo nestačí, na disku musí být všechno, co se od první verze změnilo. */
+export function runsLatest(S, host) {
+  const app = appOf(host);
+  const [first] = S.remote.commits;
+  return app?.ver === remoteVersion(S) && Object.entries(remoteHead(S).files)
+    .every(([name, content]) => content === first.files[name] || content === vfs.textAt(host.fs, `${app.cwd}/${name}`));
+}
 
 const nextVersion = (text) => {
   const [, major, minor, patch = 0] = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(text) ?? [];
@@ -15,7 +23,7 @@ const nextVersion = (text) => {
 /** Do společného repozitáře přibude další verze hry: bezpečnostní záplata v noci i zkouška nanečisto. */
 export function publishNext(S, message) {
   const version = nextVersion(remoteVersion(S));
-  S.remote.commits.push({ hash: makeHash(S, version), msg: `${message} ${version}`, files: { ...remoteHead(S).files, VERSION: `${version}\n` } });
+  S.remote.commits.push(commitOn(S, remoteHead(S), `${message} ${version}`, { ...remoteHead(S).files, VERSION: `${version}\n` }));
   return version;
 }
 
@@ -33,10 +41,11 @@ function nextFiles(S, repo) {
   return files;
 }
 
-export function makeHash(S, text) {
+/** Nový commit. Číslo počítá z předka, zprávy, času a obsahu jako skutečný Git, takže ani dva stejně pojmenované nesplynou. */
+function commitOn(S, before, msg, files) {
   let value = 2166136261;
-  for (const char of `${text}|${S.clock}|${S.remote.commits.length}`) value = Math.imul(value ^ char.codePointAt(0), 16777619);
-  return (value >>> 0).toString(16).padStart(8, '0').slice(0, 7);
+  for (const char of `${before.hash}|${msg}|${S.clock}|${JSON.stringify(files)}`) value = Math.imul(value ^ char.codePointAt(0), 16777619);
+  return { hash: (value >>> 0).toString(16).padStart(8, '0').slice(0, 7), msg, files };
 }
 
 /** Git píše pod právy toho, kdo ho pustil. Chybějící podsložky si založí. */
@@ -75,32 +84,68 @@ export function dubious(host, path, user) {
   return `fatal: detected dubious ownership in repository at '${path}' (složka patří uživateli ${owner})\n`;
 }
 
-/** Rozdíl pracovní složky a připravených změn proti poslednímu commitu. */
-export function changes(S, host, path) {
+/** Rozdíl pracovní složky a připravených změn proti poslednímu commitu, jak ho vidí `user`. V `locked` je, co nesmí číst. */
+export function changes(S, host, path, user = 'root') {
   const repo = host.git[path];
   const committed = headOf(S, repo).files;
   const next = nextFiles(S, repo);
   const rules = (get(committed, '.gitignore') ?? '').split('\n').filter(Boolean);
   const ignored = (name) => rules.some((rule) => (rule.endsWith('/') ? name.startsWith(rule) : name === rule));
   const disk = {};
+  const { found, denied } = vfs.walk(host.fs, path, user);
+  const visible = new Set(found);
+  const locked = [];
   for (const key of vfs.subtree(host.fs, path)) {
     const name = key.slice(path.length + 1);
-    if (host.fs[key].t === 'f' && !name.startsWith('.git/')) disk[name] = host.fs[key].c;
+    if (host.fs[key].t !== 'f' || name.startsWith('.git/')) continue;
+    if (!visible.has(key) && !Object.hasOwn(next, name)) continue; // o obsahu zavřené složky Git neví
+    disk[name] = host.fs[key].c;
+    if (!visible.has(key) || !vfs.can(host.fs[key], user, 4)) locked.push(name);
   }
   return {
     staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name)),
     modified: Object.keys(next).filter((name) => get(disk, name) !== next[name]),
     untracked: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && !ignored(name)),
     ignored: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && ignored(name)),
-    committed, next, disk,
+    committed, next, disk, locked, closed: denied.map((folder) => folder.slice(path.length + 1)),
   };
 }
 
-function diffStat(old = '', now = '') {
-  const [a, b] = [old.split('\n'), now.split('\n')];
-  const plus = b.filter((line) => !a.includes(line)).length;
-  const minus = a.filter((line) => !b.includes(line)).length;
-  return `${plus + minus} ${'+'.repeat(plus)}${'-'.repeat(minus)}`;
+const linesOf = (text) => {
+  const lines = text.split('\n');
+  const rest = lines.pop();
+  return rest ? [...lines, `${rest}\n\\ No newline at end of file`] : lines;
+};
+
+/** Rozdíl po řádcích i s pořadím: řádky, které ubyly (-) a přibyly (+). Co se nezměnilo, vynechá. */
+function lineDiff(old = '', now = '') {
+  const [before, after] = [linesOf(old), linesOf(now)];
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start += 1;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end += 1;
+  const [a, b] = [before, after].map((lines) => lines.slice(start, lines.length - end));
+  // Nejdelší společná část. U obřích změn by se počítala dlouho, tam stačí všechno staré a všechno nové.
+  const common = a.length * b.length > 1e6 ? null : Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  if (!common) return [...a.map((line) => `-${line}`), ...b.map((line) => `+${line}`)];
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+  }
+  const out = [];
+  let [i, j] = [0, 0];
+  while (i < a.length || j < b.length) {
+    if (i < a.length && a[i] === b[j]) [i, j] = [i + 1, j + 1];
+    else if (j >= b.length || (i < a.length && common[i + 1][j] >= common[i][j + 1])) out.push(`-${a[i++]}`);
+    else out.push(`+${b[j++]}`);
+  }
+  return out;
+}
+
+function diffStat(old, now) {
+  const lines = lineDiff(old, now);
+  const count = (sign) => lines.filter((line) => line[0] === sign).length;
+  return `${lines.length} ${'+'.repeat(Math.min(40, count('+')))}${'-'.repeat(Math.min(40, count('-')))}`;
 }
 
 /** Stojí nový soubor v cestě něčemu, co Git nesleduje? Třeba souboru nebo složce stejného jména. */
@@ -143,6 +188,9 @@ const findRepo = (host, cwd) => Object.keys(host.git).filter((path) => cwd === p
 
 /** Volby, které simulátor opravdu umí. Neznámou odmítne: potichu přeskočené --dry-run by změnu provedlo. */
 const OPTIONS = {
+  status: { known: ['-s', '--short', '--porcelain'] },
+  log: { known: ['--oneline', '--decorate', '--graph', '--all'], valued: ['-n'] },
+  diff: { known: ['--cached', '--staged'] },
   clone: { known: ['-q', '--quiet', '--progress', '--single-branch'], valued: ['--depth', '-b', '--branch'] },
   add: { known: ['-A', '--all', '-u', '--update', '-v', '--verbose'] },
   commit: { known: ['-a', '--all', '-q', '--quiet', '-v', '--verbose'], valued: ['-m', '--message'] },
@@ -201,20 +249,34 @@ const VERBS = {
     if (!state.staged.length) ctx.out(state.modified.length || state.untracked.length ? '\nno changes added to commit\n' : 'nothing to commit, working tree clean\n');
     return 0;
   },
-  log(ctx, { repo }, { flags }) {
-    for (const c of commitsOf(ctx.S, repo).reverse()) ctx.out(flags.has('--oneline') ? `${c.hash} ${c.msg}\n` : `commit ${c.hash}\n\n    ${c.msg}\n\n`);
+  log(ctx, { repo }, { flags, values }) {
+    const count = Number(values['-n']?.at(-1) ?? Infinity);
+    for (const c of commitsOf(ctx.S, repo).reverse().slice(0, count)) ctx.out(flags.has('--oneline') ? `${c.hash} ${c.msg}\n` : `commit ${c.hash}\n\n    ${c.msg}\n\n`);
     return 0;
   },
   'rev-parse': (ctx, { repo }) => void ctx.out(`${headOf(ctx.S, repo).hash}\n`),
   remote: (ctx, _, { flags }) => void ctx.out(flags.has('-v') ? `origin\t${REPO_URL} (fetch)\norigin\t${REPO_URL} (push)\n` : 'origin\n'),
-  /** Bez voleb ukáže, co ještě není připravené. S --cached přesně to, co uloží příští commit. */
-  diff(ctx, { state }, { flags }) {
+  /** Bez voleb ukáže, co ještě není připravené, s --cached přesně to, co uloží příští commit, a s HEAD obojí. */
+  diff(ctx, { path, state }, { flags, words }) {
     const cached = flags.has('--staged') || flags.has('--cached');
-    const [old, now] = cached ? [state.committed, state.next] : [state.next, state.disk];
-    for (const name of cached ? state.staged : state.modified) {
-      const [a, b] = [(get(old, name) ?? '').split('\n'), (get(now, name) ?? '').split('\n')];
-      ctx.out(`diff --git a/${name} b/${name}\n${a.filter((l) => l && !b.includes(l)).map((l) => `-${l}\n`).join('')}${b.filter((l) => l && !a.includes(l)).map((l) => `+${l}\n`).join('')}`);
+    const head = words[0] === 'HEAD';
+    const old = cached || head ? state.committed : state.next;
+    const now = cached ? state.next : state.disk;
+    const known = Object.keys({ ...state.committed, ...state.next, ...state.disk });
+    let names = known.filter((name) => get(old, name) !== get(now, name) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
+    const wanted = [];
+    for (const word of words.slice(head ? 1 : 0)) {
+      const inside = select(ctx, path, word, known);
+      if (!inside) return 128;
+      if (!inside.length) {
+        ctx.err(`fatal: ambiguous argument '${word}': unknown revision or path not in the working tree.\n`);
+        return 128;
+      }
+      wanted.push(...inside);
     }
+    if (wanted.length) names = names.filter((name) => wanted.includes(name));
+    if (!cached && refuseLocked(ctx, state, names)) return 128;
+    for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
     return 0;
   },
   add(ctx, { path, repo, state }, { flags, words }) {
@@ -240,6 +302,7 @@ const VERBS = {
       }
       for (const name of inside) if (pool.includes(name)) wanted.add(name);
     }
+    if (refuseLocked(ctx, state, [...wanted])) return 128;
     for (const name of wanted) repo.index[name] = get(state.disk, name) ?? null;
     return 0;
   },
@@ -254,13 +317,16 @@ const VERBS = {
       ctx.err('Aborting commit due to empty commit message. (Zprávu napiš rovnou: git commit -m "co se změnilo")\n');
       return 1;
     }
-    if (flags.has('-a') || flags.has('--all')) for (const name of state.modified) repo.index[name] = get(state.disk, name) ?? null;
+    if (flags.has('-a') || flags.has('--all')) {
+      if (refuseLocked(ctx, state, state.modified)) return 128;
+      for (const name of state.modified) repo.index[name] = get(state.disk, name) ?? null;
+    }
     const { staged, next } = changes(S, host, path);
     if (!staged.length) {
       ctx.out('On branch main\nno changes added to commit (use "git add" and/or "git commit -a")\n');
       return 1;
     }
-    const made = { hash: makeHash(S, message), msg: message, files: next };
+    const made = commitOn(S, headOf(S, repo), message, next);
     repo.ahead.push(made);
     repo.index = {};
     ctx.out(`[main ${made.hash}] ${message}\n ${staged.length} file(s) changed\n`);
@@ -314,12 +380,23 @@ const VERBS = {
           ctx.err(`error: unable to create file ${name}: Permission denied\n`);
           return 1;
         }
+        if (ctx.fs[`${path}/${name}`]?.t === 'd') {
+          ctx.err(`error: unable to create file ${name}: Is a directory\n`);
+          return 1;
+        }
         place(ctx.fs, `${path}/${name}`, source[name], ctx.user);
       }
     }
     return 0;
   },
 };
+
+/** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. */
+function refuseLocked(ctx, state, names) {
+  const name = names.find((one) => state.locked.includes(one));
+  if (name) ctx.err(`error: open("${name}"): Permission denied\nfatal: soubor ${name} nejde přečíst, nic se nezměnilo\n`);
+  return Boolean(name);
+}
 
 /** Soubory repozitáře, které odpovídají zadané cestě: přesně tenhle, nebo všechno ve složce. */
 function select(ctx, path, word, names) {
@@ -386,7 +463,9 @@ export function git(outer, argv) {
     ctx.err(foreign);
     return 128;
   }
-  return VERBS[verb](ctx, { path, repo: host.git[path], state: changes(S, host, path) }, parsed) ?? 0;
+  const state = changes(S, host, path, ctx.user);
+  if (['add', 'status'].includes(verb)) for (const folder of state.closed) ctx.err(`warning: could not open directory '${folder}/': Permission denied\n`);
+  return VERBS[verb](ctx, { path, repo: host.git[path], state }, parsed) ?? 0;
 }
 
 function clone(ctx, [url, target]) {

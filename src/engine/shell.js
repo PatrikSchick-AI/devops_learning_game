@@ -2,7 +2,7 @@
 import { parse, ParseError } from './parse.js';
 import * as vfs from './fs.js';
 import { COMMANDS, INSTEAD, LATER } from './commands.js';
-import { startApp } from './services.js';
+import { noteLog, startApp } from './services.js';
 import { syncZone } from './net.js';
 
 const STEP_LIMIT = 4000;
@@ -25,9 +25,9 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, v
     cwd: cwd ?? home,
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
     emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin: null, mode: null,
-    options: { e: false, u: false, x: false, pipefail: false },
-    // Společné pro celý řádek hráče: limity a skripty, které z něj na notebooku běžely.
-    budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0, scripts: [] },
+    options: {},
+    // Společné pro celý řádek hráče: limity, skripty, které z něj na notebooku běžely, a servery, na které sáhl.
+    budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0, scripts: [], reached: [] },
     get H() { return S.hosts[this.host]; },
     get fs() { return S.hosts[this.host].fs; },
     out(text) {
@@ -36,7 +36,11 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, v
     },
     err(text) { this.emit('err', text); },
     path(text) { return vfs.resolve(this.cwd, text, this.home); },
-    read(text) { return vfs.read(this.fs, this.path(text), this.user); },
+    read(text) {
+      const content = vfs.read(this.fs, this.path(text), this.user);
+      noteLog(S, this.H, this.path(text));
+      return content;
+    },
   };
 }
 
@@ -46,6 +50,17 @@ function stop(ctx) {
   if (!ctx.budget.told) ctx.err('simulátor: příkaz běží moc dlouho, zastaveno\n');
   ctx.budget.told = true;
   throw new Exit(130);
+}
+
+/** Skript nebo služba, která volá sama sebe: hloubka se utne dřív, než dojde zásobník prohlížeči. */
+function nested(ctx, work) {
+  if (ctx.budget.depth >= DEPTH_LIMIT) stop(ctx);
+  ctx.budget.depth += 1;
+  try {
+    return work();
+  } finally {
+    ctx.budget.depth -= 1;
+  }
 }
 
 /** Odvozený kontext: sdílí stroj i stav, ale přepsané vlastnosti se nevrací zpátky. */
@@ -204,11 +219,8 @@ export function runText(ctx, text) {
     return (ctx.last = 2);
   }
   if (!tree.length) return ctx.last; // prázdný řádek a komentář návratový kód nemění
-  // Skript, který volá sám sebe: hloubka se utne dřív, než dojde zásobník prohlížeči.
-  if (ctx.budget.depth >= DEPTH_LIMIT) ctx.budget.left = 0;
-  ctx.budget.depth += 1;
   try {
-    return runList(ctx, tree);
+    return nested(ctx, () => runList(ctx, tree));
   } catch (error) {
     if (error instanceof ParseError) {
       ctx.err(`${ctx.name}: ${error.message}\n`);
@@ -216,16 +228,11 @@ export function runText(ctx, text) {
     }
     if (error instanceof Exit) return (ctx.last = error.code);
     throw error;
-  } finally {
-    ctx.budget.depth -= 1;
   }
 }
 
-export function runScript(ctx, text, name, args = []) {
-  const inner = derive(ctx, {
-    name, args, scripted: true, mode: null, env: { __proto__: null, ...ctx.env },
-    options: { e: false, u: false, x: false, pipefail: false },
-  });
+export function runScript(ctx, text, name, args = [], options = {}) {
+  const inner = derive(ctx, { name, args, scripted: true, mode: null, env: { __proto__: null, ...ctx.env }, options: { ...options } });
   const code = runText(inner, text);
   if (inner.mode) ctx.mode = inner.mode;
   return code;
@@ -235,6 +242,7 @@ function runList(ctx, items, guarded = false) {
   let code = 0;
   let skip = false;
   for (const { node, op } of items) {
+    if (ctx.options.n) break; // set -n: skript se jen přečte
     if (!skip) {
       code = runPipeline(ctx, node, op === '&', guarded || op === '&&' || op === '||');
       ctx.last = code;
@@ -364,8 +372,9 @@ function openRedirect(ctx, run, files, op, path) {
   else files.out = { path, key: 'out' };
 }
 
-export function execute(ctx, words, background = false) {
-  if (!words.length) return 0;
+export const execute = (ctx, words, background = false) => (words.length ? nested(ctx, () => launch(ctx, words, background)) : 0);
+
+function launch(ctx, words, background) {
   const [name, ...args] = words;
   const run = background ? derive(ctx, { background: true, tty: false }) : ctx;
   let code;
@@ -420,9 +429,13 @@ export function look(ctx, text) {
   }
 }
 
-/** Spustí skript ze souboru. Skripty z notebooku si zapíše, aby hra poznala ten nasazovací. */
-export function runFile(ctx, name, args, options = '') {
+/** Spustí skript ze souboru. Skripty z notebooku si zapíše i se servery, na které sáhly, aby hra poznala ten nasazovací. */
+export function runFile(ctx, name, args, options = {}, flags = []) {
   const path = ctx.path(name);
-  if (ctx.host === 'notebook') ctx.budget.scripts.push({ cwd: ctx.cwd, cmd: ['bash', path, ...args], env: { ...ctx.env } });
-  return runScript(ctx, options + vfs.read(ctx.fs, path, ctx.user), name, args);
+  const { scripts, reached } = ctx.budget;
+  const script = { cwd: ctx.cwd, cmd: ['bash', ...flags, path, ...args], env: { ...ctx.env } };
+  const before = reached.length;
+  const code = runScript(ctx, vfs.read(ctx.fs, path, ctx.user), name, args, options);
+  if (ctx.host === 'notebook') scripts.push({ ...script, hosts: new Set(reached.slice(before)) });
+  return code;
 }

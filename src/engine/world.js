@@ -10,6 +10,9 @@ export const LOG_ROTATE = '/etc/logrotate.d';
 export const NGINX_CONF = '/etc/nginx/conf.d';
 export const ZONE = `/home/dev/dns/${DOMAIN}.zone`;
 export const PORT = 8080;
+/** Co zabírá na serveru systém a o kolik za noc naroste podrobný log verze 1.2. */
+export const SYSTEM_DISK = 6.4 * GB;
+export const NIGHT_LOG = 12 * GB;
 const START_CLOCK = Date.UTC(2027, 0, 8, 20, 0, 0) / 1000;
 
 const START_SCRIPT = `#!/usr/bin/env bash
@@ -111,7 +114,7 @@ export function balancer() {
 export function addHost(S, host) {
   S.hosts[host.name] = host;
   const config = S.hosts.notebook.fs['/home/dev/.ssh/config'];
-  if (config && !new RegExp(`^Host ${host.name}$`, 'm').test(config.c)) config.c += sshHost(host.name, host.ip);
+  if (config?.t === 'f' && !new RegExp(`^Host ${host.name}$`, 'm').test(config.c)) config.c += sshHost(host.name, host.ip);
 }
 
 /** Další server jako kopie disku a služeb jiného serveru, tak jak to umí snapshot u poskytovatele. */
@@ -126,7 +129,7 @@ export function snapshot(S, from, name, number) {
     delete node.mine; // kopii vyrobil poskytovatel, v inventáři stačí originál
   }
   // Nový server má jinou adresu. Kdyby v nastavení hry zůstala stará, nešlo by na ní naslouchat.
-  for (const [path, node] of Object.entries(host.fs)) if (base(path) === 'config.ini') node.c = node.c.replaceAll(source.ip, host.ip).replaceAll(source.priv, host.priv);
+  for (const [path, node] of Object.entries(host.fs)) if (node.t === 'f' && base(path) === 'config.ini') node.c = node.c.replaceAll(source.ip, host.ip).replaceAll(source.priv, host.priv);
   addHost(S, host);
   return host;
 }
@@ -154,7 +157,7 @@ export const gameHosts = (S) => Object.values(S.hosts).filter((h) => h.role === 
 export const appOf = (host) => host.procs.find((p) => p.app === 'krypta');
 
 export function diskUsed(host) {
-  let bytes = 6.4 * GB + (host.leaked ?? 0);
+  let bytes = SYSTEM_DISK + (host.leaked ?? 0);
   for (const node of Object.values(host.fs)) if (node.t === 'f') bytes += node.size ?? node.c.length;
   return Math.min(bytes, host.disk * GB);
 }
@@ -170,10 +173,22 @@ export const listensOutside = (host) => hears(host, host.ip) || hears(host, host
 /** Server hru opravdu obsluhuje: běží, naslouchá zvenku a má kam zapisovat. */
 export const serves = (host) => host.up && listensOutside(host) && appOf(host).port === PORT && !diskFull(host);
 
-/** Soubory, které hráč napsal. Čtou se rovnou z disků, takže nezastarají. Klíče a logy sem nepatří. */
-export const inventory = (S) => Object.values(S.hosts).flatMap((host) => Object.entries(host.fs)
-  .filter(([path, node]) => node.mine && node.t === 'f' && node.size === undefined && !/\/(\.ssh|logs)\//.test(path))
-  .map(([path, node]) => ({ host: host.name, path, name: base(path), content: node.c })));
+/**
+ * Soubory, které hráč napsal. Čtou se rovnou z disků, takže nezastarají. Klíče a logy sem nepatří.
+ * Co je na víc strojích na stejném místě a stejné, je v seznamu jednou; `hosts` říká, kde všude.
+ */
+export function inventory(S) {
+  const found = new Map();
+  for (const host of Object.values(S.hosts)) {
+    for (const [path, node] of Object.entries(host.fs)) {
+      if (!node.mine || node.t !== 'f' || node.size !== undefined || /\/(\.ssh|logs)\//.test(path)) continue;
+      const key = `${path}\n${node.c}`;
+      if (found.has(key)) found.get(key).hosts.push(host.name);
+      else found.set(key, { host: host.name, hosts: [host.name], path, name: base(path), content: node.c });
+    }
+  }
+  return [...found.values()];
+}
 
 export function hostByAddress(S, address) {
   return Object.values(S.hosts).find((h) => h.name === address || h.ip === address || (h.priv && h.priv === address));
@@ -241,7 +256,9 @@ export const satisfaction = (S, t = traffic(S)) => {
 };
 
 /** Zlehčená kopie světa na zkoušky „co kdyby“: hvězdy i noc se počítají na ní, ne na ostrém stavu. */
-export const rehearsal = (S) => ({ ...S, term: [], history: [], discord: [], facts: { ...S.facts }, hosts: structuredClone(S.hosts), dns: structuredClone(S.dns), remote: { commits: [...S.remote.commits] } });
+export const rehearsal = (S, hosts = structuredClone(S.hosts)) => ({
+  ...S, hosts, term: [], history: [], discord: [], facts: { ...S.facts }, shell: structuredClone(S.shell), dns: structuredClone(S.dns), remote: { commits: [...S.remote.commits] },
+});
 
 export function stamp(clock) {
   const d = new Date(clock * 1000);

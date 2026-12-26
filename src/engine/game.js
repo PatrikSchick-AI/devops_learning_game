@@ -3,10 +3,10 @@ import * as vfs from './fs.js';
 import { makeContext, runText } from './shell.js';
 import { COMMANDS } from './commands.js';
 import { enter, syncZone, trust } from './net.js';
-import { showsDeath, stopProcess } from './services.js';
-import { growLogs, rollout, sleepNight } from './night.js';
-import { GB, SAVE_VERSION, appOf, clockText, gameHosts, newWorld } from './world.js';
-import { remoteVersion } from './git.js';
+import { noteLog, showsDeath, stopProcess } from './services.js';
+import { growLogs, hardNight, rollout, sleepNight } from './night.js';
+import { GB, SAVE_VERSION, ZONE, gameHosts, newWorld } from './world.js';
+import { runsLatest } from './git.js';
 import { MISSIONS } from '../content/missions.js';
 import { SKILLS } from '../content/skills.js';
 
@@ -56,7 +56,9 @@ function contextFor(S, frame) {
 function settle(S, mode) {
   if (mode?.type === 'clear') S.term = [];
   S.mode = ['app', 'hostkey', 'editor'].includes(mode?.type) ? mode : null;
-  if (mode?.type === 'editor' && showsDeath(S, mode.content)) S.facts.seenDeath = true;
+  if (mode?.type !== 'editor') return;
+  noteLog(S, S.hosts[mode.host], mode.path);
+  if (showsDeath(S, mode.content)) S.facts.seenDeath = true;
 }
 
 const gameVerb = (line) => Object.hasOwn(COMMANDS, line.split(/\s+/)[0]) && COMMANDS[line.split(/\s+/)[0]].game;
@@ -138,9 +140,12 @@ function perform(S, { verb, arg }) {
  * Jestli ano, ukáže zkouška na kopii světa. Jak ho hráč napsal a spustil, na tom nezáleží.
  */
 function noteScripts(S, scripts) {
-  if (S.facts.scriptDeploy || !scripts.length || gameHosts(S).length < 2) return;
-  if (!gameHosts(S).every((host) => appOf(host)?.ver === remoteVersion(S))) return;
-  if (scripts.slice(0, 3).some((script) => rollout(S, script))) S.facts.scriptDeploy = true;
+  const servers = gameHosts(S);
+  if (S.facts.scriptDeploy || servers.length < 2 || !servers.every((host) => runsLatest(S, host))) return;
+  // Zkouška je drahá: zajímá ji jen skript, který obešel všechny servery, a každé spuštění jen jednou.
+  const complete = scripts.filter(({ hosts }) => servers.every(({ name }) => hosts.has(name)));
+  const distinct = new Map(complete.map(({ cwd, cmd, env }) => [JSON.stringify([cwd, cmd, env]), { cwd, cmd, env }]));
+  if ([...distinct.values()].some((script) => rollout(S, script))) S.facts.scriptDeploy = true;
 }
 
 export function answer(S, text) {
@@ -268,9 +273,9 @@ export function choose(S, optionId) {
   const step = currentStep(S);
   const option = step?.options?.find((o) => o.id === optionId);
   if (!option || S.money < option.cost || S.choices[step.id]?.includes(optionId)) return { result: null, events: [] };
+  option.apply(S); // platí se až za hotovou věc
   S.money -= option.cost;
   S.choices[step.id] = [...(S.choices[step.id] ?? []), option.id];
-  option.apply(S);
   messages(S, option.discord);
   return { result: option.result, events: progress(S) };
 }
@@ -323,10 +328,10 @@ export function goToSleep(S) {
   const report = sleepNight(S);
   if (report.manual) {
     say(S, 'Pepa69', report.availability < 90 ? 'Ty vole, já byl u posledního bosse. Zas to celou noc nejelo.' : 'V noci to chvíli blblo, jen říkám.');
-  } else say(S, 'MamaVolalaKObedu', 'Celá noc bez jedinýho výpadku. Komu mám poděkovat?');
-  if (!report.manual && S.stars.boss?.done) S.achievements.obsolete = true;
+  } else say(S, 'MamaVolalaKObedu', report.outages ? 'V noci to na chvíli spadlo a pak se to samo zvedlo. Komu mám poděkovat?' : 'Celá noc bez jedinýho výpadku. Komu mám poděkovat?');
+  if (S.stars.boss?.done && hardNight(report)) S.achievements.obsolete = true;
   S.term.push({ k: 'note', s: `Dobré ráno, den ${S.day}. SSH spojení z včerejška už nežijí.\n` });
-  S.term.push({ k: 'note', s: `Noc ${report.day} (${clockText(S.clock)}): výpadky ${report.outages}, ruční zásahy ${report.manual}. Podrobnosti jsou v Nočních reportech.\n` });
+  S.term.push({ k: 'note', s: `Noc ${report.day} (${report.slept}): výpadky ${report.outages}, ruční zásahy ${report.manual}. Podrobnosti jsou v Nočních reportech.\n` });
   return { report, events: [{ type: 'night', report }, ...progress(S)] };
 }
 
@@ -334,17 +339,48 @@ export function goToSleep(S) {
 
 export const serialize = (S) => JSON.stringify(S);
 
-/** Načte uložený stav. Cizí nebo poškozená data vrátí null a hra začne znovu. */
+/** Postup z první verze hry převede na dnešní podobu, ať o něj hráč aktualizací nepřijde. */
+function upgrade(S) {
+  const { facts, hosts } = S;
+  const { fs } = hosts.notebook;
+  for (const { host, path } of Object.values(S.inventory ?? {})) if (hosts[host]?.fs[path]) hosts[host].fs[path].mine = true;
+  delete S.inventory;
+  S.mode ??= null;
+  S.dns.source = vfs.textAt(fs, ZONE);
+  // Co se zapisovalo jen číslem nebo bez serveru, dostane jméno.
+  if (facts.ansiblePing >= 10) facts.ansiblePing = gameHosts(S).map(({ name }) => name);
+  else delete facts.ansiblePing;
+  if (facts.seenDisk) facts['disk:vps-03'] = true;
+  if (facts.seenLog) facts['log:vps-03'] = true;
+  const located = ({ cwd, cmd }) => ({ cwd, cmd, path: cmd.map((word) => vfs.resolve(cwd, word, '/home/dev')).find((path) => /\.ya?ml$/.test(path)) ?? `${cwd}/site.yml` });
+  if (facts.playbook) {
+    Object.assign(facts.playbook, located(facts.playbook), { repeated: false });
+    facts.site = located(facts.nightly ?? facts.playbook);
+    facts.ran = [facts.playbook.path];
+  }
+  if (facts.nightly) facts.nightly = located(facts.nightly);
+  S.v = 2;
+}
+
+/** Načte uložený stav. Cizí nebo poškozená data vrátí null. */
 export function restore(text) {
+  let S;
   try {
-    const S = JSON.parse(text);
+    S = JSON.parse(text);
+    if (S?.v === 1) upgrade(S);
     if (S?.v !== SAVE_VERSION || !S.hosts?.notebook?.fs || !Array.isArray(S.shell) || !S.shell.length) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host]) || !Array.isArray(S.term) || !Array.isArray(S.discord)) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;
-    // Rozepsaný text se neukládá, ale uložený soubor už mohl krok splnit.
-    if (S.mode?.type === 'editor') closeEditor(S);
-    return S;
   } catch {
     return null;
   }
+  if (S.mode?.type === 'editor') {
+    // Rozepsaný text se neukládá, ale uložený soubor už mohl krok splnit.
+    try {
+      closeEditor(S);
+    } catch (error) {
+      console.error(error); // chyba ve vyhodnocení kroku nesmí hráče připravit o celý postup
+    }
+  }
+  return S;
 }

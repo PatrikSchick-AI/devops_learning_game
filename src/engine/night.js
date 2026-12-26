@@ -1,11 +1,12 @@
 // „Jdu spát“: osm hodin provozu bez zásahu. Stejné poruchy používají i hvězdy misí jako zkoušku nanečisto.
-import { GB, appOf, clockText, diskFull, gameHosts, rehearsal, serves, traffic } from './world.js';
+import { GB, NIGHT_LOG, appOf, clockText, diskFull, gameHosts, rehearsal, serves, traffic } from './world.js';
 import { crash, logProtected, loosenUnit, reboot } from './services.js';
 import { makeContext, runWords } from './shell.js';
 import { dropSessions } from './net.js';
-import { publishNext } from './git.js';
+import { publishNext, runsLatest } from './git.js';
 
 const NIGHT = 480;
+const [MORNING, BEDTIME] = [6 * 3600, 22 * 3600];
 
 const random = (seed) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -36,9 +37,9 @@ export function survives(S, fault, name) {
 export function rollout(S, { cwd, cmd, env }, prepare = () => {}) {
   const copy = rehearsal(S);
   prepare(copy);
-  const version = publishNext(copy, 'Zkouška');
+  publishNext(copy, 'Zkouška');
   runWords(makeContext(copy, { host: 'notebook', user: 'dev', cwd, env, emit: () => {} }), cmd);
-  return gameHosts(copy).every((host) => appOf(host)?.ver === version) ? copy : null;
+  return gameHosts(copy).every((host) => runsLatest(copy, host)) ? copy : null;
 }
 
 /** Dosáhne Ansible s tímhle inventářem na všechny herní servery? */
@@ -57,6 +58,15 @@ export function heals(S, playbook) {
   return Boolean(copy) && gameHosts(copy).every(({ name }) => survives(copy, 'crash', name) && survives(copy, 'reboot', name));
 }
 
+/** Nechá playbook hotové servery opravdu na pokoji? Druhý běh po sobě nesmí nic změnit ani restartovat. */
+export function settles(S, { cwd, cmd }) {
+  const copy = rehearsal(S);
+  for (let run = 0; run < 2; run += 1) runWords(makeContext(copy, { host: 'notebook', user: 'dev', cwd, emit: () => {} }), cmd);
+  return isQuiet(copy.facts.playbook);
+}
+/** Skončil běh playbooku bez jediné změny? Co o sobě úlohy hlásí, se dá přepsat přes changed_when, proto rozhodují i servery. */
+export const isQuiet = (playbook) => Boolean(playbook?.ok) && playbook.changed === 0 && !playbook.touched;
+
 const debugLog = (host) => Boolean(appOf(host)) && !['1.0', '1.1'].includes(appOf(host).ver);
 
 /** Verze 1.2 píše ladicí log. Přidá do něj zadané množství dat, pokud ho nic nehlídá. */
@@ -64,8 +74,8 @@ export function growLogs(S, bytes) {
   for (const host of gameHosts(S)) {
     if (!debugLog(host)) continue;
     const node = host.fs[appOf(host).log];
-    if (node && logProtected(S, host)) node.size = Math.min(node.size ?? 0, 0.3 * GB);
-    else if (node) node.size = Math.min((node.size ?? 0) + bytes, host.disk * GB);
+    if (node?.t === 'f' && logProtected(S, host)) node.size = Math.min(node.size ?? 0, 0.3 * GB);
+    else if (node?.t === 'f') node.size = Math.min((node.size ?? 0) + bytes, host.disk * GB);
     else host.leaked = Math.min((host.leaked ?? 0) + bytes, host.disk * GB);
   }
 }
@@ -125,7 +135,7 @@ const EVENTS = {
       let said = '';
       const ctx = makeContext(S, { host: 'notebook', user: 'dev', cwd, emit: (kind, text) => { said += text; } });
       runWords(ctx, cmd);
-      const left = hosts.filter((h) => appOf(h)?.ver !== version);
+      const left = hosts.filter((h) => !runsLatest(S, h));
       const reason = /(?:ERROR\]: |FAILED! => |UNREACHABLE! => )(.*)/.exec(said)?.[1];
       return {
         title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length, patched: !left.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
@@ -141,16 +151,19 @@ const EVENTS = {
   disk(S) {
     const noisy = gameHosts(S).filter(debugLog);
     const unguarded = noisy.filter((host) => !logProtected(S, host));
-    growLogs(S, 12 * GB);
+    growLogs(S, NIGHT_LOG);
     const full = gameHosts(S).filter(diskFull);
     const names = (hosts) => hosts.map((host) => host.name).join(', ');
     const result = { title: 'Ladicí log rostl celou noc', manual: full.length, learn: 'boss', lost: full.length * 35 };
     if (full.length) return { ...result, text: `Plný disk: ${names(full)}. Postup hráčů se neměl kam uložit.` };
     if (!noisy.length) return { ...result, title: 'Ladicí log dnes nikdo nepsal', text: 'Verze, která teď běží, ho nemá, nebo hra nikde neběžela.' };
-    if (unguarded.length) return { ...result, text: `Tuhle noc se ještě vešel. Pravidlo logrotate ale chybí na: ${names(unguarded)}.` };
+    if (unguarded.length) return { ...result, text: `Tuhle noc se ještě vešel. Účinné pravidlo logrotate ale chybí na: ${names(unguarded)}.` };
     return { ...result, text: 'Logrotate ho na každém serveru zabalil a místo uvolnil.', by: 'logrotate' };
   },
 };
+
+/** Noc, ve které přišly všechny poruchy, co hra umí, a nikdo kvůli nim nemusel vstávat. */
+export const hardNight = ({ manual, kinds }) => !manual && Object.keys(EVENTS).every((kind) => kinds.includes(kind));
 
 /** Které poruchy dnes v noci přijdou. S postupem hrou jich přibývá. */
 function plan(S) {
@@ -190,13 +203,14 @@ export function sleepNight(S) {
     if (!t.reachable) downtime += span;
     minutes = until;
   };
+  // Usneš ve 22:00. Když už je víc, tak hned, a po půlnoci na další večer nečekáš.
+  const now = S.clock % 86400;
+  if (now >= MORNING && now < BEDTIME) S.clock += BEDTIME - now;
+  const slept = S.clock;
   if (!start.reachable) {
     report.outages += 1;
-    add({ time: '22:00', title: 'Šel jsi spát se hrou, která neběží', text: 'Hráči stáli před zavřenými dveřmi.', ok: false, learn: 'm2' }, 1, () => traffic(S).reachable);
+    add({ time: clockText(slept), title: 'Šel jsi spát se hrou, která neběží', text: 'Hráči stáli před zavřenými dveřmi.', ok: false, learn: 'm2' }, 1, () => traffic(S).reachable);
   }
-  const bed = Math.floor(S.clock / 86400) * 86400 + 22 * 3600;
-  S.clock = Math.max(S.clock, bed);
-  const slept = S.clock;
   for (const { kind, at, roll } of plan(S)) {
     pass(at);
     S.clock = slept + at * 60;
@@ -229,7 +243,8 @@ export function sleepNight(S) {
   });
   delete report.served;
   S.money += report.profit;
-  S.clock = slept + NIGHT * 60 + 7200;
+  S.clock = slept + NIGHT * 60;
+  report.slept = `${clockText(slept)} až ${clockText(S.clock)}`;
   S.day += 1;
   S.mode = null;
   S.shell = [S.shell[0]];

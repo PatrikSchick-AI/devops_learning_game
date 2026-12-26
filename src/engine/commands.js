@@ -1,11 +1,10 @@
 // Příkazy terminálu. Každý má krátkou českou nápovědu a funkci, která vrací návratový kód.
 import * as vfs from './fs.js';
 import { derive, execute, executeFile, look, runFile, runScript, Exit } from './shell.js';
-import { GB, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
-import { carry, erase, journalctl, logrotate, nginxCommand, stopProcess, systemctl } from './services.js';
+import { GB, PORT, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
+import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, stopProcess, systemctl } from './services.js';
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
 import { git } from './git.js';
-import { parse, ParseError } from './parse.js';
 import { ansible, ansiblePlaybook } from './ansible.js';
 
 export const LATER = {
@@ -36,7 +35,7 @@ function guard(ctx, name, target, work) {
   }
 }
 
-function split(args, valued = '') {
+function split(args, valued = '', long = {}) {
   const flags = new Set();
   const values = {};
   const words = [];
@@ -46,7 +45,7 @@ function split(args, valued = '') {
       words.push(...args.slice(i + 1));
       break;
     }
-    if (arg.startsWith('--')) flags.add(arg);
+    if (arg.startsWith('--')) flags.add(Object.hasOwn(long, arg) ? long[arg] : arg);
     else if (arg.startsWith('-') && arg.length > 1 && !/^-\d+$/.test(arg)) {
       for (let j = 1; j < arg.length; j += 1) {
         flags.add(arg[j]);
@@ -66,8 +65,7 @@ function split(args, valued = '') {
  * potichu přeskočené `cp -n` nebo `rm -i` by udělalo přesně to, čemu měla volba zabránit.
  */
 function strict(ctx, name, args, known, valued = '') {
-  const long = { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' };
-  const found = split(args.map((arg) => (Object.hasOwn(long, arg) ? `-${long[arg]}` : arg)), valued);
+  const found = split(args, valued, { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' });
   const strange = [...found.flags].find((flag) => !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
   if (!strange) return found;
   ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}, nic se nezměnilo\n`);
@@ -206,14 +204,41 @@ const copyMove = (name) => (ctx, args) => {
     if (to === from) throw new vfs.FsError('are the same file');
     if (node.t === 'd' && to.startsWith(`${from}/`)) throw new vfs.FsError('cannot copy or move a directory into itself');
     if (name === 'mv' && vfs.essential(from)) throw new vfs.FsError(FORBIDDEN);
-    if (name === 'mv') vfs.move(ctx.fs, from, to, ctx.user);
+    if (name === 'cp' && node.t === 'd' && !['r', 'R', 'a'].some((flag) => flags.has(flag))) throw new vfs.FsError('-r not specified; omitting directory');
+    vfs.subtree(ctx.fs, from).forEach((path) => noteLog(ctx.S, ctx.H, path));
+    if (name === 'mv') relocate(ctx.H, from, to, ctx.user);
     else {
-      if (node.t === 'd' && !['r', 'R', 'a'].some((flag) => flags.has(flag))) throw new vfs.FsError('-r not specified; omitting directory');
       vfs.copy(ctx.fs, from, to, ctx.user);
+      if (node.t === 'd') carry(ctx.H, from, to, false);
     }
-    if (node.t === 'd' || name === 'mv') carry(ctx.H, from, to, name === 'mv');
   }) || code, 0);
 };
+
+const SHELL_OPTIONS = { e: 'e', errexit: 'e', u: 'u', nounset: 'u', x: 'x', xtrace: 'x', n: 'n', noexec: 'n', pipefail: 'pipefail' };
+
+/**
+ * Přečte volby `set` a `bash` do `found`. Vrací, kolik slov zabraly, nebo -1 u volby, kterou simulátor neumí:
+ * potichu přeskočené -n by skript místo kontroly spustilo.
+ */
+function shellOptions(ctx, name, args, found, extra = '') {
+  let at = 0;
+  while (/^[-+]./.test(args[at] ?? '')) {
+    const word = args[at];
+    at += 1;
+    if (word === '--') break;
+    for (const letter of word.slice(1)) {
+      const option = letter === 'o' ? args[at] : letter;
+      if (letter === 'o') at += 1;
+      if (Object.hasOwn(SHELL_OPTIONS, option)) found[SHELL_OPTIONS[option]] = word[0] === '-';
+      else if (extra.includes(letter)) found[letter] = true;
+      else {
+        ctx.err(`simulátor: ${name} neumí volbu ${letter === 'o' ? `-o ${option ?? ''}`.trim() : word}, nic se nespustilo\n`);
+        return -1;
+      }
+    }
+  }
+  return at;
+}
 
 /** Příkazy hry, ne Linuxu. Provede je až game.js, sem jen patří do nápovědy a doplňování. */
 const gameVerb = (verb) => (ctx, args) => {
@@ -611,9 +636,10 @@ export const COMMANDS = {
   chmod: {
     help: 'změní práva; chmod +x soubor dá právo ke spuštění',
     run: (ctx, args) => {
-      // `chmod -x soubor` není volba, ale zápis práv.
-      const isMode = (arg) => /^-[rwxX]+$/.test(arg);
-      const found = strict(ctx, 'chmod', args.filter((arg) => !isMode(arg)), 'Rv');
+      // `chmod -x soubor` není volba, ale zápis práv. Za -- už je i `-x` jméno souboru.
+      const end = args.indexOf('--');
+      const isMode = (arg, i) => /^-[rwxX]+$/.test(arg) && (end < 0 || i < end);
+      const found = strict(ctx, 'chmod', args.filter((arg, i) => !isMode(arg, i)), 'Rv');
       if (!found) return 1;
       const words = [...args.filter(isMode), ...found.words];
       const mode = words.shift();
@@ -733,15 +759,10 @@ export const COMMANDS = {
   set: {
     help: 've skriptu: set -euo pipefail zastaví skript při první chybě',
     run: (ctx, args) => {
-      args.forEach((arg, i) => {
-        const on = arg[0] === '-';
-        if (arg[0] !== '-' && arg[0] !== '+') return;
-        for (const letter of arg.slice(1)) {
-          if (letter === 'o') {
-            if (args[i + 1] === 'pipefail') ctx.options.pipefail = on;
-          } else if ('eux'.includes(letter)) ctx.options[letter] = on;
-        }
-      });
+      const found = {};
+      if (shellOptions(ctx, 'set', args, found) < 0) return 2;
+      if (!ctx.scripted) delete found.n; // v otevřeném terminálu ji bash nebere, jinak by už nic nespustil
+      Object.assign(ctx.options, found);
       return 0;
     },
   },
@@ -757,39 +778,22 @@ export const COMMANDS = {
   bash: {
     help: 'spustí skript: bash skript.sh',
     run: (ctx, args) => {
-      const options = [];
-      let i = 0;
-      for (; i < args.length && /^[-+]./.test(args[i]); i += 1) {
-        const letters = args[i].slice(1);
-        if (letters === 'c') return runScript(ctx, options.join('') + (args[i + 1] ?? ''), 'bash', args.slice(i + 3));
-        if (!/^[euxnl]*o?$/.test(letters)) {
-          ctx.err(`simulátor: bash neumí volbu ${args[i]}\n`);
-          return 2;
-        }
-        options.push(`set ${args[i]}${letters.endsWith('o') ? ` ${args[(i += 1)] ?? ''}` : ''}\n`);
-      }
-      const file = args[i];
+      const options = {};
+      const at = shellOptions(ctx, 'bash', args, options, 'cl');
+      if (at < 0) return 2;
+      const [file, ...rest] = args.slice(at);
       if (!file) {
         ctx.err('bash: v shellu už jsi; na skript napiš bash skript.sh\n');
         return 1;
       }
+      if (options.c) return runScript(ctx, file, rest[0] ?? 'bash', rest.slice(1), options);
       const { node, problem } = look(ctx, file);
       const wrong = problem ?? (node.t === 'd' ? 'Is a directory' : vfs.can(node, ctx.user, 4) ? node.bin && 'cannot execute binary file' : 'Permission denied');
       if (wrong) {
         ctx.err(`bash: ${file}: ${wrong}\n`);
         return wrong === 'No such file or directory' ? 127 : 126;
       }
-      if (options.some((option) => /^set -\w*n/.test(option))) {
-        try {
-          parse(node.c);
-          return 0;
-        } catch (error) {
-          if (!(error instanceof ParseError)) throw error;
-          ctx.err(`${file}: ${error.message}\n`);
-          return 2;
-        }
-      }
-      return runFile(ctx, file, args.slice(i + 1), options.join(''));
+      return runFile(ctx, file, rest, options, args.slice(0, at));
     },
   },
   sh: { help: '', run: (ctx, args) => COMMANDS.bash.run(ctx, args) },
@@ -869,6 +873,7 @@ export const COMMANDS = {
     help: 'zatížení a nejnáročnější procesy',
     run: (ctx) => {
       sawLoad(ctx);
+      sawDown(ctx);
       const load = loadOf(ctx);
       ctx.out(`top - ${stamp(ctx.S.clock).slice(7)} load average: ${(load * 2).toFixed(2)}, ${(load * 1.9).toFixed(2)}, ${(load * 1.6).toFixed(2)}   (2 jádra)\n%Cpu(s): ${Math.min(100, load * 95).toFixed(1)} us\nMiB Mem: 2048 total, ${Math.max(60, Math.round(2048 * (1 - Math.min(0.97, 0.2 + load * 0.45))))} free\n\n`);
       ctx.out('  PID USER     %CPU COMMAND\n');
@@ -1000,10 +1005,14 @@ export const COMMANDS = {
     help: 'otevřené soubory; lsof +L1 najde smazané, které pořád zabírají místo',
     run: (ctx, args) => {
       const app = appOf(ctx.H);
+      const port = app?.port ?? PORT;
       const rows = [];
-      if (app && args.includes('+L1')) {
-        if (ctx.H.leaked) rows.push([app.pid, app.user, ctx.H.leaked, `${app.log} (deleted)`]);
-      } else if (app && (!args.length || args.includes('-i') || args.includes(`:${app.port}`) || args.includes(`-i:${app.port}`))) rows.push([app.pid, app.user, 0, `TCP ${app.bind}:${app.port} (LISTEN)`]);
+      if (args.includes('+L1')) {
+        if (app && ctx.H.leaked) rows.push([app.pid, app.user, ctx.H.leaked, `${app.log} (deleted)`]);
+      } else if (!args.length || args.some((arg) => ['-i', `:${port}`, `-i:${port}`].includes(arg))) {
+        sawDown(ctx);
+        if (app) rows.push([app.pid, app.user, 0, `TCP ${app.bind}:${app.port} (LISTEN)`]);
+      }
       if (!rows.length) return 1;
       ctx.out('COMMAND        PID USER       SIZE NAME\n');
       for (const [pid, user, size, name] of rows) ctx.out(`krypta-serv ${String(pid).padStart(6)} ${user.padEnd(6)} ${String(size ? vfs.human(size) : '-').padStart(8)} ${name}\n`);

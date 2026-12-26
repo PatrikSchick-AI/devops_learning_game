@@ -1,6 +1,8 @@
 // Co všechno může hráč napsat jinak než vzorové řešení. Každý test je jedna chyba, která se už jednou stala.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import * as game from '../src/engine/game.js';
 import * as world from '../src/engine/world.js';
 import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
@@ -44,11 +46,22 @@ test('mise 03: možnosti ukáže a koupí příkaz vyber', () => {
 });
 
 test('dalsi, spat ani vyber nejdou schovat do řetězu příkazů, který selhal', () => {
-  const S = game.newGame(1);
-  output(S, 'false && start');
-  assert.equal(S.stage, 'intro');
-  output(S, 'echo start');
-  assert.equal(S.stage, 'intro');
+  const after = startOf('m2');
+  finish(after, 'm2');
+  const cases = [
+    ['start', () => game.newGame(1), (S) => S.stage],
+    ['dalsi', () => structuredClone(after), (S) => S.mission],
+    ['spat', () => structuredClone(after), (S) => S.nights.length],
+    ['vyber 4', () => reach(startOf('m3'), 'choose'), (S) => S.money],
+  ];
+  for (const [command, begin, seen] of cases) {
+    const S = begin();
+    const before = seen(S);
+    run(S, `false && ${command}`, `echo ${command}`);
+    assert.equal(seen(S), before, command);
+    output(S, command);
+    assert.notEqual(seen(S), before, `samotné ${command} musí fungovat`);
+  }
 });
 
 // ---------------------------------------------------------------- co krok uzná a co ne
@@ -434,4 +447,291 @@ test('ExecStart=/usr/bin/env bez programu je chyba služby, hra nespadne', () =>
   const unit = reach(startOf('m2'), 'service');
   output(unit, 'echo -e "[Service]\\nExecStart=/usr/bin/env" | sudo tee /etc/systemd/system/test.service; sudo systemctl start test');
   assert.match(output(unit, 'systemctl status test'), /inactive|failed/);
+});
+
+// ---------------------------------------------------------------- uložený postup
+
+test('postup uložený první verzí hry se převede a jde dohrát', () => {
+  // Skutečné uložení z commitu 59e7b44: mise 04, playbook jednou prošel.
+  const S = game.restore(gunzipSync(readFileSync(new URL('fixtures/save-v1.json.gz', import.meta.url))).toString());
+  assert.deepEqual([S.mission, step(S), S.v], ['m4', 'again', world.SAVE_VERSION]);
+  assert.ok(world.inventory(S).some(({ name }) => name === 'site.yml'), 'soubory hráče zůstaly v inventáři');
+  finish(S, 'boss');
+  assert.equal(S.stage, 'done');
+});
+
+test('pravidlo, které si v postrotate smaže archiv, hru ani uložený postup nerozbije', () => {
+  const S = reach(startOf('boss'), 'rotate');
+  output(S, 'mkdir ~/apps/server/logs/stare.log.1; touch ~/apps/server/logs/stare.log ~/apps/server/logs/stare.log.1/poznamka');
+  game.run(S, 'sudo nano /etc/logrotate.d/krypta');
+  const rule = editOf(S).text.replace('copytruncate', 'copytruncate\n    postrotate\n        rm /home/deploy/apps/server/logs/*.1\n    endscript');
+  assert.equal(game.saveFile(S, rule), null);
+  assert.equal(game.restore(game.serialize(S))?.mission, 'boss');
+  game.closeEditor(S);
+  assert.equal(step(S), 'fleet');
+  output(S, 'sudo logrotate -f /etc/logrotate.d/krypta');
+  assert.equal(output(S, 'ls ~/apps/server/logs/stare.log.1'), 'poznamka\n', 'složka hráče na místě archivu zůstane');
+});
+
+test('služba ani logrotate, které volají samy sebe, hru nezahltí', () => {
+  const S = reach(startOf('boss'), 'rotate');
+  run(S, 'echo "/home/deploy/apps/server/logs/*.log {" > x; printf "daily\\npostrotate\\nlogrotate -f /etc/logrotate.d/x\\nendscript\\n}\\n" >> x; sudo cp x /etc/logrotate.d/x');
+  assert.match(output(S, 'sudo logrotate -f /etc/logrotate.d/x; pwd'), /home\/deploy/);
+  run(S, 'printf "[Service]\\nExecStart=/usr/bin/systemctl restart smycka\\n" | sudo tee /etc/systemd/system/smycka.service; sudo systemctl daemon-reload');
+  output(S, 'sudo systemctl start smycka');
+  assert.equal(output(S, 'pwd'), '/home/deploy\n');
+});
+
+test('složka na místě souboru, který hra čte, ji neshodí', () => {
+  const shop = reach(startOf('m3'), 'choose');
+  const { money } = shop;
+  output(shop, 'mkdir config.ini; vyber 4');
+  assert.deepEqual([step(shop), shop.money], ['second', money - 30]);
+
+  const S = startOf('m4');
+  output(S, 'ssh vps-01 "cd apps/server; rm VERSION; mkdir VERSION; sudo systemctl restart krypta"');
+  assert.match(output(S, 'ssh vps-01 systemctl status krypta'), /failed/);
+  output(S, 'ssh vps-01 "sudo rm /etc/systemd/system/krypta.service; sudo mkdir /etc/systemd/system/krypta.service; sudo systemctl daemon-reload; sudo reboot"');
+  assert.equal(output(S, 'pwd'), '/home/dev\n');
+});
+
+// ---------------------------------------------------------------- příkazy, které potichu škodily
+
+test('ansible: volba bez hodnoty nespolkne --check a nic neprovede', () => {
+  const S = startOf('boss');
+  output(S, 'ssh vps-01 "echo dulezite > x"');
+  for (const wrong of ['-f --check', '-f 0', '--forks=pet', '-l --check']) {
+    assert.match(output(S, `ansible vps-01 -i inventory.ini -m file -a "path=/home/deploy/x state=absent" ${wrong}`), /nic se nespustilo/, wrong);
+  }
+  assert.equal(output(S, 'ssh vps-01 cat x'), 'dulezite\n');
+});
+
+test('bash -n a noexec skript jen přečtou, neznámou volbu bash odmítne', () => {
+  const S = startOf('m1');
+  run(S, 'echo dulezite > x', 'echo "rm x" > s.sh', 'printf "set -n\\nrm x\\n" > t.sh');
+  for (const check of ['bash -n -c "rm x"', 'bash -nc "rm x"', 'bash -n s.sh', 'bash -o noexec s.sh', 'bash -en s.sh', 'bash t.sh']) assert.equal(output(S, `${check}; echo $?`), '0\n', check);
+  assert.match(output(S, 'bash -q s.sh; echo $?'), /neumí volbu -q.*\n2\n/);
+  assert.equal(output(S, 'cat x'), 'dulezite\n');
+  assert.equal(output(S, 'bash -ec "false; echo dal"; echo $?'), '1\n');
+  assert.equal(output(S, 'bash -euo pipefail -c "false | true; echo dal"; echo $?'), '1\n');
+  assert.equal(output(S, 'set -n; echo zije'), 'zije\n', 'otevřený terminál se tím vypnout nedá');
+});
+
+test('bash -n nasazovacího skriptu není nasazení', () => {
+  const S = reach(startOf('m4'), 'script');
+  act(S, editOf(S));
+  output(S, 'for i in {01..10}; do ssh -o StrictHostKeyChecking=accept-new vps-$i "cd apps/server && git pull && sudo systemctl restart krypta"; done');
+  output(S, 'bash -n ~/deploy.sh');
+  assert.equal(step(S), 'script');
+  output(S, 'bash ~/deploy.sh');
+  assert.equal(step(S), 'inventory');
+});
+
+test('složka nepřepíše soubor a přepsaný otevřený log dál zabírá místo', () => {
+  const S = startOf('m1');
+  run(S, 'echo dulezite > x', 'mkdir d');
+  for (const command of ['mv d x', 'cp -r d x', 'mv -f d x']) assert.match(output(S, command), /cannot overwrite non-directory/, command);
+  assert.equal(output(S, 'cat x'), 'dulezite\n');
+
+  const full = reach(startOf('boss'), 'free');
+  output(full, 'echo nic > ~/apps/server/logs/novy; mv ~/apps/server/logs/novy ~/apps/server/logs/server.log');
+  assert.match(output(full, 'df -h /'), /100%/);
+  assert.equal(step(full), 'free');
+  output(full, 'sudo systemctl restart krypta');
+  assert.equal(step(full), 'rotate');
+});
+
+test('za -- jsou jen jména souborů, i když vypadají jako volby', () => {
+  const S = startOf('m1');
+  run(S, 'echo dulezite > ./-f', 'echo cil > ./--force', 'rm -- --force');
+  assert.equal(output(S, 'cat ./-f'), 'dulezite\n');
+  assert.match(output(S, 'cat ./--force'), /No such file/);
+  run(S, 'echo a > ./-x', 'chmod 600 -- -x');
+  assert.match(output(S, 'ls -l ./-x'), /^-rw-------/);
+});
+
+test('Git ani systemctl cat neukážou soubor, který uživatel nesmí číst', () => {
+  const S = startOf('m4');
+  run(S, 'cd krypta-server', 'echo TAJNE | sudo tee zamceno', 'sudo chmod 600 zamceno');
+  assert.match(output(S, 'git add zamceno; echo $?'), /open\("zamceno"\): Permission denied[^]*\n128\n$/);
+  assert.match(output(S, 'git add .; echo $?'), /Permission denied[^]*\n128\n$/);
+  assert.equal(output(S, 'git diff --cached --name-only 2> /dev/null; git diff --cached'), '', 'nic se nepřipravilo');
+  run(S, 'echo moje >> README.md', 'sudo chown root README.md', 'sudo chmod 600 README.md');
+  assert.match(output(S, 'git diff README.md'), /Permission denied/);
+  assert.match(output(S, 'git commit -am vse'), /Permission denied/);
+  assert.equal(S.hosts.notebook.git['/home/dev/krypta-server'].ahead.length, 0);
+
+  output(S, 'ssh vps-01 sudo chmod 600 /etc/systemd/system/krypta.service');
+  assert.doesNotMatch(output(S, 'ssh vps-01 systemctl cat krypta'), /ExecStart/);
+  assert.match(output(S, 'ssh vps-01 sudo systemctl cat krypta'), /ExecStart/);
+});
+
+test('dva commity se stejnou zprávou se nespletou a push pošle oba', () => {
+  const S = startOf('m4');
+  output(S, 'cd krypta-server; git add VERSION; git commit -m x; git add CHANGELOG.md; git commit -m x; git push');
+  const { commits } = S.remote;
+  assert.equal(new Set(commits.map(({ hash }) => hash)).size, commits.length);
+  assert.equal(commits.at(-1).files.VERSION, '1.1\n');
+  assert.match(commits.at(-1).files['CHANGELOG.md'], /## 1\.1/);
+});
+
+test('git diff ukáže i přehozené řádky a drží se zadaných cest', () => {
+  const S = startOf('m4');
+  run(S, 'cd krypta-server', 'printf "A\\nB\\n" > plan', 'git add plan', 'git commit -m x', 'printf "B\\nA\\n" > plan');
+  assert.equal(output(S, 'git diff plan'), 'diff --git a/plan b/plan\n-A\n+A\n');
+  output(S, 'git add .');
+  assert.deepEqual(output(S, 'git diff --cached VERSION').match(/^diff.*$/gm), ['diff --git a/VERSION b/VERSION']);
+  assert.match(output(S, 'git diff --cached neni'), /ambiguous argument 'neni'/);
+  assert.match(output(S, 'git diff --blbost; echo $?'), /blbost/);
+});
+
+// ---------------------------------------------------------------- co mise uznaly omylem a co neuznaly
+
+test('mise 02: opsaný řádek logu není přečtený log, kopie a roura ano', () => {
+  const begin = () => reach(startOf('m2'), 'why');
+  const S = begin();
+  const line = S.hosts['vps-01'].fs['/home/deploy/apps/server/logs/server.log'].c.split('\n').find((text) => text.includes('SIGHUP'));
+  output(S, `echo "${line}"; echo "${line}" > x; cat x`);
+  assert.equal(step(S), 'why');
+  assert.equal(S.skills['logs-and-metrics'], undefined);
+  const log = '~/apps/server/logs/server.log';
+  for (const reading of [`grep SIGHUP ${log}`, `cp ${log} x; tail -n 1 x`, `cat ${log} | tail -n 1`, `nano ${log}`]) {
+    const T = begin();
+    if (T.shell.at(-1).host !== 'vps-01') output(T, 'ssh vps-01');
+    output(T, reading);
+    assert.notEqual(step(T), 'why', reading);
+  }
+  const far = begin();
+  if (far.shell.at(-1).host === 'vps-01') output(far, 'exit');
+  output(far, `scp vps-01:${log.slice(2)} kopie; grep WARN kopie`);
+  assert.notEqual(step(far), 'why', 'scp');
+});
+
+test('mise 02: že hra neběží, řekne top i služba hry, cizí služba ne', () => {
+  for (const [command, seen] of [
+    ['top', true], ['htop', true], ['lsof -i :8080', true], ['ps aux', true],
+    ['sudo touch /etc/systemd/system/jine.service; systemctl is-active jine', false],
+    ['sudo touch /etc/systemd/system/jine.service; systemctl status jine', false],
+  ]) {
+    const S = startOf('m2');
+    run(S, 'ssh vps-01', command);
+    assert.equal(step(S), seen ? 'why' : 'look', command);
+  }
+});
+
+test('mise 03: po restartu load balanceru platí konfigurace z disku', () => {
+  const S = reach(startOf('m3'), 'balancer');
+  for (const action of game.currentStep(S).solution(S).slice(0, 4)) act(S, action);
+  assert.match(output(S, 'sudo nginx -t'), /successful/);
+  output(S, 'sudo reboot');
+  assert.equal(step(S), 'dns');
+  run(S, 'ssh lb-01', 'echo blbost | sudo tee /etc/nginx/conf.d/z.conf', 'sudo reboot');
+  assert.equal(S.hosts['lb-01'].nginx.active, false, 's chybou v konfiguraci nginx nenaběhne');
+});
+
+test('mise 04: samotný nadpis 1.1 není seznam změn', () => {
+  const S = startOf('m4');
+  output(S, 'cd krypta-server; printf "# Změny\\n\\n## 1.1\\n\\n## 1.0\\n- první verze\\n" > CHANGELOG.md; git add .; git commit -m x; git push');
+  assert.equal(step(S), 'release');
+  assert.match(game.currentStep(S).nudge(S), /CHANGELOG/);
+  solve(S);
+  assert.equal(step(S), 'manual');
+});
+
+test('mise 04: návrat na 1.0 ani přepsané číslo verze nejsou aktualizace', () => {
+  const S = reach(startOf('m4'), 'manual');
+  output(S, 'for i in 01 02 03; do ssh -o StrictHostKeyChecking=accept-new vps-$i "cd apps/server; echo 1.1 > VERSION; sudo systemctl restart krypta"; done');
+  assert.equal(step(S), 'manual', 'číslo sedí, kód ne');
+  output(S, 'cd ~/krypta-server; echo 1.0 > VERSION; git add .; git commit -m zpet; git push');
+  assert.equal(step(S), 'manual');
+  assert.match(game.currentStep(S).nudge(S), /1\.0/);
+  solve(S);
+  assert.equal(step(S), 'script');
+});
+
+test('mise 04: nasazovací skript se pozná i jako čtvrtý v řádku', () => {
+  const S = reach(startOf('m4'), 'script');
+  act(S, editOf(S));
+  output(S, 'echo true > n; bash n; bash n; bash n; bash ~/deploy.sh');
+  assert.equal(step(S), 'inventory');
+});
+
+test('mise 04: změna schovaná za changed_when: false není běh beze změn', () => {
+  const S = reach(startOf('m4'), 'again');
+  output(S, 'echo "- {hosts: all, become: true, tasks: [{systemd: {name: krypta, state: restarted}, changed_when: false}]}" >> site.yml; ansible-playbook -i inventory.ini site.yml');
+  assert.equal(S.facts.playbook.changed, 0);
+  assert.equal(step(S), 'again');
+  assert.match(game.currentStep(S).nudge(S), /changed_when/);
+  solve(S);
+  assert.equal(S.stage, 'done', 'řešení si s takovým playbookem poradí');
+});
+
+test('mise 04: řešení playbooku zvládne i popis služby, který smí číst jen root', () => {
+  const S = reach(startOf('m4'), 'playbook');
+  output(S, 'for i in {01..10}; do ssh vps-$i sudo chmod 600 /etc/systemd/system/krypta.service; done');
+  solve(S);
+  assert.equal(step(S), 'again');
+});
+
+test('boss: pravidlo platí, jen když se log otočí dřív, než dojde disk', () => {
+  const start = reach(startOf('boss'), 'rotate');
+  const rule = (lines) => `/home/deploy/apps/server/logs/*.log {\n${lines.join('\n')}\nrotate 7\ncopytruncate\n}`;
+  for (const [lines, enough] of [
+    [['daily', 'compress'], true], [['size 1G', 'compress'], true], [['size 100M', 'compress'], true], [['weekly', 'maxsize 500M', 'compress'], true],
+    [['size 100G', 'compress'], false], [['daily', 'size 100G', 'compress'], false], [['daily', 'weekly', 'compress'], false],
+    [['daily', 'minsize 30G', 'compress'], false], [['daily', 'compress', 'nocompress'], false], [['size mnoho', 'compress'], false], [['weekly', 'compress'], false],
+  ]) {
+    const S = structuredClone(start);
+    output(S, `printf '${rule(lines).replaceAll('\n', '\\n')}\\n' | sudo tee /etc/logrotate.d/krypta`);
+    assert.equal(step(S), enough ? 'fleet' : 'rotate', lines.join(', '));
+    if (!enough) assert.ok(game.currentStep(S).nudge(S), `${lines.join(', ')} bez vysvětlení`);
+  }
+});
+
+test('boss: zkouška pravidla nanečisto hráče neodhlásí', () => {
+  const S = reach(startOf('boss'), 'rotate');
+  output(S, `printf '/home/deploy/apps/server/logs/*.log {\\ndaily\\nrotate 7\\ncompress\\npostrotate\\nreboot\\nendscript\\n}\\n' | sudo tee /etc/logrotate.d/krypta`);
+  assert.equal(S.shell.at(-1).host, 'vps-03');
+});
+
+// ---------------------------------------------------------------- noc a inventář
+
+test('hvězda Samo a poděkování čekají na noc, ve které opravdu přišlo všechno', () => {
+  const S = startOf('boss');
+  finish(S, 'boss');
+  const T = structuredClone(S);
+  output(S, 'ansible all -i inventory.ini -b -m systemd -a "name=krypta state=stopped"');
+  const { report } = game.goToSleep(S);
+  assert.deepEqual([report.manual, report.outages > 0, report.kinds.includes('pad')], [0, true, false]);
+  assert.equal(S.stars.boss.got[2], false);
+  assert.equal(S.achievements.obsolete, undefined);
+  assert.doesNotMatch(S.discord.at(-1).text, /bez jedinýho výpadku/);
+
+  game.goToSleep(T);
+  assert.equal(T.stars.boss.got[2], true);
+  assert.equal(T.achievements.obsolete, true);
+  assert.match(T.discord.at(-1).text, /bez jedinýho výpadku/);
+});
+
+test('noc trvá osm hodin od chvíle, kdy hráč opravdu usnul', () => {
+  for (const [wait, from, to] of [[0, '22:00', '06:00'], [10800, '23:01', '07:01'], [20400, '01:41', '09:41']]) {
+    const S = startOf('m2');
+    output(S, `sleep ${wait}`);
+    const before = S.clock;
+    const { report } = game.goToSleep(S);
+    assert.deepEqual([report.events[0].time, world.clockText(S.clock)], [from, to]);
+    assert.ok(S.clock - before <= 10 * 3600, 'na další večer se nečeká');
+    assert.match(S.term.at(-1).s, new RegExp(`${from} až ${to}`));
+  }
+});
+
+test('inventář má i soubor od Ansible a stejný soubor na víc serverech jen jednou', () => {
+  const S = startOf('boss');
+  output(S, 'ansible vps-01 -i inventory.ini -m copy -a "content=ahoj dest=plan.txt"');
+  const find = (name) => world.inventory(S).filter((item) => item.name === name);
+  assert.deepEqual(find('plan.txt').map(({ host, content }) => [host, content]), [['vps-01', 'ahoj']]);
+  output(S, 'ansible krypta -i inventory.ini -m copy -a "content=ahoj dest=plan.txt"');
+  assert.deepEqual(find('plan.txt').map(({ hosts }) => hosts.length), [10]);
+  output(S, 'ssh vps-05 "echo jinak > plan.txt"');
+  assert.deepEqual(find('plan.txt').map(({ hosts }) => hosts.length).sort(), [1, 9]);
 });

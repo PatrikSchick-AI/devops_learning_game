@@ -113,6 +113,17 @@ test('postup přežije obnovení stránky, misi i celou hru jde začít znovu', 
   expect(Object.keys((await state(page)).skills)).toEqual([]);
 });
 
+test('uložený postup, kterému hra nerozumí, nezmizí bez řeči', async ({ page }) => {
+  await page.addInitScript(() => localStorage.getItem('production-save-zaloha') ?? localStorage.setItem('production-save', '{"v":99,"moje":"hra"}'));
+  await page.goto('/');
+  await expect(page.locator('.term-log')).toContainText('Uložený postup nejde načíst');
+  await type(page, 'start');
+  await type(page, 'pwd');
+  expect(await page.evaluate(() => localStorage.getItem('production-save-zaloha'))).toBe('{"v":99,"moje":"hra"}');
+  await page.reload();
+  await expect(page.locator('.term-log')).toContainText('/home/dev');
+});
+
 test('druhé okno převezme postup a nepřepíše ho starým stavem', async ({ page, context }) => {
   await openWith(page, startOf('m1'));
   const other = await context.newPage();
@@ -139,6 +150,15 @@ test('inventář ukáže i krátké soubory, stejná jména zvlášť a vždy po
     await item.locator('summary').click();
     await expect(item.locator('pre')).toHaveText(`${content}\n`);
   }
+});
+
+test('inventář ukáže soubor, který Ansible rozeslal, jednou a řekne, kde všude je', async ({ page }) => {
+  await openWith(page, startOf('boss'));
+  await type(page, 'ansible vps-01,vps-02 -i inventory.ini -m copy -a "content=ahoj dest=plan.txt"');
+  await tab(page, 'Inventář');
+  const item = page.locator('.inventory > li').filter({ hasText: '/home/deploy/plan.txt' });
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('stejný i na vps-02');
 });
 
 test('druhé okno nezahodí rozepsaný soubor a neuložený text hlídá i zavření stránky', async ({ page, context }) => {

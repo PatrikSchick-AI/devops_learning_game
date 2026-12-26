@@ -2,7 +2,7 @@
 import * as vfs from './fs.js';
 import { Exit, makeContext, runText } from './shell.js';
 import { PORT, ZONE, DOMAIN, answers, appOf, balancerBackends, diskFull, hears, hostByAddress, listensOutside, resolveName, stamp } from './world.js';
-import { hangup, reboot } from './services.js';
+import { hangup, noteLog, reboot } from './services.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
@@ -38,7 +38,7 @@ export function sshTarget(ctx, target, explicitUser) {
 export function trust(S, host) {
   host.known = true;
   const file = S.hosts.notebook.fs['/home/dev/.ssh/known_hosts'];
-  if (file && !file.c.includes(`${host.ip} `)) file.c += `${host.ip} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${host.name.replace('-', '')}\n`;
+  if (file?.t === 'f' && !file.c.includes(`${host.ip} `)) file.c += `${host.ip} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${host.name.replace('-', '')}\n`;
 }
 
 export function ssh(ctx, args) {
@@ -107,6 +107,7 @@ export function enter(ctx, host, { user, denied, address }, command) {
     return 255;
   }
   if (command) {
+    ctx.budget.reached.push(host.name);
     const remote = makeContext(S, { host: host.name, user, emit: ctx.emit, budget: ctx.budget });
     return runText(remote, command);
   }
@@ -185,6 +186,7 @@ export function scp(ctx, args) {
     if (from.fs[from.path]?.t === 'd') throw new vfs.FsError('not a regular file');
     const target = to.fs[to.path]?.t === 'd' ? `${to.path === '/' ? '' : to.path}/${vfs.base(from.path)}` : to.path;
     const content = vfs.read(from.fs, from.path, from.user);
+    noteLog(ctx.S, from.host ?? ctx.H, from.path);
     vfs.write(to.fs, target, content, to.user);
     ctx.out(`${vfs.base(from.path).padEnd(40)} 100% ${String(content.length).padStart(5)}\n`);
     return 0;
@@ -386,7 +388,7 @@ export function parseZone(text) {
 
 /** Zónový soubor se zveřejní, jakmile se změní, ať ho přepsal editor, sed nebo přesměrování. */
 export function syncZone(S, tell) {
-  const text = S.hosts.notebook.fs[ZONE]?.c;
+  const text = vfs.textAt(S.hosts.notebook.fs, ZONE);
   if (text === undefined || text === S.dns.source) return;
   S.dns.source = text;
   tell(`${publishZone(S)}\n`);

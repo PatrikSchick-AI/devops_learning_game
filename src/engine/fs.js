@@ -79,6 +79,20 @@ export function read(fs, path, user) {
   return node.c;
 }
 
+/** Text souboru, nebo undefined, když tam soubor není. Místo souboru může ležet i složka stejného jména. */
+export const textAt = (fs, path) => (fs[path]?.t === 'f' ? fs[path].c : undefined);
+
+/** Smí uživatel soubor přečíst? Rozhodují i práva všech složek nad ním. */
+export function readable(fs, path, user) {
+  try {
+    read(fs, path, user);
+    return true;
+  } catch (error) {
+    if (!(error instanceof FsError)) throw error;
+    return false;
+  }
+}
+
 /** Zápis hráče. Značka `mine` pozná jeho soubory pro inventář. */
 export function write(fs, path, content, user, { append = false, mode = 0o644 } = {}) {
   const node = at(fs, path, user);
@@ -125,6 +139,7 @@ export function copy(fs, from, to, user, targetFs = fs) {
     if (node.t === 'd') {
       if (!can(node, user, 4)) throw new FsError('Permission denied');
       if (!targetFs[target]) mkdir(targetFs, target, user);
+      else if (targetFs[target].t !== 'd') throw new FsError('cannot overwrite non-directory with directory');
     } else {
       const made = write(targetFs, target, read(fs, key, user), user);
       made.m = node.m;
@@ -139,6 +154,7 @@ export function move(fs, from, to, user) {
   writableParent(fs, from, user);
   writableParent(fs, to, user);
   if (fs[to]?.t === 'd') throw new FsError('Is a directory');
+  if (fs[to] && fs[from].t === 'd') throw new FsError('cannot overwrite non-directory with directory');
   for (const key of subtree(fs, from)) {
     fs[to + key.slice(from.length)] = fs[key];
     delete fs[key];

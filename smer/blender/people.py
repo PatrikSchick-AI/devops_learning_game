@@ -779,11 +779,8 @@ def fit_karel(parts):
         v.co.x = nx; v.co.y += (nx * nx - x * x) / 0.34
 
 
-def player(at, heading, keys):
-    """Sedí u stolu. `at` je střed sedáku na zemi, `heading` směr pohledu těla, `keys` místa obou rukou ve světě."""
-    rig, parts, shoes = spawn('hráč')
-    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z')
-    local = world.inverted(); last = [v.co.copy() for v in shoes.data.vertices]
+def sit(rig, last, keys):
+    """Posadí kostru ke stolu. `last` jsou body bot v klidové póze, `keys` místa pravé a levé ruky v souřadnicích postavy. Vrací zápěstí."""
     root = rig.pose.bones['pelvis']; bpy.context.view_layer.update()
     hip = rig.pose.bones['thigh_l'].head.z
     root.matrix = Matrix.Translation((0, 0.05, 0.575 - hip)) @ root.matrix; bpy.context.view_layer.update()
@@ -793,21 +790,34 @@ def player(at, heading, keys):
     for side, sx, foot, yaw, pitch in (('l', 1, (0.175, -0.37), 10, 0), ('r', -1, (-0.165, -0.27), -8, 12)):
         plant(rig, side, foot, yaw, pitch, (sx * 0.2, -1.3, 0.9), last, 0.006)
         # Konečky prstů dosednou přesně na klávesy: zápěstí se posouvá, dokud prsty nejsou na místě.
-        key = local @ Vector(keys[0 if side == 'r' else 1]); wrist = key + Vector((sx * 0.02, 0.14, 0.06))
+        key = Vector(keys[0 if side == 'r' else 1]); wrist = key + Vector((sx * 0.02, 0.14, 0.06))
         for _ in range(5):
             reach(rig, (f'upperarm_{side}', f'lowerarm_{side}'), wrist, (sx * 0.62, 0.25, 0.60)); orient(rig, side, (-sx * 0.16, -1, -0.10), (0, -0.1, -1)); curl(rig, side, (20, 24, 25, 22), thumb=(4, 8))
             tips = [rig.pose.bones[f'{f}_03_{side}'].tail.copy() for f in ('index', 'middle', 'ring', 'pinky')]; c = sum(tips, Vector()) / 4
             wrist += Vector((key.x - c.x, key.y - c.y, key.z + 0.001 - min(t.z for t in tips)))
         wrists.append(rig.pose.bones[f'hand_{side}'].head + Vector((0, 0.025, 0.0)))
+    return wrists
+
+
+def on_keys(S):
+    """Místa pravé a levé ruky na klávesnici ve světě."""
+    kb = S['veci']['klavesnice']; r = math.radians(kb['otoceni']); side, toward = Vector((math.cos(r), math.sin(r), 0)), Vector((math.sin(r), -math.cos(r), 0))
+    c = Vector((kb['x'], kb['y'], 0.796)) + toward * 0.012
+    return c + side * 0.085, c - side * 0.085
+
+
+def player(at, heading, keys):
+    """Sedí u stolu. `at` je střed sedáku na zemi, `heading` směr pohledu těla, `keys` místa obou rukou ve světě."""
+    rig, parts, shoes = spawn('hráč')
+    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z')
+    wrists = sit(rig, [v.co.copy() for v in shoes.data.vertices], [world.inverted() @ Vector(k) for k in keys])
     rest = frames(rig); out, solid = freeze(rig, parts); skin(out, 'hráč', rest, look=-6, nod=-4)
     wear_player(out, solid, rest, shoes, wrists)
     return seat(out, world, 'hráč')
 
 
-def karel(at, heading, box_hand=None):
-    """Vchází dveřmi, v levé ruce nese krabici od pizzy, pravou zdraví."""
-    rig, parts, shoes = spawn('Karel'); fit_karel(parts)
-    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z'); last = [v.co.copy() for v in shoes.data.vertices]
+def carry(rig, last):
+    """Krok do dveří: levá ruka nese krabici od pizzy, pravá zdraví. Vrací zápěstí."""
     root = rig.pose.bones['pelvis']; bpy.context.view_layer.update()
     root.matrix = Matrix.Translation((0.01, 0, -0.030)) @ root.matrix; bpy.context.view_layer.update()
     turn(rig, 'pelvis', z=5, y=1.5); turn(rig, 'spine_01', x=2, y=-1.5); turn(rig, 'spine_02', x=3, z=-6); turn(rig, 'spine_03', x=2, z=-5)
@@ -818,16 +828,27 @@ def karel(at, heading, box_hand=None):
     aim(rig, 'thumb_01_l', (0.08, -0.38, 0.92)); aim(rig, 'thumb_02_l', (-0.14, -0.30, 0.94)); aim(rig, 'thumb_03_l', (-0.82, -0.52, -0.10))
     # Pravá ruka zdraví zvednutou dlaní.
     reach(rig, ('upperarm_r', 'lowerarm_r'), (-0.40, -0.23, 1.405), (-0.62, 0.35, 0.95)); orient(rig, 'r', (-0.16, -0.10, 0.98), (0.10, -0.98, -0.05)); curl(rig, 'r', (9, 5, 9, 15), thumb=(-6, 4), first=0.6)
-    wrists = [rig.pose.bones[f'hand_{s}'].head.copy() for s in 'lr']; rest = frames(rig)
-    out, solid = freeze(rig, parts)
-    # Krabice dosedne na prsty, které jsou pod ní, a bokem se opře o palec.
-    near = lambda names: [v.co.copy() for v, w in zip(out['tělo'].data.vertices, weights(out['tělo'], names)) if w > 0.5 and (v.co - wrists[0]).length < 0.25]
+    return [rig.pose.bones[f'hand_{s}'].head.copy() for s in 'lr']
+
+
+def on_fingers(body, wrist):
+    """Místo a natočení krabice: dosedne na prsty, které jsou pod ní, a bokem se opře o palec."""
+    near = lambda names: [v.co.copy() for v, w in zip(body.data.vertices, weights(body, names)) if w > 0.5 and (v.co - wrist).length < 0.25]
     pads, thumb = near(('index', 'middle', 'ring', 'pinky')), near(('thumb',)); tilt = math.radians(28); inward = Vector((-math.cos(tilt), -math.sin(tilt), 0))
     mid = sum(pads, Vector()) / len(pads); mid.z = sorted(v.z for v in pads)[-max(1, len(pads) // 12)]
     for _ in range(3):
         edge = max(v.dot(inward) for v in thumb if mid.z < v.z < mid.z + 0.030) + 0.001; mid.z = max(v.z for v in pads if v.dot(inward) > edge + 0.006) - 0.001
     mid += inward * (edge + 0.165 - mid.dot(inward))
     print('palec nad víkem', round(max(v.z for v in thumb) - mid.z - 0.040, 3))
+    return mid, tilt
+
+
+def karel(at, heading, box_hand=None):
+    """Vchází dveřmi, v levé ruce nese krabici od pizzy, pravou zdraví."""
+    rig, parts, shoes = spawn('Karel'); fit_karel(parts)
+    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z')
+    wrists = carry(rig, [v.co.copy() for v in shoes.data.vertices]); rest = frames(rig)
+    out, solid = freeze(rig, parts); mid, tilt = on_fingers(out['tělo'], wrists[0])
     skin(out, 'Karel', rest, look=-15, nod=-2); wear_karel(out, solid, rest, shoes, wrists)
     e, out = seat(out, world, 'Karel')
     from things import pizza_box
@@ -839,10 +860,8 @@ def karel(at, heading, box_hand=None):
 def cast(M):
     """Obsadí scénu podle scena.json."""
     import room
-    S = room.S; p, k, kb = S['postavy']['hrac'], S['postavy']['karel'], S['veci']['klavesnice']
-    r = math.radians(kb['otoceni']); side, toward = Vector((math.cos(r), math.sin(r), 0)), Vector((math.sin(r), -math.cos(r), 0))
-    c = Vector((kb['x'], kb['y'], 0.796)) + toward * 0.012
-    player((p['x'], p['y']), math.radians(p['otoceni']), (c + side * 0.085, c - side * 0.085)); karel((k['x'], k['y']), math.radians(k['otoceni']))
+    S = room.S; p, k = S['postavy']['hrac'], S['postavy']['karel']
+    player((p['x'], p['y']), math.radians(p['otoceni']), on_keys(S)); karel((k['x'], k['y']), math.radians(k['otoceni']))
 
 
 # ---------------------------------------------------------------- portréty

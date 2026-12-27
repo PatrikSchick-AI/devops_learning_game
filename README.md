@@ -128,6 +128,8 @@ godot --headless --path godot --import
 godot --headless --path godot -s res://nastroje/prekazky.gd                            # kudy se dá chodit
 ```
 
+Scénu jde vyfotit i bez hry: `blender -b .dilna/blend/byt.blend -P smer/blender/shot.py -- nahled.png`.
+
 ## Testy
 
 ```

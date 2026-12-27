@@ -23,6 +23,7 @@ const VALUES = {
 };
 /** Tyhle by na skutečném serveru změnily, kdo se přihlásí. Simulátor je neumí, takže s nimi nastavení nenačte. */
 const UNABLE = ['allowusers', 'allowgroups', 'denyusers', 'denygroups', 'authenticationmethods', 'authorizedkeysfile', 'authorizedkeyscommand', 'listenaddress', 'match', 'port', 'strictmodes', 'trustedusercakeys', 'forcecommand', 'chrootdirectory', 'disableforwarding', 'allowtcpforwarding', 'maxauthtries'];
+const INCLUDE_DEPTH = 16; // stejná mez jako v OpenSSH
 const DEFAULTS = { passwordauthentication: 'yes', pubkeyauthentication: 'yes', kbdinteractiveauthentication: 'yes', permitrootlogin: 'prohibit-password' };
 
 /** Přečte nastavení z disku. Platí první nalezená hodnota a Include se čte na místě, kde stojí. */
@@ -31,8 +32,14 @@ export function readConfig(host) {
   const from = {}; // odkud hodnota je, ať jde vysvětlit, proč pozdější řádek neplatí
   const wrong = [];
   const unable = [];
-  const readFile = (path) => {
+  let reads = 0;
+  const readFile = (path, depth = 0) => {
     const bad = [];
+    reads += 1;
+    if (depth > INCLUDE_DEPTH || reads > 500) {
+      wrong.push('Too many recursive configuration includes');
+      return;
+    }
     for (const [index, raw] of (vfs.textAt(host.fs, path) ?? '').split('\n').entries()) {
       const words = (raw.replace(/(^|\s)#.*$/, '').match(/"[^"]*"|[^\s="]+/g) ?? []).map((word) => word.replace(/^"|"$/g, ''));
       if (!words.length) continue;
@@ -45,18 +52,18 @@ export function readConfig(host) {
         for (const pattern of values) {
           const folder = vfs.parent(pattern);
           for (const file of vfs.children(host.fs, folder).filter((one) => vfs.matches(vfs.base(pattern), one))) {
-            readFile(`${folder}/${file}`);
+            readFile(`${folder}/${file}`, depth + 1);
             if (wrong.length) return;
           }
         }
       } else if (Object.hasOwn(VALUES, key) && values.length > 1) bad.push(`${place}: keyword ${name} extra arguments at end of line`);
-      else if (Object.hasOwn(VALUES, key) && !VALUES[key].includes(values[0])) {
+      else if (Object.hasOwn(VALUES, key) && !VALUES[key].includes(values[0].toLowerCase())) {
         wrong.push(`${place}: unsupported option "${values[0]}".`);
         return;
       } else {
         if (UNABLE.includes(key)) unable.push(name);
         if (conf[key] === undefined) {
-          conf[key] = values.join(' ');
+          conf[key] = Object.hasOwn(VALUES, key) ? values[0].toLowerCase() : values.join(' ');
           from[key] = path;
         }
       }
@@ -125,6 +132,7 @@ export function sshService(ctx, verb, name, deny) {
     for (const { t, from, text } of host.journal.filter((line) => line.unit === name).slice(-6)) ctx.out(`${stamp(t)} ${host.name} ${from}: ${text}\n`);
     return service.active ? 0 : 3;
   }
+  if (verb === 'enable') return ctx.user === 'root' ? 0 : deny(`${verb} ${name}`); // start po zapnutí už povolený je
   if (!['reload', 'restart', 'start'].includes(verb)) {
     ctx.err(`simulátor: systemctl ${verb} ssh by ti zavřel dveře na server, nic se nezměnilo\n`);
     return 1;
@@ -147,7 +155,7 @@ export function sshService(ctx, verb, name, deny) {
     ctx.err(`Job for ${name} failed because the control process exited with error code.\nSee "systemctl status ${name}" and "journalctl -xeu ${name}" for details.\n`);
     return 1;
   }
-  Object.assign(service, { active: true, conf: running(found), loaded: S.clock });
+  Object.assign(service, { active: true, conf: running(found), loadedAt: (S.course.count += 1) }); // stejné počítadlo jako přihlášení
   writeLog(S, host, 'Server listening on 0.0.0.0 port 22.');
   return 0;
 }
@@ -157,7 +165,18 @@ export const methods = (host) => (host.role === 'git' ? ['publickey'] : [['pubke
 
 export const homeOf = (user) => (user === 'root' ? '/root' : `/home/${user}`);
 export const keysFile = (user) => `${homeOf(user)}/.ssh/authorized_keys`;
-export const authorized = (host, user) => (vfs.textAt(host.fs, keysFile(user)) ?? '').split('\n').map(parsePublic).filter(Boolean);
+/** Řádky s klíči, jak je přečte sshd: s právy uživatele, takže co nepřečte on, to nepřečte ani server. */
+function keyLines(host, user) {
+  if (!vfs.textAt(host.fs, keysFile(user)) || !vfs.readable(host.fs, keysFile(user), user)) return [];
+  return host.fs[keysFile(user)].c.split('\n').flatMap((text, index) => {
+    const key = parsePublic(text);
+    return key ? [{ ...key, line: index + 1 }] : [];
+  });
+}
+export const authorized = (host, user) => keyLines(host, user).filter(({ options }) => !options);
+/** Volby před klíčem podle sshd(8). Neznámé slovo řádek vyřadí i doopravdy, tyhle vyřadí jen simulátor a musí to říct. */
+const KEY_OPTIONS = /^(agent-forwarding|cert-authority|command|environment|expiry-time|from|no-[a-z0-9-]+|permitlisten|permitopen|port-forwarding|principals|pty|restrict|tunnel|user-rc|verify-required|x11-forwarding)(?![a-z0-9-])/i;
+export const limited = (host, user, blob) => (host.role === 'git' ? null : keyLines(host, user).find((key) => key.blob === blob && KEY_OPTIONS.test(key.options)) ?? null);
 
 /** Proč sshd souboru s klíči nevěří: může ho přepsat někdo jiný. Kontroluje soubor i každou složku až k domovské. */
 export function looseModes(host, user) {
@@ -167,6 +186,16 @@ export function looseModes(host, user) {
     return node && (![user, 'root'].includes(node.o) || node.m & 0o022);
   });
   return path ? { path, kind: host.fs[path].t === 'd' ? 'directory' : 'file' } : null;
+}
+
+/** Proč sshd soubor s klíči přeskočil: { log, remote }, kde `remote` pošle i přihlášenému klientovi. Null, když ho přečetl. */
+export function skipped(host, user) {
+  const file = keysFile(user);
+  if (host.sshd.conf.pubkeyauthentication !== 'yes' || !host.fs[file]) return null;
+  if (!vfs.readable(host.fs, file, user)) return { log: `Could not open user '${user}' authorized keys '${file}': Permission denied` };
+  const loose = looseModes(host, user);
+  const why = loose && `bad ownership or modes for ${loose.kind} ${loose.path}`;
+  return why ? { log: `Authentication refused: ${why}`, remote: `Ignored authorized keys: ${why}` } : null;
 }
 
 /** Pustí server uživatele s tímhle klíčem? */
@@ -185,10 +214,7 @@ export function acceptsPassword(host, user, given) {
 export function logLogin(S, host, user, from, result, blob) {
   if (host.role === 'git') return;
   const place = `${user} from ${from} port ${40000 + (host.nextPid * 37) % 20000}`;
-  if (result === 'refused-modes') {
-    const { path, kind } = looseModes(host, user);
-    writeLog(S, host, `Authentication refused: bad ownership or modes for ${kind} ${path}`);
-  } else if (result === 'key') writeLog(S, host, `Accepted publickey for ${place} ssh2: ED25519 ${fingerprint(blob)}`);
+  if (result === 'key') writeLog(S, host, `Accepted publickey for ${place} ssh2: ED25519 ${fingerprint(blob)}`);
   else if (result === 'password') writeLog(S, host, `Accepted password for ${place} ssh2`);
   else if (result === 'bad-password') writeLog(S, host, `Failed password for ${Object.hasOwn(host.accounts, user) ? '' : 'invalid user '}${place} ssh2`);
   else writeLog(S, host, `Connection closed by authenticating user ${place.replace(' from', '')} [preauth]`);

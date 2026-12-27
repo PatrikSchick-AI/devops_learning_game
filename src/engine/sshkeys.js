@@ -43,12 +43,12 @@ export const secret = (text) => (text ? [...sha256(bytes(`kurz ${text}`)).slice(
 export const publicLine = ({ blob, comment }) => `ssh-ed25519 ${blob}${comment ? ` ${comment}` : ''}\n`;
 export const privateText = ({ blob, comment, lock }) => `${PRIVATE}\nverejny: ${blob}\nkomentar: ${comment}\nheslo: ${lock || 'zadne'}\n`;
 
-/** Řádek s veřejným klíčem: { blob, comment }, nebo null. Před typem klíče smí v authorized_keys stát volby. */
+/** Řádek s veřejným klíčem: { blob, comment, options }, nebo null. Před typem klíče smí v authorized_keys stát volby. */
 export function parsePublic(line) {
   const words = line.trim().split(/\s+/);
   const at = words.indexOf('ssh-ed25519');
   if (line.trim().startsWith('#') || at < 0 || !BLOB.test(words[at + 1] ?? '')) return null;
-  return { blob: words[at + 1], comment: words.slice(at + 2).join(' ') };
+  return { blob: words[at + 1], comment: words.slice(at + 2).join(' '), options: words.slice(0, at).join(' ') };
 }
 
 export function parsePrivate(text) {

@@ -38,6 +38,8 @@ const login = (S, host, fits = () => true) => since(S, 'logins').some((one) => o
 const refused = (S, host, fits = () => true) => since(S, 'refusals').some((one) => one.host === host && fits(one));
 const knows = (S, name) => knownHosts(text(S, 'notebook', `${SSH}/known_hosts`)).some(({ names, blob }) => names.includes(IP[name] ?? name) && blob === S.hosts[name].hostKey);
 const opens = (S, name, blob) => acceptsKey(S.hosts[name], name === 'github.com' ? 'git' : 'deploy', blob);
+/** Odhlásil se hráč z tohohle serveru až v tomhle kroku? Druhé okno na něm klidně zůstane. Kdo odešel dřív, na serveru už není vůbec. */
+const left = (S, name) => saw(S, `left:${name}`) > S.course.mark || !opened(S, name);
 const opened = (S, name) => windowsOf(S).filter(({ shell }) => shell.some(({ host }) => host === name)).length;
 /** Klíče, které agent právě drží v tomhle okně. Null, když žádný agent neběží. */
 const held = (S) => {
@@ -50,6 +52,8 @@ const usesOnly = (S, name, path) => {
   const { conf } = clientFor(S, name);
   return conf?.identityfile[0] === path && conf.identitiesonly?.toLowerCase() === 'yes';
 };
+/** Nové přihlášení klíčem, které přišlo až po načtení zamčeného nastavení. */
+const afterLock = (S, name) => { const { conf, loadedAt = Infinity } = S.hosts[name].sshd; return hardened(conf) && login(S, name, ({ how, n }) => how !== 'password' && n > loadedAt); };
 const hardened = (conf) => conf.passwordauthentication === 'no' && conf.permitrootlogin === 'no';
 /** Klíč, jaký byl na začátku úkolu. */
 const before = (S, path) => parsePrivate(vfs.textAt(S.course.backup?.hosts.notebook.fs ?? {}, path) ?? '')?.blob;
@@ -57,8 +61,8 @@ const intact = (S, path) => Boolean(before(S, path)) && keyAt(S, path)?.blob ===
 
 // ---------------------------------------------------------------- společné rady
 
-const wrongPass = (output, what) => (/incorrect passphrase|Bad passphrase|(Enter passphrase for[^\n]*\n){2}/.test(output) ? `Heslo ke klíči nesedělo. Správné je \`${what}\`. Při psaní se neukazuje, takže překlep nepoznáš. Prostě ho napiš znovu.` : null);
-const badPassword = (output, what) => (/try again|Permission denied \(publickey,password\)/.test(output) ? `Heslo účtu nesedělo. Správné je \`${what}\`. Terminál ho při psaní neukazuje, ani hvězdičky. Po třech špatných pokusech to \`ssh\` vzdá a pustíš příkaz znovu.` : null);
+const wrongPass = (S, what) => (S.course.missed === 'key' ? `Heslo ke klíči nesedělo. Správné je \`${what}\`. Při psaní se neukazuje, takže překlep nepoznáš. Prostě ho napiš znovu.` : null);
+const badPassword = (S, what) => (S.course.missed === 'account' ? `Heslo účtu nesedělo. Správné je \`${what}\`. Terminál ho při psaní neukazuje, ani hvězdičky. Po třech špatných pokusech to \`ssh\` vzdá a pustíš příkaz znovu.` : null);
 
 // ---------------------------------------------------------------- lekce 1
 
@@ -107,7 +111,7 @@ const l1 = {
       check: (S) => login(S, 'vps-01') || opened(S, 'vps-01') > 0, done: 'jsi přihlášený na vps-01',
       result: 'Změnil se začátek řádku: místo `dev@notebook` tam je `deploy@vps-01`. Všechno, co teď napíšeš, se děje na serveru. Na tenhle začátek se dívej vždycky, než pustíš něco nebezpečného.',
       link: ['ssh(1): způsoby přihlášení', man('ssh', 'AUTHENTICATION')],
-      advice: (S, output) => badPassword(output, L1_PASSWORD['vps-01']) ?? (S.mode ? null : `Dotaz na heslo zmizel. Pusť znovu \`ssh deploy@${IP['vps-01']}\`.`),
+      advice: (S, output) => badPassword(S, L1_PASSWORD['vps-01']) ?? (S.mode ? null : `Dotaz na heslo zmizel. Pusť znovu \`ssh deploy@${IP['vps-01']}\`.`),
     },
     {
       id: 'zdroj', title: 'Podívej se, odkud se otisk bere', on: 'vps-01',
@@ -122,7 +126,7 @@ const l1 = {
       id: 'odhlas', title: 'Odhlas se',
       why: 'Spojení se ukončuje stejně jako každý shell. Zavřít okno by fungovalo taky, ale takhle vidíš, že ses vrátil na svůj notebook.',
       command: 'exit', parts: [['exit', 'ukončí shell na serveru a s ním i spojení; stejně funguje Ctrl+D']],
-      check: (S) => here(S) === 'notebook' && saw(S, `read:notebook:${HOME}/poznamky.txt`) && !S.mode, done: 'začátek řádku je zase dev@notebook',
+      check: (S) => here(S) === 'notebook' && left(S, 'vps-01') && !S.mode, done: 'začátek řádku je zase dev@notebook',
       result: '`Connection to 203.0.113.11 closed` potvrzuje, že spojení skončilo. Server běží dál, jen na něm už nejsi.',
       link: ['ssh(1): kdy spojení končí', man('ssh', 'AUTHENTICATION')],
     },
@@ -142,7 +146,7 @@ const l1 = {
       check: (S) => login(S, 'vps-01'), done: 'jsi zase na vps-01 a na otisk se nikdo neptal',
       result: 'Dotaz na otisk zmizel, zůstalo jen heslo. Toho se zbavíš v další lekci, až budeš mít vlastní klíč.',
       link: ['ssh_config(5): UserKnownHostsFile', man('ssh_config', 'UserKnownHostsFile')],
-      advice: (S, output) => badPassword(output, L1_PASSWORD['vps-01']),
+      advice: (S, output) => badPassword(S, L1_PASSWORD['vps-01']),
     },
     {
       id: 'sam', title: 'Teď sám: druhý server',
@@ -155,7 +159,7 @@ const l1 = {
       help: [['exit', 'Jestli jsi ještě na vps-01, nejdřív se odhlas.'], ['cat poznamky.txt', 'Najdi adresu, heslo a otisk serveru vps-02.'], [`ssh deploy@${IP['vps-02']}`, 'Porovnej otisk s poznámkami a odpověz yes.'], [L1_PASSWORD['vps-02'], 'Heslo k účtu deploy na vps-02.'], ['exit', 'Zpátky na notebook.']],
       result: 'Druhý server má jiný klíč, a tedy i jiný otisk. V known_hosts teď máš klíče obou serverů a každý hlídá ten svůj.',
       link: ['ssh(1): ověřování klíče serveru', man('ssh', 'VERIFYING_HOST_KEYS')],
-      advice: (S, output) => badPassword(output, L1_PASSWORD['vps-02']),
+      advice: (S, output) => badPassword(S, L1_PASSWORD['vps-02']),
     },
   ],
   summary: ['Server se prokazuje první, svým klíčem. Ty ho ověříš jednou podle otisku získaného jinou cestou.', 'Ověřené servery si notebook pamatuje v ~/.ssh/known_hosts.', 'Začátek řádku v terminálu říká, na kterém stroji právě jsi.'],
@@ -229,7 +233,7 @@ const l2 = {
       check: (S) => Boolean(keyAt(S, KEY)) && saw(S, `derived:${keyAt(S, KEY).blob}`), done: 'ze soukromého klíče ses dostal k veřejnému',
       result: 'Vypsal se přesně ten řádek, který máš v `.pub`. Zároveň sis ověřil, že heslo ke klíči znáš: bez něj by soukromý soubor nešel přečíst. Změníš ho přes `ssh-keygen -p -f soubor` a klíč přitom zůstane stejný.',
       link: ['ssh-keygen(1): volba -y', man('ssh-keygen', 'y')],
-      advice: (S, output) => wrongPass(output, PASS),
+      advice: (S, output) => wrongPass(S, PASS),
     },
     {
       id: 'sam', title: 'Teď sám: druhý klíč',
@@ -245,6 +249,8 @@ const l2 = {
       link: ['ssh-keygen(1): volba -f', man('ssh-keygen', 'f')],
       advice(S) {
         const key = keyAt(S, GIT_KEY);
+        const own = keyAt(S, KEY)?.blob;
+        if (own && own === before(S, KEY) && publicAt(S, KEY)?.blob !== own) return 'Původnímu klíči chybí nebo nesedí veřejná polovina. Vyrob ji znovu ze soukromé: `ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub`.';
         if (!intact(S, KEY)) return 'Původní klíč id_ed25519 je pryč nebo přepsaný. V simulátoru to spraví tlačítko „Začít úkol znovu“, doopravdy by tě čekalo nahrávání nového klíče na všechny servery.';
         if (key && !key.lock) return 'Klíč je bez hesla. Dodáš ho příkazem `ssh-keygen -p` a cestou k souboru za `-f`.';
         return key && key.comment !== 'dev@github' ? `Klíč má poznámku „${key.comment}“. Vyrob ho znovu a poznámku dej za \`-C\`.` : null;
@@ -282,7 +288,7 @@ const l3 = {
       check: (S) => authorized(S.hosts['vps-01'], 'deploy').some(({ blob }) => blob === publicAt(S, KEY)?.blob), done: 'server vps-01 má tvůj veřejný klíč v seznamu',
       result: '`Number of key(s) added: 1` znamená, že na server přibyl jeden řádek. Ty předchozí věty s INFO popisují, že si příkaz nejdřív ověřil, jestli tam klíč už není.',
       link: ['ssh-copy-id(1)', COPY_ID],
-      advice: (S, output) => badPassword(output, L3_PASSWORD['vps-01']),
+      advice: (S, output) => badPassword(S, L3_PASSWORD['vps-01']),
     },
     {
       id: 'klicem', title: 'Přihlas se klíčem', on: 'notebook',
@@ -292,7 +298,7 @@ const l3 = {
       check: (S) => login(S, 'vps-01', ({ how }) => how !== 'password') && here(S) === 'vps-01', done: 'jsi na vps-01 a pustil tě tam klíč',
       result: 'Heslo účtu po tobě nikdo nechtěl. Heslo ke klíči ses zeptal tvůj vlastní notebook, na server neodešlo. Dvě hesla, dvě různé věci.',
       link: ['ssh(1): přihlášení klíčem', man('ssh', 'AUTHENTICATION')],
-      advice: (S, output) => wrongPass(output, PASS) ?? (login(S, 'vps-01', ({ how }) => how === 'password') ? 'Přihlásil ses heslem k serveru, ne klíčem. Odhlas se přes `exit`, zkus to znovu a na dotaz `Enter passphrase for key` odpověz heslem ke klíči.' : null),
+      advice: (S, output) => wrongPass(S, PASS) ?? (login(S, 'vps-01', ({ how }) => how === 'password') ? 'Přihlásil ses heslem k serveru, ne klíčem. Odhlas se přes `exit`, zkus to znovu a na dotaz `Enter passphrase for key` odpověz heslem ke klíči.' : null),
     },
     {
       id: 'seznam', title: 'Najdi svůj klíč na serveru', on: 'vps-01',
@@ -322,7 +328,7 @@ const l3 = {
       id: 'ven', title: 'Odhlas se',
       why: 'Aby ses mohl znovu přihlásit, musíš nejdřív ven. Na skutečném serveru by sis tady radši nechal otevřené druhé okno, protože si zrovna zamykáš dveře. Tady máš v záloze heslo.',
       command: 'exit', parts: [['exit', 'zpátky na notebook']],
-      check: (S) => here(S) === 'notebook' && !S.mode, done: 'jsi na notebooku',
+      check: (S) => here(S) === 'notebook' && left(S, 'vps-01') && !S.mode, done: 'jsi na notebooku',
       result: 'Teď jsi v situaci člověka, kterému „to včera ještě fungovalo“.',
       link: ['ssh(1): kdy spojení končí', man('ssh', 'AUTHENTICATION')],
     },
@@ -341,7 +347,7 @@ const l3 = {
       check: (S) => login(S, 'vps-01') || here(S) === 'vps-01', done: 'jsi na vps-01, tentokrát přes heslo',
       result: 'Řádek `Authenticated to … using "password"` potvrzuje, čím ses dovnitř dostal. A hned pod ním ti server přes `-v` konečně řekl, co mu vadí: `Ignored authorized keys`, soubor s klíči přeskočil. Bez hesla by ses to takhle nedozvěděl, pak zbývá jen log.',
       link: ['ssh_config(5): PreferredAuthentications', man('ssh_config', 'PreferredAuthentications')],
-      advice: (S, output) => badPassword(output, L3_PASSWORD['vps-01']) ?? (S.mode ? null : `Dotaz na heslo zmizel, pusť znovu \`ssh deploy@${IP['vps-01']}\`.`),
+      advice: (S, output) => badPassword(S, L3_PASSWORD['vps-01']) ?? (S.mode ? null : `Dotaz na heslo zmizel, pusť znovu \`ssh deploy@${IP['vps-01']}\`.`),
     },
     {
       id: 'log', title: 'Přečti si důvod v logu serveru', on: 'vps-01',
@@ -372,7 +378,7 @@ const l3 = {
       check: (S) => login(S, 'vps-01', ({ how }) => how !== 'password'), done: 'na vps-01 tě znovu pustil klíč',
       result: 'Dotaz na heslo ke klíči znamená, že server klíč přijal. Kdyby ho odmítl, ptal by se rovnou na heslo účtu. Podle toho, na co se tě `ssh` ptá, poznáš, kde jsi.',
       link: ['ssh(1): přihlášení klíčem', man('ssh', 'AUTHENTICATION')],
-      advice: (S, output) => wrongPass(output, PASS),
+      advice: (S, output) => wrongPass(S, PASS),
     },
     {
       id: 'sam', title: 'Teď sám: server po někom jiném',
@@ -385,7 +391,7 @@ const l3 = {
       help: [['exit', 'Všechno začíná na notebooku.'], [`ssh-copy-id -i ~/.ssh/id_ed25519.pub deploy@${IP['vps-02']}`, `Heslo účtu je ${L3_PASSWORD['vps-02']}.`], [`ssh deploy@${IP['vps-02']}`, 'Klíč na serveru je, ale stejně se ptá na heslo účtu. Přihlas se jím.'], ['sudo journalctl -u ssh -n 10', 'Log řekne, čemu sshd nevěří.'], ['chmod 700 ~/.ssh', 'Nejdřív složka…'], ['chmod 600 ~/.ssh/authorized_keys', '…a potom soubor.'], ['exit', 'A znovu ven.'], [`ssh deploy@${IP['vps-02']}`, `Teď se ptá na heslo ke klíči: ${PASS}.`]],
       result: 'Klíč v seznamu nestačí, musí mu být i odkud věřit. Když tě server s klíčem nepouští, projdi vždycky stejné pořadí: `ssh -v` na klientovi, pak log na serveru.',
       link: ['sshd_config(5): StrictModes', man('sshd_config', 'StrictModes')],
-      advice: (S, output) => badPassword(output, L3_PASSWORD['vps-02']) ?? wrongPass(output, PASS),
+      advice: (S, output) => badPassword(S, L3_PASSWORD['vps-02']) ?? wrongPass(S, PASS),
     },
   ],
   summary: ['Povolené klíče jsou v ~/.ssh/authorized_keys na serveru, jeden na řádku.', 'Složka .ssh má mít 700, authorized_keys 600. Když do nich nebo do domovské složky může psát někdo jiný, sshd klíč ignoruje.', 'Když klíč nefunguje: nejdřív ssh -v u sebe, pak journalctl -u ssh na serveru.'],
@@ -456,7 +462,7 @@ const l4 = {
       check: (S) => login(S, 'github.com', ({ blob }) => blob === keyAt(S, GIT_KEY)?.blob), done: 'GitHub tě poznal podle klíče id_github',
       result: '`Hi krypta-dev!` znamená, že tě GitHub poznal, a to jenom podle klíče. Terminál ti nedá, proto hned skončí. Teď by na tom šel stavět `git clone` přes SSH.',
       link: ['GitHub: vyzkoušení spojení', `${GITHUB}/connecting-to-github-with-ssh/testing-your-ssh-connection`],
-      advice: (S, output) => (/bad permissions|UNPROTECTED/.test(output) ? 'Za `-i` jsi dal soubor `.pub`. Patří tam soukromý klíč, tedy cesta bez koncovky.' : wrongPass(output, GIT_PASS)),
+      advice: (S, output) => (/bad permissions|UNPROTECTED/.test(output) ? 'Za `-i` jsi dal soubor `.pub`. Patří tam soukromý klíč, tedy cesta bez koncovky.' : wrongPass(S, GIT_PASS)),
     },
     {
       id: 'config', title: 'Zapiš si, který klíč kam patří', on: 'notebook',
@@ -483,7 +489,7 @@ const l4 = {
       check: (S) => login(S, 'vps-01', ({ name, how }) => name === 'vps-01' && how !== 'password'), done: 'jsi na vps-01 a stačilo k tomu jedno slovo',
       result: 'V dotazu stálo `id_ed25519`, takže `ssh` sáhlo po správném klíči. Uživatele i adresu doplnilo z configu.',
       link: ['ssh_config(5): Host', man('ssh_config', 'Host')],
-      advice: (S, output) => wrongPass(output, PASS),
+      advice: (S, output) => wrongPass(S, PASS),
     },
     {
       id: 'spravny', title: 'A teď GitHub bez -i',
@@ -493,7 +499,7 @@ const l4 = {
       check: (S) => login(S, 'github.com', ({ blob, from }) => blob === keyAt(S, GIT_KEY)?.blob && from === 'notebook'), done: 'GitHub tě poznal bez volby -i',
       result: 'Dva cíle, dva klíče a ani jednou jsi nemusel vybírat. V dotazu na heslo je vidět, že tentokrát jde o `id_github`.',
       link: ['ssh_config(5): IdentityFile', man('ssh_config', 'IdentityFile')],
-      advice: (S, output) => wrongPass(output, GIT_PASS),
+      advice: (S, output) => wrongPass(S, GIT_PASS),
     },
     {
       id: 'dukaz', title: 'Dokaž, že klíč otevírá jen to svoje', on: 'notebook',
@@ -507,10 +513,10 @@ const l4 = {
       id: 'sam', title: 'Teď sám: třetí klíč jen pro vps-02',
       why: `Na vps-02 chceš klíč, který nebude otevírat nic jiného, a zkratku \`ssh vps-02\`. Adresa je ${IP['vps-02']} a na server se zatím dostaneš heslem ${L1_PASSWORD['vps-02']}. Jméno souboru i heslo ke klíči si vymysli.`,
       goals: [
-        { text: 'Máš třetí klíč a vps-02 ho pustí dovnitř.', check: (S) => Boolean(thirdKey(S)) },
-        { text: 'Nový klíč neotevře vps-01 ani GitHub.', check: (S) => Boolean(thirdKey(S)) && !opens(S, 'vps-01', thirdKey(S).blob) && !opens(S, 'github.com', thirdKey(S).blob) },
+        { text: 'Máš třetí klíč a vps-02 ho pustí dovnitř.', check: (S) => thirdKeys(S).length > 0 },
+        { text: 'Nový klíč neotevře vps-01 ani GitHub.', check: (S) => ownKeys(S).length > 0 },
         { text: 'Klíče id_ed25519 ani id_github na vps-02 neplatí.', check: (S) => [KEY, GIT_KEY].every((path) => keyAt(S, path) && !opens(S, 'vps-02', keyAt(S, path).blob)) },
-        { text: 'Příkaz ssh vps-02 tě přihlásí tímhle klíčem.', check: (S) => login(S, 'vps-02', ({ name, blob }) => name === 'vps-02' && blob === thirdKey(S)?.blob) },
+        { text: 'Příkaz ssh vps-02 tě přihlásí tímhle klíčem.', check: (S) => login(S, 'vps-02', ({ name, blob }) => name === 'vps-02' && ownKeys(S).some((key) => key.blob === blob)) },
       ],
       help: [['ssh-keygen -t ed25519 -f ~/.ssh/id_vps02 -C "dev@vps-02"', 'Heslo ke klíči si vymysli a zapamatuj.'], [`ssh-copy-id -i ~/.ssh/id_vps02.pub deploy@${IP['vps-02']}`, `Heslo účtu je ${L1_PASSWORD['vps-02']}.`], ['nano ~/.ssh/config', `Na konec přidej:\n${entry('vps-02', IP['vps-02'], 'deploy', '~/.ssh/id_vps02')}`], ['ssh vps-02', 'Zeptá se na heslo k novému klíči.']],
       result: 'Tři klíče, tři cíle a config, který ví, co kam patří. Každý jde zrušit samostatně.',
@@ -519,17 +525,19 @@ const l4 = {
         const extra = [KEY, GIT_KEY].find((path) => keyAt(S, path) && opens(S, 'vps-02', keyAt(S, path).blob));
         if (extra) return `Na vps-02 se dostal i klíč \`${extra.replace(HOME, '~')}\`. Smaž jeho řádek z \`~/.ssh/authorized_keys\` na serveru.`;
         const { error } = clientFor(S, 'vps-02');
-        return error ? `V \`~/.ssh/config\` je chyba: \`${error.split('\n')[0]}\`.` : badPassword(output, L1_PASSWORD['vps-02']);
+        return error ? `V \`~/.ssh/config\` je chyba: \`${error.split('\n')[0]}\`.` : badPassword(S, L1_PASSWORD['vps-02']);
       },
     },
   ],
   summary: ['Na každé místo vlastní klíč: jde zrušit jeden a zbytek funguje dál.', 'ssh samo zkouší jen klíče s výchozími jmény. O ostatních mu řekne -i nebo IdentityFile v ~/.ssh/config.', 'IdentitiesOnly yes zaručí, že se nabídne jen ten klíč, který jsi napsal.'],
 };
-/** Klíč navíc, který hráč v lekci vyrobil a který otevírá vps-02. */
-function thirdKey(S) {
+/** Klíče navíc, které hráč v lekci vyrobil a které otevírají vps-02. Může jich být víc a stačí, když sedí jeden. */
+function thirdKeys(S) {
   const old = [KEY, GIT_KEY].map((path) => keyAt(S, path)?.blob);
-  return keys(S).find(({ blob }) => !old.includes(blob) && opens(S, 'vps-02', blob));
+  return keys(S).filter(({ blob }) => !old.includes(blob) && opens(S, 'vps-02', blob));
 }
+/** Z nich ty, které neotevřou nic jiného. */
+const ownKeys = (S) => thirdKeys(S).filter(({ blob }) => !opens(S, 'vps-01', blob) && !opens(S, 'github.com', blob));
 
 // ---------------------------------------------------------------- lekce 5
 
@@ -561,7 +569,7 @@ const l5 = {
       check: (S) => login(S, 'vps-01', ({ command }) => Boolean(command)), done: 'příkaz proběhl na serveru a ty jsi pořád na notebooku',
       result: 'Vypsala se doba běhu serveru, ale začátek řádku je pořád `dev@notebook`. Na každé takové spojení padne jedno heslo. Při deseti serverech bys přestal heslo ke klíči používat, a to je přesně špatně.',
       link: ['ssh(1): spuštění příkazu na serveru', man('ssh', 'DESCRIPTION')],
-      advice: (S, output) => wrongPass(output, PASS),
+      advice: (S, output) => wrongPass(S, PASS),
     },
     {
       id: 'spust', title: 'Spusť agenta', on: 'notebook',
@@ -580,7 +588,7 @@ const l5 = {
       check: (S) => Boolean(agentKey(S)), done: 'agent drží klíč id_ed25519',
       result: '`Identity added` a za ním cesta s poznámkou klíče. Od téhle chvíle se `ssh` ptá agenta místo tebe.',
       link: ['ssh-add(1)', man('ssh-add', 'DESCRIPTION')],
-      advice: (S, output) => wrongPass(output, PASS) ?? (/Could not open a connection/.test(output) ? 'V tomhle okně agent neběží. Pusť nejdřív `eval "$(ssh-agent -s)"`.' : null),
+      advice: (S, output) => wrongPass(S, PASS) ?? (/Could not open a connection/.test(output) ? 'V tomhle okně agent neběží. Pusť nejdřív `eval "$(ssh-agent -s)"`.' : null),
     },
     {
       id: 'vypis', title: 'Zkontroluj, co agent drží', on: 'notebook',
@@ -606,7 +614,7 @@ const l5 = {
       check: (S) => Boolean(agentKey(S)?.life), done: 'klíč v agentovi má omezenou platnost',
       result: '`Lifetime set to 01:00:00`: za hodinu klíč z agenta zmizí a `ssh` se na heslo zase zeptá. Soubor na disku se nemění.',
       link: ['ssh-add(1): volba -t', man('ssh-add', 't')],
-      advice: (S, output) => wrongPass(output, PASS),
+      advice: (S, output) => wrongPass(S, PASS),
     },
     {
       id: 'zapomen', title: 'Nech agenta zapomenout', on: 'notebook',
@@ -631,7 +639,7 @@ const l5 = {
         if (held(S) === null) return 'V tomhle okně agent neběží. Buď ho spusť, nebo se vrať do okna, kde ho máš.';
         if (agentKey(S, GIT_KEY)) return 'V agentovi je i klíč od GitHubu. Jeden klíč vyhodíš přes `ssh-add -d` a cestu k němu.';
         const key = agentKey(S);
-        return key && !(key.life <= 3600) ? 'Klíč je v agentovi bez omezení nebo na moc dlouho. Přidej ho znovu s volbou `-t`.' : wrongPass(output, PASS);
+        return key && !(key.life <= 3600) ? 'Klíč je v agentovi bez omezení nebo na moc dlouho. Přidej ho znovu s volbou `-t`.' : wrongPass(S, PASS);
       },
     },
   ],
@@ -682,14 +690,14 @@ const l6 = {
       check: (S) => saw(S, `found:${IP['vps-01']}`), done: 'našel sis uložený klíč serveru vps-01',
       result: 'Tohle je otisk starého klíče. Je jiný než ten ve zprávě, a proto poplach. Řádek `found: line 1` sedí s číslem řádku z varování.',
       link: ['ssh-keygen(1): volba -F', man('ssh-keygen', 'F')],
-      advice: (S, output) => (/-F vps-01/.test(S.history.at(-1) ?? '') || !output ? `Pod zkratkou v souboru nic není. Hledej adresu \`${IP['vps-01']}\`.` : null),
+      advice: (S, output) => (/^\s*ssh-keygen\b.*-F/.test(S.history.at(-1) ?? '') && !output ? `Pod zkratkou v souboru nic není. Hledej adresu \`${IP['vps-01']}\`.` : null),
     },
     {
       id: 'zapomen', title: 'Zapomeň starý klíč', on: 'notebook',
       why: 'Teď víš, že je změna v pořádku, takže starý záznam může pryč. Maž jen ten jeden. Rada „smaž celý known_hosts“ tě připraví o ověření všech ostatních serverů.',
       command: `ssh-keygen -R ${IP['vps-01']}`, parts: [['-R', 'odstraň z known_hosts záznamy tohohle serveru'], [IP['vps-01'], 'jeho adresa']],
       check: (S) => !knownHosts(text(S, 'notebook', `${SSH}/known_hosts`)).some(({ names, blob }) => names.includes(IP['vps-01']) && blob !== S.hosts['vps-01'].hostKey), done: 'starý klíč serveru vps-01 v known_hosts není',
-      result: '`known_hosts updated` a pod tím cesta k záloze `known_hosts.old`, kdyby ses spletl. Ostatní servery v souboru zůstaly.',
+      result: '`known_hosts updated` a pod tím cesta k záloze `known_hosts.old`, kdyby ses spletl. Záznamy ostatních serverů příkaz nechal být.',
       link: ['ssh-keygen(1): volba -R', man('ssh-keygen', 'R')],
       advice: (S, output) => (/not found in/.test(output) ? `Tenhle server v souboru není. Potřebuješ adresu \`${IP['vps-01']}\`, ne zkratku.` : null),
     },
@@ -705,6 +713,12 @@ const l6 = {
     },
     {
       id: 'sam', title: 'Teď sám: dva servery, dva konce',
+      // Kdo v předchozích krocích smazal celý known_hosts, přišel i o záznamy, o které v úkolu jde.
+      begin(S) {
+        const gone = ['vps-02', 'vps-03'].filter((name) => !knownHosts(text(S, 'notebook', `${SSH}/known_hosts`)).some(({ names }) => names.includes(IP[name])));
+        for (const name of gone) know(S, name, oldHostKey(S, name));
+        return gone.length ? `Kurz vrátil do known_hosts původní záznam pro ${gone.join(' a ')}, úkol s ním počítá.` : null;
+      },
       why: 'Přihlas se na vps-02 a zkus i vps-03. Oba budou křičet stejně. Rozhodni u každého podle zprávy od poskytovatele, jestli novému klíči věřit.',
       goals: [
         { text: 'Zkusil ses připojit na vps-02 i vps-03.', check: (S) => (saw(S, 'changed:vps-02') || knows(S, 'vps-02')) && saw(S, 'changed:vps-03') },
@@ -714,7 +728,7 @@ const l6 = {
       help: [['exit', 'Zpátky na notebook.'], ['ssh vps-02', 'Varování. Zpráva o vps-02 mluví a otisk sedí.'], [`ssh-keygen -R ${IP['vps-02']}`, 'Starý klíč pryč.'], ['ssh vps-02', 'Porovnej otisk se zprávou a odpověz yes.'], ['exit', 'Zpátky na notebook.'], ['ssh vps-03', 'Stejné varování, ale zpráva říká, že se vps-03 výměna netýká. Tady se nic nemaže a volá se poskytovateli.']],
       result: 'Dvě stejné hlášky a dvě opačná rozhodnutí. U vps-03 nikdo změnu neohlásil, takže správná reakce je nepřihlašovat se a zeptat se poskytovatele.',
       link: ['ssh(1): ověřování klíče serveru', man('ssh', 'VERIFYING_HOST_KEYS')],
-      advice: (S) => (knows(S, 'vps-03') ? 'U vps-03 jsi přijal klíč, o kterém nikdo nic neřekl. Přesně na tohle útočník čeká. Vrať se přes „Začít úkol znovu“.' : knownHosts(text(S, 'notebook', `${SSH}/known_hosts`)).some(({ names }) => names.includes(IP['vps-03'])) ? null : 'Smazal jsi záznam o vps-03, i když jeho změnu nikdo nevysvětlil. Původní soubor je v `~/.ssh/known_hosts.old`, nebo začni úkol znovu.'),
+      advice: (S) => (knows(S, 'vps-03') ? 'U vps-03 jsi přijal klíč, o kterém nikdo nic neřekl. Přesně na tohle útočník čeká. Vrať se přes „Začít úkol znovu“.' : knownHosts(text(S, 'notebook', `${SSH}/known_hosts`)).some(({ names }) => names.includes(IP['vps-03'])) ? null : `Smazal jsi záznam o vps-03, i když jeho změnu nikdo nevysvětlil. ${text(S, 'notebook', `${SSH}/known_hosts.old`).includes(IP['vps-03']) ? 'Původní soubor je v `~/.ssh/known_hosts.old`, nebo začni úkol znovu.' : 'Začni úkol znovu.'}`),
     },
   ],
   summary: ['Varování o změněném klíči znamená stop. Nejdřív zjisti důvod jinou cestou.', 'Když je vysvětlené a otisk sedí, smaž jen ten jeden záznam přes ssh-keygen -R.', 'Bez vysvětlení se nepřihlašuj a nic nemaž.'],
@@ -824,7 +838,7 @@ const l7 = {
       goals: [
         { text: 'Běžící server vps-02 nepřijímá heslo.', check: (S) => S.hosts['vps-02'].sshd.active && S.hosts['vps-02'].sshd.conf.passwordauthentication === 'no' },
         { text: 'Root se na vps-02 nepřihlásí vůbec.', check: (S) => S.hosts['vps-02'].sshd.conf.permitrootlogin === 'no' },
-        { text: 'Po změně ses na vps-02 znovu přihlásil klíčem.', check: (S) => { const { conf, loaded, active } = S.hosts['vps-02'].sshd; return active && hardened(conf) && login(S, 'vps-02', ({ how, t }) => how !== 'password' && t > (loaded ?? Infinity)); } },
+        { text: 'Po změně ses na vps-02 znovu přihlásil klíčem.', check: (S) => S.hosts['vps-02'].sshd.active && afterLock(S, 'vps-02') },
       ],
       help: [['ssh vps-02', 'V druhém okně, jsi tam na notebooku. Tohle spojení si nech otevřené.'], ['sudo sshd -t', 'Řekne soubor, řádek i špatné slovo: Authentification místo Authentication.'], [`sudo nano ${DROP}`, `Oprav ho, má v něm být:\n${HARDEN}`], ['sudo sshd -t', 'Teď už bez výpisu.'], ['sudo systemctl reload ssh', 'Načti opravené nastavení.'], ['exit', 'V prvním okně, to je ještě na vps-01.'], ['ssh vps-02', 'Pořád tam: nové přihlášení po změně, zatímco to staré drží druhé okno.']],
       result: 'Kvůli překlepu v jednom slově se nové nastavení nikdy nenačetlo. Server dál jel podle starého a bral hesla, i když si všichni mysleli, že ne, a při nejbližším restartu by `sshd` vůbec nenaběhl. Proto se zabezpečení ověřuje zvenku, ne pohledem do souboru.',
@@ -1037,10 +1051,10 @@ const l9 = {
       goals: [
         { text: 'Starý klíč neotevře vps-02, nový ano.', check: (S) => !opens(S, 'vps-02', oldBlob(S)) && opens(S, 'vps-02', keyAt(S, KEY)?.blob) },
         { text: 'Notebook zná vps-03 a jeho otisk sedí s poznámkami.', check: (S) => knows(S, 'vps-03') },
-        { text: 'Pro vps-03 máš nový klíč s heslem a ten neotevírá nic jiného.', check: (S) => Boolean(newKey(S)) },
-        { text: 'Příkaz ssh vps-03 tě přihlásí tímhle klíčem.', check: (S) => login(S, 'vps-03', ({ name, blob }) => name === 'vps-03' && blob === newKey(S)?.blob) },
+        { text: 'Pro vps-03 máš nový klíč s heslem a ten neotevírá nic jiného.', check: (S) => newKeys(S).length > 0 },
+        { text: 'Příkaz ssh vps-03 tě přihlásí tímhle klíčem.', check: (S) => login(S, 'vps-03', ({ name, blob }) => name === 'vps-03' && newKeys(S).some((key) => key.blob === blob)) },
         { text: 'vps-03 nepřijímá heslo a root se nepřihlásí vůbec.', check: (S) => S.hosts['vps-03'].sshd.active && hardened(S.hosts['vps-03'].sshd.conf) },
-        { text: 'Po zamčení ses na vps-03 dostal novým spojením.', check: (S) => { const { conf, loaded } = S.hosts['vps-03'].sshd; return hardened(conf) && login(S, 'vps-03', ({ how, t }) => how !== 'password' && t > (loaded ?? Infinity)); } },
+        { text: 'Po zamčení ses na vps-03 dostal novým spojením.', check: (S) => afterLock(S, 'vps-03') },
         { text: 'Soubor uvitani.txt je na vps-03 v domovské složce.', check: (S) => text(S, 'vps-03', '/home/deploy/uvitani.txt').includes('Vítej v Kryptě') },
       ],
       help: [
@@ -1059,7 +1073,7 @@ const l9 = {
         if (!opens(S, 'vps-02', keyAt(S, KEY)?.blob)) return 'Na vps-02 sis smazal svůj nový klíč. Jestli tam máš ještě otevřené spojení, vrať ho. Jinak začni úkol znovu.';
         if (hardened(host.sshd.conf) && !authorized(host, 'deploy').length) return 'Zakázal jsi heslo dřív, než měl server tvůj klíč. Jestli máš spojení otevřené, klíč doplň ručně. Jinak začni úkol znovu.';
         const { error } = clientFor(S, 'vps-03');
-        return error ? `V \`~/.ssh/config\` je chyba: \`${error.split('\n')[0]}\`.` : badPassword(output, L9_PASSWORD);
+        return error ? `V \`~/.ssh/config\` je chyba: \`${error.split('\n')[0]}\`.` : badPassword(S, L9_PASSWORD);
       },
     },
   ],
@@ -1067,9 +1081,9 @@ const l9 = {
 };
 /** Klíč ze ztraceného notebooku. Pozná se i potom, co hráč zálohu smaže: vznikl v lekci jako první. */
 const oldBlob = (S) => newBlob(`${S.seed} 1`);
-function newKey(S) {
+function newKeys(S) {
   const old = [oldBlob(S), keyAt(S, KEY)?.blob];
-  return keys(S).find(({ blob, lock }) => lock && !old.includes(blob) && opens(S, 'vps-03', blob) && !['vps-01', 'vps-02', 'github.com'].some((name) => opens(S, name, blob)));
+  return keys(S).filter(({ blob, lock }) => lock && !old.includes(blob) && opens(S, 'vps-03', blob) && !['vps-01', 'vps-02', 'github.com'].some((name) => opens(S, name, blob)));
 }
 
 export const SSH_COURSE = {

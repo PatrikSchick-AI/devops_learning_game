@@ -99,13 +99,16 @@ export function run(S, input, sleep = goToSleep, ask = null) {
   if (frame.host !== 'notebook' && !S.course) S.work += 1;
   if (S.facts.diskEater) growLogs(S, 0.03 * GB);
   const ctx = contextFor(S, frame, ask);
-  runText(ctx, line);
-  frame.cwd = ctx.cwd;
-  frame.last = ctx.last;
-  const { OLDPWD, HOME, USER, SHELL, PATH, ...own } = ctx.env;
-  frame.env = { ...own, ...(OLDPWD ? { OLDPWD } : {}) };
-  frame.exported = [...ctx.exported].filter((name) => !EXPORTED.includes(name));
-  void [HOME, USER, SHELL, PATH];
+  try {
+    runText(ctx, line);
+  } finally { // v kurzu řádek přeruší i otázka: co proběhlo před ní, platí i po Ctrl+C
+    frame.cwd = ctx.cwd;
+    frame.last = ctx.last;
+    const { OLDPWD, HOME, USER, SHELL, PATH, ...own } = ctx.env;
+    frame.env = { ...own, ...(OLDPWD ? { OLDPWD } : {}) };
+    frame.exported = [...ctx.exported].filter((name) => !EXPORTED.includes(name));
+    void [HOME, USER, SHELL, PATH];
+  }
   settle(S, ctx.mode);
   if (S.course) return []; // kroky kurzu hlídá course.js
   noteScripts(S, ctx.budget.scripts);

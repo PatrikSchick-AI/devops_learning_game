@@ -360,7 +360,7 @@ export function systemctl(ctx, args) {
     ctx.out('UNIT                 ACTIVE    ENABLED\n');
     const rows = Object.entries(host.units).filter(([, u]) => !u.gone || u.active).map(([name, u]) => [name, u.active ? 'active' : u.failed ? 'failed' : 'inactive', u.enabled]);
     if (host.nginx) rows.push(['nginx.service', host.nginx.active ? 'active' : 'inactive', host.nginx.enabled]);
-    rows.push(['ssh.service', 'active', true], ['logrotate.timer', 'active', true]);
+    rows.push(['ssh.service', host.sshd && !host.sshd.active ? 'failed' : 'active', true], ['logrotate.timer', 'active', true]);
     for (const [name, state, enabled] of rows) ctx.out(`${name.padEnd(20)} ${state.padEnd(9)} ${enabled ? 'enabled' : 'disabled'}\n`);
     if (!ctx.muted) for (const name of Object.keys(host.units)) sawUnit(ctx, name);
     return 0;

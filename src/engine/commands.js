@@ -30,6 +30,9 @@ export const INSTEAD = {
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
 
+/** Skutečné nástroje, po kterých se dá v kurzu SSH rozumně sáhnout. Bez téhle zmínky by je rada vydávala za překlep. */
+export const NOT_IN_COURSE = new Set(['git', 'rsync', 'sftp', 'ssh-keyscan', 'ssh-import-id', 'source', '.', 'passwd', 'ufw', 'nc', 'ncat', 'telnet', 'nmap', 'openssl', 'gpg']);
+
 const MISSING = 'No such file or directory';
 const servers = (host) => host !== 'notebook';
 const laptop = (host) => host === 'notebook';
@@ -469,6 +472,15 @@ function substitution(text, extended) {
   };
 }
 
+/** `2d` a `/vzor/d`: řádek zmizí. */
+function deletion(text, extended) {
+  const [, number, from] = /^(?:([1-9]\d*)|\/((?:\\[^\n]|[^\\/\n])+)\/)d$/.exec(text ?? '') ?? [];
+  if (number) return (line, n) => (n === Number(number) ? null : line);
+  if (!from) return null;
+  const pattern = compile(from.replaceAll('\\/', '/'), { extended, tabs: true });
+  return (line) => (matches(pattern, line) ? null : line);
+}
+
 /** Příkaz, který hledá podle vzoru. Vzor, který simulátor neumí, ohlásí a nic nezmění. */
 const patterned = (name, code, run) => (ctx, args) => {
   try {
@@ -510,20 +522,29 @@ function sed(ctx, args) {
     } else files.push(args[i]);
   }
   if (!expressions.length) expressions.push(files.shift());
-  const work = expressions.map((text) => substitution(text, extended));
+  const work = expressions.map((text) => substitution(text, extended) ?? deletion(text, extended));
   if (expressions.some((text) => /^s([/|#,])\1/.test(text))) {
     ctx.err('sed: -e expression #1, char 0: no previous regular expression\n');
     return 1;
   }
   if (work.includes(null)) {
-    ctx.err("sed: simulátor umí jen nahrazení: sed -i 's/staré/nové/' soubor\n");
+    ctx.err("sed: simulátor umí jen nahrazení a mazání řádků: sed -i 's/staré/nové/' soubor nebo sed -i '/slovo/d' soubor\n");
     return 1;
   }
-  const change = (text) => text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n');
+  const change = (text, seen = 0) => text.split('\n').flatMap((line, i, all) => {
+    const last = i === all.length - 1;
+    if (last && !line) return [line];
+    const made = work.reduce((now, step) => (now === null ? null : step(now, seen + i + 1)), line);
+    return made !== null ? [made] : last ? [''] : [];
+  }).join('\n');
   if (inPlace === null) {
     const read = inputs(ctx, 'sed', files);
     // Soubor bez konce řádku se s dalším neslepí.
-    read.list.forEach(({ text }, i) => ctx.out(change(text) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : '')));
+    let seen = 0; // bez -i jsou všechny soubory jeden dlouhý text
+    read.list.forEach(({ text }, i) => {
+      ctx.out(change(text, seen) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : ''));
+      seen += text.replace(/\n$/, '').split('\n').length;
+    });
     return read.code && 2;
   }
   return wholly(ctx.fs, () => (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {

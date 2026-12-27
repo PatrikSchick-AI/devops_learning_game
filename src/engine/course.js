@@ -43,13 +43,15 @@ export const newCourse = (seed) => {
 export const openLesson = (S, id) => startLesson(id, { seed: S.seed + 1, results: S.course.results });
 /** Přehled lekcí. Rozdělaná lekce pod ním čeká, jak byla. */
 export function showOverview(S, open) {
-  S.course.opened = !open;
+  if (S.mode?.type !== 'editor') S.course.opened = !open; // rozepsaný soubor se nejdřív zavře
 }
 export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.course.lesson) + 1] ?? null;
 
 /** Před závěrečným úkolem si kurz schová svět, aby šel úkol zkusit znovu. */
 function prepare(S) {
   S.course.mark = S.course.count;
+  const note = stepOf(S)?.begin?.(S);
+  if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
 }
 
@@ -68,6 +70,7 @@ function settle(S, output = '') {
   }
   if (just.length) Object.assign(course, { just, advice: null });
   else course.advice = stepOf(S) ? stepOf(S).advice?.(S, output) ?? explain(S, output) : null;
+  delete course.missed;
   if (!stepOf(S) && !course.finished) {
     course.finished = true;
     course.backup = null;
@@ -89,7 +92,7 @@ export function retryTask(S) {
   if (!backup) return [];
   rewind(S, backup);
   Object.assign(S.course, { backup, helped });
-  S.term.push({ k: 'note', s: 'Úkol začíná znovu, servery i notebook jsou zase jako na jeho začátku.\n' });
+  S.term.push({ k: 'note', s: 'Úkol začíná znovu, servery i notebook jsou zase jako na jeho začátku. Kdyby nestačilo ani to, otevři v přehledu celou lekci od začátku.\n' });
   return [];
 }
 
@@ -124,7 +127,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   }
   return settle(S, lastOutput(S));
 }
-const lastOutput = (S) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('');
+const lastOutput = (S) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('').slice(-20000); // chyba je na konci a delší výpis by se prohledával zbytečně
 
 const WINDOW_COMMAND = /^\s*okno\s+([12])\s*$/;
 export const accepts = (S, text) => !S.mode || WINDOW_COMMAND.test(text);
@@ -132,7 +135,12 @@ export const accepts = (S, text) => !S.mode || WINDOW_COMMAND.test(text);
 export function run(S, text) {
   const window = WINDOW_COMMAND.exec(text);
   if (window && S.mode?.type !== 'ask') return switchWindow(S, Number(window[1]) - 1);
-  return S.mode ? [] : play(S, { text });
+  if (S.mode) return [];
+  // Příkaz kroku vložený i s druhým řádkem: zbytek patří shellu, do kterého se hráč odhlášením vrátil.
+  const [, first, rest] = /^\s*(exit|logout)[ \t]*\n([^]*\S[^]*)$/.exec(text) ?? [];
+  if (!first) return play(S, { text });
+  const events = play(S, { text: first });
+  return [...events, ...run(S, rest)];
 }
 
 /** Odpověď na dotaz. Z hesla zbude jen krátký otisk, samotný text se nikam neukládá. */
@@ -230,8 +238,10 @@ export function restore(text, seed) {
     const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
     if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name]))) {
       if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
+      if ([S, ...S.course.windows].some((one) => one && !one.term.every(({ s }) => typeof s === 'string'))) throw new Error('nečitelný terminál');
       view(S); // co nejde ukázat, to nejde ani hrát
       run(structuredClone(S), 'ls');
+      if (S.mode?.type === 'ask') answer(structuredClone(S), '');
       return S;
     }
   } catch { /* poškozený zápis: začne se znovu, viz níž */ }

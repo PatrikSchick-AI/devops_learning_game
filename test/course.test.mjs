@@ -161,6 +161,180 @@ test('sshd -T mluví jako OpenSSH v Ubuntu 24.04', () => {
   assert.match(termText(S), /permitrootlogin without-password\n/);
 });
 
+/** Lekce dovedená podle obrazovky až na krok `stop`. */
+async function atStep(id, stop) {
+  const box = start(id);
+  const screen = screenOf(box, { reload: false });
+  const player = createPlayer(screen);
+  for (let guard = 0; guard < 40 && course.stepOf(box.S)?.id !== stop; guard += 1) {
+    const { step } = course.view(box.S);
+    if (step.window) screen.window(step.window);
+    for (const line of step.command.split('\n')) await player.command(line, /Smaž/.test(step.then.join(' ')) ? step.then : [], step.file);
+  }
+  assert.equal(course.stepOf(box.S)?.id, stop);
+  return box.S;
+}
+const now = (S) => course.stepOf(S)?.id ?? 'hotovo';
+const done = (S) => course.view(S).step?.goals.map(({ met }) => met) ?? 'hotovo';
+const edit = (S, path, text) => {
+  course.run(S, `${path.startsWith('/etc') ? 'sudo ' : ''}nano ${path}`);
+  assert.equal(course.saveFile(S, text), null);
+  course.closeEditor(S);
+};
+
+test('odmítnutý příkaz se nepočítá jako přihlášení', async () => {
+  const agent = await atStep('agent', 'sam');
+  type(agent, 'ssh-add -t 1h ~/.ssh/id_ed25519', 'modra-ponozka', 'ssh -N vps-02 &');
+  assert.match(termText(agent), /simulátor: ssh -N pusť přímo z terminálu/);
+  assert.deepEqual(done(agent), [true, true, false]);
+  const first = await atStep('prvni-prihlaseni', 'sam');
+  type(first, 'bash -c "ssh deploy@203.0.113.12"');
+  assert.equal(first.mode, null, 'odmítne se dřív, než se na cokoliv zeptá');
+  assert.deepEqual(done(first), [false, false, false]);
+});
+
+test('nastavení sshd, které načítá samo sebe, je chyba v nastavení a ne pád', async () => {
+  const S = await atStep('zabezpeceni', 'zapis');
+  type(S, 'sudo cp /etc/ssh/sshd_config /etc/ssh/sshd_config.d/10-zabezpeceni.conf', 'sudo sshd -t');
+  assert.match(termText(S), /Too many recursive configuration includes\n$/);
+  assert.equal(course.stepOf(course.restore(course.serialize(S), 1)).id, 'zapis', 'lekce se načte tam, kde byla');
+  edit(S, '/etc/ssh/sshd_config.d/10-zabezpeceni.conf', 'PasswordAuthentication No\nPermitRootLogin NO\n');
+  assert.equal(now(S), 'kontrola', 'na velikosti písmen hodnoty nezáleží');
+});
+
+test('smazaný known_hosts neudělá ze závěrečného úkolu slepou uličku', async () => {
+  const S = await atStep('zmeneny-klic', 'zapomen');
+  type(S, 'rm ~/.ssh/known_hosts', 'ssh vps-01', 'yes');
+  assert.equal(now(S), 'sam');
+  assert.match(termText(S), /Kurz vrátil do known_hosts původní záznam pro vps-02 a vps-03/);
+  type(S, 'exit', 'ssh vps-03', 'ssh vps-02', 'ssh-keygen -R 203.0.113.12', 'ssh vps-02', 'yes');
+  assert.equal(now(S), 'hotovo');
+});
+
+test('v úkolu smí být klíčů navíc víc a stačí, když sedí jeden', async () => {
+  const S = await atStep('vic-klicu', 'sam');
+  for (const name of ['id_server', 'id_vps02']) type(S, `ssh-keygen -q -N "" -f ~/.ssh/${name}`, `ssh-copy-id -i ~/.ssh/${name}.pub deploy@203.0.113.12`, 'pes-okno-17');
+  type(S, "printf 'Host vps-02\\n HostName 203.0.113.12\\n User deploy\\n IdentityFile ~/.ssh/id_vps02\\n IdentitiesOnly yes\\n' >> ~/.ssh/config", 'ssh vps-02');
+  assert.equal(now(S), 'hotovo', JSON.stringify(done(S)));
+});
+
+test('dlouhý výpis bez mezer kurz nezasekne', () => {
+  const { S } = start('vlastni-klice');
+  course.run(S, 'nano big');
+  course.saveFile(S, 'a'.repeat(65000));
+  course.closeEditor(S);
+  const begin = performance.now();
+  type(S, 'cat big', 'printf %s%s%s%s "$(cat big)" "$(cat big)" "$(cat big)" "$(cat big)"', `ssh -o "a${' '.repeat(800)}\nb\nc" x`);
+  assert.ok(performance.now() - begin < 1000);
+});
+
+test('divné soubory místo klíčů jsou chyba příkazu a ne hry', () => {
+  const { S } = start('klic-na-server');
+  type(S, 'eval "$(ssh-agent -s)"', 'ssh-add /dev/null', 'ssh-keygen -y -f /dev/null', 'ssh-keygen -p -f /dev/null', 'mkdir ~/klice ~/klice.pub', 'ssh-copy-id -i ~/klice deploy@203.0.113.11');
+  assert.match(termText(S), /Error loading key "\/dev\/null": invalid format\n/);
+  assert.match(termText(S), /ERROR: No identities found\n$/);
+});
+
+test('rada o spleteném hesle nepřijde po úspěchu', async () => {
+  const S = await atStep('klic-na-server', 'nahraj');
+  type(S, 'ssh-copy-id -i ~/.ssh/id_ed25519.pub deploy@203.0.113.11', 'yes', 'spatne');
+  assert.match(S.course.advice, /Heslo účtu nesedělo. Správné je/);
+  type(S, 'vlak-mlha-42');
+  assert.equal(S.course.advice, null);
+  const agent = await atStep('agent', 'sam');
+  type(agent, 'ssh vps-01 true; ssh vps-01 true', 'modra-ponozka', 'modra-ponozka');
+  assert.equal(agent.course.advice, null);
+  type(agent, 'ssh vps-01 true', 'spatne');
+  assert.match(agent.course.advice, /Heslo ke klíči nesedělo/);
+});
+
+test('příkaz, který v kurzu patří jinam, řekne kam', () => {
+  const { S } = start('zabezpeceni');
+  type(S, 'ssh vps-01', 'modra-ponozka', 'ssh-add -l');
+  assert.match(termText(S), /simulátor: ssh-add je v kurzu jen na notebooku, vrátíš se tam příkazem exit\n$/);
+  type(S, 'exit', 'sudo systemctl reload ssh', 'rsync a b');
+  assert.match(termText(S), /systemctl je v kurzu jen na serveru, nejdřív se tam přihlas\n/);
+  assert.match(termText(S), /simulátor: rsync v kurzu není, lekce ho nepotřebují\n$/);
+});
+
+test('prázdného agenta jde vyprázdnit znovu a ssh-agent -k po sobě uklidí', async () => {
+  const S = await atStep('agent', 'zapomen');
+  type(S, 'ssh-add -d ~/.ssh/id_ed25519');
+  assert.equal(now(S), 'zapomen');
+  type(S, 'ssh-add -D');
+  assert.equal(now(S), 'sam');
+  type(S, 'eval "$(ssh-agent -k)"', 'echo "[$SSH_AUTH_SOCK]"');
+  assert.match(termText(S), /Agent pid \d+ killed\n[^\n]*\n\[\]\n$/);
+});
+
+test('smazaný .pub jde podle rady vrátit ze soukromého klíče', async () => {
+  const S = await atStep('vlastni-klice', 'odvod');
+  type(S, 'rm ~/.ssh/id_ed25519.pub', 'ssh-keygen -y -f ~/.ssh/id_ed25519', 'modra-ponozka', 'ls');
+  assert.deepEqual(done(S), [false, false, false, false]);
+  type(S, /`(ssh-keygen -y [^`]+)`/.exec(S.course.advice)[1], 'modra-ponozka');
+  assert.deepEqual(done(S), [false, false, false, true]);
+});
+
+test('server nebere klíč, který by nevzalo ani skutečné sshd', async () => {
+  const login = 'ssh deploy@203.0.113.11 true';
+  for (const [spoil, sign] of [['chmod 000 .ssh/authorized_keys', null], ['chmod 600 .ssh', null], ["sed -i 's/^/ZRUSENO /' .ssh/authorized_keys", null], ["sed -i 's/^/from=\"10.0.0.1\" /' .ssh/authorized_keys", /simulátor: řádek 1 v authorized_keys na vps-01 má před klíčem volby/]]) {
+    const { S } = start('ztraceny-notebook');
+    type(S, "ssh vps-01 'sed -i 1d .ssh/authorized_keys'", login);
+    assert.equal(S.mode, null, 'zdravý klíč pustí dovnitř');
+    type(S, `ssh vps-01 '${spoil.replaceAll("'", '"')}'`, login);
+    assert.match(S.mode?.prompt ?? '', /password: $/, spoil);
+    if (sign) assert.match(termText(S), sign);
+  }
+});
+
+test('příkaz kroku jde vložit i se všemi řádky najednou', async () => {
+  const S = await atStep('zabezpeceni', 'bez-klice');
+  course.switchWindow(S, 1);
+  course.run(S, course.view(S).step.command);
+  assert.equal(now(S), 'sam');
+});
+
+test('ssh-copy-id s agentem nepřidá klíč podruhé', () => {
+  const { S } = start('ztraceny-notebook');
+  type(S, 'ssh-copy-id vps-02', 'ssh-copy-id vps-02', 'ssh vps-02 "grep -c novy-notebook .ssh/authorized_keys"');
+  assert.match(termText(S), /All keys were skipped/);
+  assert.match(termText(S), /\n1\n$/);
+});
+
+test('Ctrl+C zruší jen příkaz, který se ptá, ne to, co na řádku proběhlo před ním', () => {
+  const { S } = start('agent');
+  course.run(S, 'eval "$(ssh-agent -s)"; cd /tmp; ssh-add ~/.ssh/id_ed25519');
+  course.interrupt(S);
+  type(S, 'pwd; ssh-add -l');
+  assert.match(termText(S), /\n\/tmp\nThe agent has no identities\.\n$/);
+});
+
+test('odhlášení pozná kurz podle spojení, ne podle okna, na které se hráč dívá', async () => {
+  const S = await atStep('prvni-prihlaseni', 'odhlas');
+  course.switchWindow(S, 1);
+  assert.equal(now(S), 'odhlas');
+  course.switchWindow(S, 0);
+  type(S, 'exit');
+  assert.equal(now(S), 'known-hosts');
+  const kept = await atStep('klic-na-server', 'ven');
+  course.switchWindow(kept, 1);
+  type(kept, 'ssh deploy@203.0.113.11', 'vlak-mlha-42');
+  course.switchWindow(kept, 0);
+  type(kept, 'exit');
+  assert.equal(now(kept), 'vypis', 'druhé spojení smí zůstat otevřené');
+});
+
+test('starý klíč jde ze seznamu smazat i přes sed a reload s přihlášením smí být na jednom řádku', async () => {
+  const S = await atStep('ztraceny-notebook', 'smaz');
+  type(S, "sed -i '/stary-notebook/d' .ssh/authorized_keys");
+  assert.equal(now(S), 'zkouska');
+  const lock = await atStep('zabezpeceni', 'sam');
+  course.switchWindow(lock, 1);
+  while (lock.shell.length > 1) type(lock, 'exit');
+  type(lock, "ssh vps-02 \"printf 'PasswordAuthentication no\\nPermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/10-zabezpeceni.conf\"", 'ssh vps-02 "sudo systemctl reload ssh"; ssh vps-02 true');
+  assert.equal(now(lock), 'hotovo', JSON.stringify(done(lock)));
+});
+
 test('heslo není v uložené hře, v terminálu ani v historii', async () => {
   const { S } = start('prvni-prihlaseni');
   for (const [text, secret] of [['ssh deploy@203.0.113.11'], ['yes'], ['mojePraveHeslo123', true], ['mojePraveHeslo123', true]]) {

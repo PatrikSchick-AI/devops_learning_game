@@ -942,6 +942,88 @@ test('grep: víc -e odmítne, chybějící soubor je kód 2 a cesty u -r píše 
   assert.equal(run(S, 'grep -H -h foo c; grep -h -H foo c'), 'foo\nc:foo\n');
 });
 
+test('git restore, kterému stojí v cestě zavřená složka, nechá připravený obsah být', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'mkdir d', 'echo puvodni > d/x', 'echo druhy > y', 'git add d/x y', 'echo nove > d/x', 'chmod 555 d');
+  assert.match(run(S, 'git restore -SW y d/x; echo $?'), /unable to create file d\/x: Permission denied\n1\n$/);
+  assert.equal(run(S, 'cat y'), 'druhy\n');
+  assert.equal(run(S, 'chmod 755 d', 'git restore d/x', 'cat d/x'), 'puvodni\n');
+});
+
+test('git add ani commit -a nezjistí nic o souboru v zavřené složce, nečitelný soubor odmítnou', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'mkdir d', 'echo pwd > d/x', 'git add .', 'git commit -m a', 'sudo chmod +x d/x', 'sudo chown root d', 'sudo chmod 700 d');
+  assert.match(run(S, 'git add d; echo $?; git diff --cached; git commit -am b; git status -s'), /could not open directory 'd\/'[\s\S]*\n0\nOn branch main\nno changes added to commit/);
+  assert.match(run(S, 'chmod 000 VERSION', 'git add VERSION; echo $?'), /open\("VERSION"\): Permission denied[\s\S]*\n128\n$/);
+});
+
+test('git pull nevrátí právo ke spuštění, které hráč na serveru odebral', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'echo pwd > x', 'chmod +x x', 'git add x', 'git commit -m a', 'git push', 'ssh vps-01 "cd apps/server && git pull && chmod -x x krypta-server"');
+  run(S, 'echo echo bezi > x', 'git commit -am b', 'git push');
+  assert.match(run(S, 'ssh vps-01 "cd apps/server; git status -s; git diff; git pull; ./x"'), /^ M x\n[\s\S]*old mode 100755\nnew mode 100644\nerror: Your local changes[\s\S]*\tx\n[\s\S]*x: Permission denied\n$/);
+  assert.match(run(S, 'ssh vps-01 "cd apps/server; git restore x; git pull; ./x; ls -l krypta-server"'), /\nbezi\n-rw-r--r-- /);
+});
+
+test('git status po odmítnutém stažení řekne, že větev zaostává', () => {
+  const S = twoClones();
+  run(S, 'cd ~/A', 'echo 9 > VERSION', 'git commit -am 9', 'git push', 'cd ~/B', 'echo 2 > VERSION', 'git pull');
+  assert.match(run(S, 'git status'), /is behind 'origin\/main' by 1 commit/);
+  assert.match(run(S, 'git commit -am 2', 'git status'), /have diverged,\nand have 1 and 1 different/);
+  assert.match(run(S, 'git reset --hard origin/main', 'git status'), /up to date with 'origin\/main'/);
+});
+
+test('git diff HEAD ukáže i připravenou změnu samotného práva ke spuštění', () => {
+  const S = twoClones();
+  const wanted = 'diff --git a/start.sh b/start.sh\nold mode 100644\nnew mode 100755\n';
+  run(S, 'cd ~/A', 'chmod +x start.sh', 'git add start.sh');
+  assert.deepEqual(['git diff --cached', 'git diff HEAD', 'git diff'].map((line) => run(S, line)), [wanted, wanted, '']);
+});
+
+test('sed -i odmítne vzor dřív, než přepíše první soubor', () => {
+  const S = startOf('m1');
+  run(S, 'echo aab > a', `echo ${'a'.repeat(2000)} > b`);
+  assert.match(run(S, 'sed -i.bak "s/\\(.*\\)\\1b/X/" a b; echo $?'), /moc dlouho[\s\S]*\n1\n$/);
+  assert.equal(run(S, 'cat a a.bak'), 'cat: a.bak: No such file or directory\naab\n');
+  assert.equal(run(S, 'echo a > c', 'sed -i s/a/aa/ c c', 'cat c'), 'aaa\n');
+});
+
+test('pojmenované množiny berou stejné znaky jako Linux, i mezery a písmena z Unicode', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir d', 'cd d', 'touch "x\u2003" "x\u00a0" xa');
+  assert.equal(run(S, 'rm x[![:space:]]', 'ls -1'), 'x\u2003\n');
+  for (const [name, yes, no] of [
+    ['alpha', 'ažⅧ', '²·1 \u00a0'], ['space', ' \u2003\u3000', '\u00a0\u2007a'], ['punct', '.²½😀\u00a0', 'aⅧ1 \u2003'], ['upper', 'AŽⅧ', 'až1'], ['lower', 'ažⅷ', 'AŽ1'],
+  ]) assert.equal(run(S, `echo '${yes}${no}' | sed 's/[^[:${name}:]]//g'`), `${yes}\n`, name);
+});
+
+test('nápověda píše cestu se zvláštními znaky jako jeden parametr a hru jde celou dohrát', () => {
+  for (const folder of ['moje hra', "kuba's", 'a$b & "c"', 'a[1]{#', 'a: b']) {
+    const S = startOf('m1');
+    solve(S);
+    const name = `'${folder.replaceAll("'", "'\\''")}'`;
+    run(S, 'mkdir apps', `git clone https://git.example.com/krypta/server.git apps/${name}`, 'touch hra', `chmod 000 hra apps/${name}`);
+    solve(S);
+    assert.equal(S.hosts['vps-01'].fs['/home/deploy/hra'].m, 0, folder);
+    finish(S, 'boss');
+    assert.equal(S.stage, 'done', folder);
+    assert.ok(Object.keys(S.hosts['vps-01'].git).includes(`/home/deploy/apps/${folder}`), folder);
+  }
+});
+
+test('grep snese vzor s mnoha skupinami, prázdnou složku nečte jako rouru a nečitelné soubory ohlásí', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, `echo ${'ab'.repeat(20)} | grep -cE "${'(a|b)'.repeat(40)}"`), '1\n');
+  assert.equal(run(S, 'mkdir d', 'echo foo | grep -r foo d; echo $?'), '1\n');
+  assert.equal(run(S, 'echo foo > d/a', 'echo foo > d/b', 'mkdir d/z', 'chmod 000 d/b d/z', 'grep -r foo d; echo $?'), 'grep: d/z: Permission denied\ngrep: d/b: Permission denied\nd/a:foo\n2\n');
+});
+
+test('grep: -e bez hodnoty je chyba a vstup z roury má jméno', () => {
+  const S = startOf('m1');
+  assert.match(run(S, 'echo x > f', 'grep x f -e; echo $?'), /requires an argument -- 'e'\n2\n$/);
+  assert.equal(run(S, 'echo x | grep -H x; echo x | grep -l x; echo x | grep x f -'), '(standard input):x\n(standard input)\nf:x\n(standard input):x\n');
+});
+
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');

@@ -155,7 +155,7 @@ function parse(text, { extended, fold, tabs }) {
       any.push(branch());
       made.push(...closed);
     } while (eat('|'));
-    closed = made;
+    closed = [...new Set(made)];
     return { any };
   };
 

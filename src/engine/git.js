@@ -1,6 +1,6 @@
 // Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff, restore a reset --hard.
 // host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání }, modes: { soubor: jde spustit? }, fetched: kam sahá origin/main po odmítnutém pull }; historii drží S.remote.
-// Samotná změna práv se projeví až po git add, git status ji předem neukáže.
+// Přidané právo ke spuštění se projeví až po git add, git status ho předem neukáže. Odebrané ukáže hned a git pull ho nepřepíše.
 import * as vfs from './fs.js';
 import { derive, noEntry } from './shell.js';
 import { REPO_URL, appOf, diskFull } from './world.js';
@@ -140,19 +140,22 @@ export function changes(S, host, path, user = 'root') {
   const { found, denied } = vfs.walk(host.fs, path, user);
   const visible = new Set(found);
   const locked = [];
+  const hidden = new Set(); // sledované soubory v zavřené složce, o těch Git nezjistí nic
   for (const key of vfs.subtree(host.fs, path)) {
     const name = key.slice(path.length + 1);
     if (host.fs[key].t !== 'f' || name.startsWith('.git/')) continue;
     if (!visible.has(key) && !Object.hasOwn(next, name)) continue; // o obsahu zavřené složky Git neví
     disk[name] = host.fs[key].c;
+    if (!visible.has(key)) hidden.add(name);
     if (!visible.has(key) || !vfs.can(host.fs[key], user, 4)) locked.push(name);
   }
+  const runs = (name) => willRun(S, repo, name) && (isGame(name) || hidden.has(name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
   return {
     staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name) || (Object.hasOwn(next, name) && willRun(S, repo, name) !== executable(last, name))),
-    modified: Object.keys(next).filter((name) => get(disk, name) !== next[name]),
+    modified: Object.keys(next).filter((name) => get(disk, name) !== next[name] || runs(name) !== willRun(S, repo, name)),
     untracked: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && !ignored(name)),
     ignored: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && ignored(name)),
-    committed, next, disk, locked, ignoredBy: ignored, closed: denied.map((folder) => folder.slice(path.length + 1)),
+    committed, next, disk, runs, locked, hidden, ignoredBy: ignored, closed: denied.map((folder) => folder.slice(path.length + 1)),
   };
 }
 
@@ -224,8 +227,12 @@ export function pullRepo(S, host, path, user) {
   for (const name of touched) {
     const content = get(target.files, name);
     if (content === undefined) delete host.fs[`${path}/${name}`];
-    // Právo, které si hráč na serveru přidal sám, stažení nesebere. To z předchozího commitu platí, jen dokud ho má i nový.
-    else place(host.fs, `${path}/${name}`, content, user, executable(target, name) || (!executable(last, name) && Boolean(host.fs[`${path}/${name}`]?.m & 0o100)));
+    else {
+      // Právo, které si hráč na serveru sám přidal nebo programu hry sebral, stažení nezmění. To z předchozího commitu platí, jen dokud ho má i nový.
+      const node = host.fs[`${path}/${name}`];
+      const own = Boolean(node?.m & 0o100);
+      place(host.fs, `${path}/${name}`, content, user, isGame(name) && node ? own : executable(target, name) || (!executable(last, name) && own));
+    }
   }
   repo.base = target.hash;
   return { ok: true, changed: true, text: `Updating ${from}..${target.hash}\nFast-forward\n${touched.map((n) => ` ${n.padEnd(14)} | ${diffStat(get(before, n), get(target.files, n))}\n`).join('')} ${touched.length} files changed\n` };
@@ -290,11 +297,14 @@ const refuse = (ctx, why) => {
   return 1;
 };
 
-/** Řádky o změně práv, když se příštím commitem mění. */
-function modeDiff(S, repo, name) {
-  const last = headOf(S, repo);
-  const [old, now] = [executable(last, name), willRun(S, repo, name)].map((runs) => (runs ? '100755' : '100644'));
-  return old === now || !Object.hasOwn(last.files, name) ? '' : `old mode ${old}\nnew mode ${now}\n`;
+/** Kde stojí větev proti tomu, co Git ze společného repozitáře naposledy stáhl. */
+function branchState(S, repo) {
+  const at = (hash) => S.remote.commits.findIndex((commit) => commit.hash === hash);
+  const behind = at(repo.fetched ?? repo.base) - at(repo.base);
+  const ahead = repo.ahead.length;
+  if (behind > 0 && ahead) return `Your branch and 'origin/main' have diverged,\nand have ${ahead} and ${behind} different commits each, respectively.`;
+  if (behind > 0) return `Your branch is behind 'origin/main' by ${behind} commit(s), and can be fast-forwarded.\n  (use "git pull" to update your local branch)`;
+  return `Your branch is ${ahead ? `ahead of 'origin/main' by ${ahead} commit(s).` : "up to date with 'origin/main'."}`;
 }
 
 const VERBS = {
@@ -308,7 +318,7 @@ const VERBS = {
       for (const n of state.untracked) ctx.out(`?? ${n}\n`);
       return 0;
     }
-    ctx.out(`On branch main\nYour branch is ${repo.ahead.length ? `ahead of 'origin/main' by ${repo.ahead.length} commit(s).` : "up to date with 'origin/main'."}\n`);
+    ctx.out(`On branch main\n${branchState(ctx.S, repo)}\n`);
     if (state.staged.length) ctx.out(`\nChanges to be committed:\n${state.staged.map((n) => `\t${LONG[change(get(committed, n), get(next, n))]} ${n}\n`).join('')}`);
     if (state.modified.length) ctx.out(`\nChanges not staged for commit:\n${state.modified.map((n) => `\t${LONG[change(get(next, n), get(disk, n))]} ${n}\n`).join('')}`);
     if (state.untracked.length) ctx.out(`\nUntracked files:\n${state.untracked.map((n) => `\t${n}\n`).join('')}`);
@@ -329,7 +339,12 @@ const VERBS = {
     const old = cached || head ? state.committed : state.next;
     const now = cached ? state.next : state.disk;
     const known = Object.keys({ ...state.committed, ...state.next, ...state.disk });
-    let names = known.filter((name) => (get(old, name) !== get(now, name) || (cached && state.staged.includes(name))) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
+    const last = headOf(ctx.S, repo);
+    const oldRuns = (name) => (cached || head ? executable(last, name) : willRun(ctx.S, repo, name));
+    const nowRuns = (name) => (cached ? willRun(ctx.S, repo, name) : state.runs(name));
+    const mode = (name) => (get(old, name) === undefined || get(now, name) === undefined || oldRuns(name) === nowRuns(name) ? ''
+      : [['old', oldRuns(name)], ['new', nowRuns(name)]].map(([word, runs]) => `${word} mode ${runs ? '100755' : '100644'}\n`).join(''));
+    let names = known.filter((name) => (get(old, name) !== get(now, name) || mode(name)) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
     const wanted = [];
     for (const word of words.slice(head ? 1 : 0)) {
       const inside = select(ctx, path, word, known);
@@ -342,7 +357,7 @@ const VERBS = {
     }
     if (wanted.length) names = names.filter((name) => wanted.includes(name));
     if (!cached && refuseLocked(ctx, state, names)) return 128;
-    for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${cached ? modeDiff(ctx.S, repo, name) : ''}${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
+    for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${mode(name)}${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
     return 0;
   },
   add(ctx, { path, repo, state }, { flags, words }) {
@@ -373,7 +388,7 @@ const VERBS = {
       named.push(...inside);
       for (const name of inside) if (pool.includes(name)) wanted.add(name);
     }
-    if (refuseLocked(ctx, state, [...wanted])) return 128;
+    if (refuseLocked(ctx, state, [...wanted, ...named])) return 128;
     stage(ctx, path, repo, state, [...wanted], named);
     if (skipped.length) ctx.err(`The following paths are ignored by one of your .gitignore files:\n${[...new Set(skipped)].join('\n')}\n`);
     return skipped.length ? 1 : 0;
@@ -475,32 +490,32 @@ const VERBS = {
       }
       wanted.push(names);
     }
-    for (const names of wanted) {
-      if (index) for (const name of names) {
-        delete repo.index[name];
-        delete repo.modes?.[name];
+    const all = [...new Set(wanted.flat())];
+    // Nově přidaný soubor v commitu není, takže s --staged --worktree zmizí i z disku.
+    const placed = disk ? all.filter((name) => get(source, name) !== undefined || (index && ctx.fs[`${path}/${name}`]?.t === 'f')) : [];
+    // I překážky na disku napřed: připravený obsah je jen v indexu, po napůl hotovém návratu by nebyl odkud vzít.
+    for (const name of placed) {
+      const why = !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user) ? 'Permission denied' : ctx.fs[`${path}/${name}`]?.t === 'd' ? 'Is a directory' : null;
+      if (why) {
+        ctx.err(`error: unable to create file ${name}: ${why}\n`);
+        return 1;
       }
-      if (!disk) continue;
-      // Nově přidaný soubor v commitu není, takže s --staged --worktree zmizí i z disku.
-      for (const name of names.filter((n) => get(source, n) !== undefined || (index && ctx.fs[`${path}/${n}`]?.t === 'f'))) {
-        if (!writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user)) {
-          ctx.err(`error: unable to create file ${name}: Permission denied\n`);
-          return 1;
-        }
-        if (ctx.fs[`${path}/${name}`]?.t === 'd') {
-          ctx.err(`error: unable to create file ${name}: Is a directory\n`);
-          return 1;
-        }
-        if (get(source, name) === undefined) delete ctx.fs[`${path}/${name}`];
-        else place(ctx.fs, `${path}/${name}`, source[name], ctx.user, runs[name]);
-      }
+    }
+    if (index) for (const name of all) {
+      delete repo.index[name];
+      delete repo.modes?.[name];
+    }
+    for (const name of placed) {
+      if (get(source, name) === undefined) delete ctx.fs[`${path}/${name}`];
+      else place(ctx.fs, `${path}/${name}`, source[name], ctx.user, runs[name]);
     }
     return 0;
   },
 };
 
 /** Připraví pro commit obsah souborů `wanted` a u sledovaných z `named` i to, jestli jdou spustit. */
-function stage(ctx, path, repo, state, wanted, named) {
+function stage(ctx, path, repo, state, all, more) {
+  const [wanted, named] = [all, more].map((names) => names.filter((name) => !state.hidden.has(name)));
   for (const name of wanted) repo.index[name] = get(state.disk, name) ?? null;
   repo.modes ??= {};
   for (const name of new Set([...wanted, ...named])) {
@@ -516,9 +531,9 @@ function stage(ctx, path, repo, state, wanted, named) {
   }
 }
 
-/** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. */
+/** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. Zavřenou složku jen přeskočí, varování vypsal už předem. */
 function refuseLocked(ctx, state, names) {
-  const name = names.find((one) => state.locked.includes(one));
+  const name = names.find((one) => state.locked.includes(one) && !state.hidden.has(one));
   if (name) ctx.err(`error: open("${name}"): Permission denied\nfatal: soubor ${name} nejde přečíst, nic se nezměnilo\n`);
   return Boolean(name);
 }

@@ -33,10 +33,13 @@ export function resolve(cwd, path, home = '/', on = null) {
   return `/${out.join('/')}`;
 }
 
-/** Pojmenované množiny znaků `[:alpha:]`, i s českými písmeny. */
+/** Pojmenované množiny znaků `[:alpha:]` přesně jako v Linuxu: s českými písmeny a s mezerami Unicode, ale bez pevných mezer (a0, 2007, 202f). */
 export const CLASSES = {
-  alpha: /\p{L}/u, digit: /\d/, alnum: /[\p{L}\d]/u, upper: /\p{Lu}/u, lower: /\p{Ll}/u, space: /[ \t-\r]/, blank: /[ \t]/,
-  punct: /[\p{P}\p{S}]/u, xdigit: /[\da-f]/i, cntrl: /\p{Cc}/u, graph: /[^\s\p{C}]/u, print: /[^\p{C}]/u,
+  alpha: /[[\p{Alphabetic}\p{Nd}]--[0-9]]/v, digit: /[0-9]/, alnum: /[\p{Alphabetic}\p{Nd}]/u,
+  upper: /[\p{Uppercase}\p{Changes_When_Lowercased}]/u, lower: /[[\p{Lowercase}\p{Changes_When_Uppercased}]--[[\u1f80-\u1fff]&&\p{Lt}]]/v,
+  space: /[[\t-\r\p{Z}]--[\xa0\u2007\u202f]]/v, blank: /[[\t\p{Zs}]--[\xa0\u2007\u202f]]/v,
+  punct: /[[^\p{Cc}\p{Cs}\p{Cn}\p{Z}\p{Alphabetic}\p{Nd}][\xa0\u2007\u202f]]/v, xdigit: /[\da-f]/i, cntrl: /[\p{Cc}\p{Zl}\p{Zp}]/u,
+  graph: /[[^\p{Cc}\p{Cs}\p{Cn}\p{Z}][\xa0\u2007\u202f]]/v, print: /[^\p{Cc}\p{Cs}\p{Cn}\p{Zl}\p{Zp}]/u,
 };
 
 /** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. Znak za zpětným lomítkem nic zvláštního neznamená. */

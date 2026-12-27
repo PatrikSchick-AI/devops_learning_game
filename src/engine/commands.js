@@ -82,8 +82,9 @@ const reading = (ctx, name, args, known, valued = '', long = {}) => understood(c
 function understood(ctx, name, args, known, valued, long, ending) {
   const found = split(args, valued, long);
   const strange = [...found.flags].find((flag) => !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
-  if (!strange) return found;
-  ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}${ending}\n`);
+  const empty = [...found.flags].find((flag) => valued.includes(flag) && found.values[flag] === undefined);
+  if (!strange && !empty) return found;
+  ctx.err(strange ? `simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}${ending}\n` : `${name}: option requires an argument -- '${empty}'\n`);
   return null;
 }
 
@@ -484,12 +485,25 @@ function sed(ctx, args) {
     ctx.err("sed: simulátor umí jen nahrazení: sed -i 's/staré/nové/' soubor\n");
     return 1;
   }
-  const change = (text) => text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n');
+  const done = new Map(); // text před a po
+  const change = (text) => {
+    if (!done.has(text)) done.set(text, text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n'));
+    return done.get(text);
+  };
   if (inPlace === null) {
     const read = inputs(ctx, 'sed', files);
     // Soubor bez konce řádku se s dalším neslepí.
     read.list.forEach(({ text }, i) => ctx.out(change(text) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : '')));
     return read.code && 2;
+  }
+  // Napřed všechno spočítat, teprve pak první zápis: vzor odmítnutý až na druhém souboru nesmí nechat přepsaný první.
+  const texts = new Map();
+  for (const file of files) {
+    const path = ctx.path(file);
+    if (!vfs.readable(ctx.fs, path, ctx.user)) continue;
+    const before = texts.get(path) ?? ctx.fs[path].c;
+    if (inPlace) texts.set(path + inPlace, before);
+    texts.set(path, change(before));
   }
   return (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
@@ -665,30 +679,35 @@ export const COMMANDS = {
       const whole = flags.has('x') ? 'x' : flags.has('w') ? 'w' : '';
       const fits = (line) => (whole ? !shots(pattern, line, whole).next().done : matches(pattern, line));
       const deep = flags.has('r') || flags.has('R');
-      const names = new Map(); // u -r se vypisuje cesta tak, jak ji hráč zadal
+      let shut = false;
+      let folders = 0;
       const files = deep
         ? (words.length ? words : ['.']).flatMap((w) => {
           if (look(ctx, w).node?.t !== 'd') return [w]; // chybu vypíše čtení
+          folders += 1;
           const root = ctx.path(w);
-          const inside = vfs.walk(ctx.fs, root, ctx.user).found.filter((p) => ctx.fs[p].t === 'f' && vfs.can(ctx.fs[p], ctx.user, 4));
-          for (const path of inside) names.set(path, `${words.length ? `${w.replace(/\/+$/, '')}/` : ''}${path.slice(root === '/' ? 1 : root.length + 1)}`);
-          return inside;
+          // Cesta se vypisuje tak, jak ji hráč zadal.
+          const shown = (path) => (path === root ? w : `${words.length ? `${w.replace(/\/+$/, '')}/` : ''}${path.slice(root === '/' ? 1 : root.length + 1)}`);
+          const inside = vfs.walk(ctx.fs, root, ctx.user);
+          for (const path of inside.denied) ctx.err(`grep: ${shown(path)}: Permission denied\n`);
+          shut ||= inside.denied.length > 0;
+          return inside.found.filter((path) => ctx.fs[path].t === 'f').map(shown);
         })
         : words;
-      const read = inputs(ctx, 'grep', files);
-      const many = files.length > 1 || names.size > 0;
+      const read = folders && !files.length ? { list: [], code: 0 } : inputs(ctx, 'grep', files); // prázdná složka není vstup z roury
+      const many = files.length > 1 || folders > 0;
       const naming = [...flags].filter((flag) => flag === 'h' || flag === 'H').at(-1);
       const around = { before: Number(values.B ?? values.C ?? 0), after: Number(values.A ?? values.C ?? 0) };
       const parted = ['A', 'B', 'C'].some((flag) => flags.has(flag)); // skupiny řádků odděluje --
       let found = 0;
       let printed = false;
-      for (const { name: path, text: content } of read.list) {
-        const name = names.get(path) ?? path;
+      for (const { name: file, text: content } of read.list) {
+        const name = file === '' || file === '-' ? '(standard input)' : file;
         const all = linesOf(content);
         const hits = [];
         for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if (fits(all[i]) !== flags.has('v')) hits.push(i);
         found += hits.length;
-        const label = (naming ? naming === 'H' && name : many) ? name : null;
+        const label = (naming ? naming === 'H' : many) ? name : null;
         const row = (i, text_, mark = ':') => `${label === null ? '' : label + mark}${flags.has('n') ? `${i + 1}${mark}` : ''}${text_}\n`;
         if (flags.has('q')) continue;
         if (flags.has('l')) ctx.out(hits.length ? `${name}\n` : '');
@@ -709,7 +728,7 @@ export const COMMANDS = {
           }
         }
       }
-      if (read.code && !(found && flags.has('q'))) return 2;
+      if ((read.code || shut) && !(found && flags.has('q'))) return 2;
       return found ? 0 : 1;
     }),
   },

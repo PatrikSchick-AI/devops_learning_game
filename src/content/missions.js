@@ -26,8 +26,12 @@ const unitOf = (S, name = 'vps-01') => {
   return appOf(S.hosts[name])?.svc ?? (own ?? units.find(([, { def }]) => !def.exec))?.[0] ?? 'krypta.service';
 };
 const short = (path) => path.replace(/^\/home\/(deploy|dev)(?=\/|$)/, '~');
+/** Cesta do příkazu. Mezera a další zvláštní znaky dostanou zpětné lomítko, takže je to vždycky jeden parametr. */
+const typed = (path) => short(path).replace(/[^\p{L}\p{N}_@%+=:,./~-]/gu, '\\$&');
+/** Celý příkaz jako jeden parametr, třeba pro ssh. */
+const quoted = (line) => `'${line.replaceAll("'", "'\\''")}'`;
 /** Příkaz z historie zpátky na řádek terminálu. Slova se zvláštními znaky potřebují uvozovky. */
-const lineOf = (words) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(' ');
+const lineOf = (words) => words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : quoted(word))).join(' ');
 const bare = (unit) => unit.replace(/\.service$/, '');
 
 /** Najde ssh server podle jména? Hráč si ~/.ssh/config může přepsat a pak po jménu nejde ssh, scp ani Ansible. */
@@ -75,23 +79,23 @@ const rootOwned = (S, name) => subtree(S.hosts[name].fs, gameDir(S, name)).some(
 function takeOver(S, name) {
   const host = S.hosts[name];
   const folder = gameDir(S, name);
-  const steps = rootOwned(S, name) ? [{ cmd: `sudo chown -R deploy ${short(folder)}`, why: 'Složka patří rootovi, protože vznikla přes sudo. Tohle ji vrátí tobě.' }] : [];
+  const steps = rootOwned(S, name) ? [{ cmd: `sudo chown -R deploy ${typed(folder)}`, why: 'Složka patří rootovi, protože vznikla přes sudo. Tohle ji vrátí tobě.' }] : [];
   const program = host.fs[`${folder}/krypta-server`];
   if (!host.git[folder] || !host.fs[`${folder}/.git`]) {
     return [
-      ...(host.fs[folder] ? [{ cmd: `sudo mv ${short(folder)} ${short(folder)}.${S.clock}`, why: 'Téhle složce chybí .git, takže do ní nejde stáhnout nová verze. Odloží ji vedle.' }] : []),
-      { cmd: `git clone ${REPO_URL} ${short(folder)}`, why: 'Stáhne hru znovu i s historií.' },
+      ...(host.fs[folder] ? [{ cmd: `sudo mv ${typed(folder)} ${typed(folder)}.${S.clock}`, why: 'Téhle složce chybí .git, takže do ní nejde stáhnout nová verze. Odloží ji vedle.' }] : []),
+      { cmd: `git clone ${REPO_URL} ${typed(folder)}`, why: 'Stáhne hru znovu i s historií.' },
     ];
   }
   const broken = blocked(S, name).edits || (!program?.bin || !textAt(host.fs, `${folder}/VERSION`)?.trim());
-  if (broken) steps.push({ cmd: `git -C ${short(folder)} restore --staged --worktree .`, why: 'Vrátí soubory hry, které chybí nebo je někdo přepsal.' });
-  if (program && !(program.m & 0o100)) steps.push({ cmd: `chmod +x ${short(folder)}/krypta-server`, why: 'Program hry přišel o právo ke spuštění. Tohle mu ho vrátí.' });
+  if (broken) steps.push({ cmd: `git -C ${typed(folder)} restore --staged --worktree .`, why: 'Vrátí soubory hry, které chybí nebo je někdo přepsal.' });
+  if (program && !(program.m & 0o100)) steps.push({ cmd: `chmod +x ${typed(folder)}/krypta-server`, why: 'Program hry přišel o právo ke spuštění. Tohle mu ho vrátí.' });
   return steps;
 }
 
 /** Nastavení, se kterým hru neuslyší load balancer nebo hráči: jiná adresa, nebo jiný port. */
 const deaf = (S, name) => /^\s*(bind\s*=(?!\s*0\.0\.0\.0\s*$)|port\s*=(?!\s*8080\s*$))/m.test(textAt(S.hosts[name].fs, `${gameDir(S, name)}/config.ini`) ?? '');
-const openUp = (S, name) => (deaf(S, name) ? [{ cmd: `rm ${short(gameDir(S, name))}/config.ini`, why: 'Bez vlastního nastavení hra naslouchá na všech adresách a na portu 8080.' }] : []);
+const openUp = (S, name) => (deaf(S, name) ? [{ cmd: `rm ${typed(gameDir(S, name))}/config.ini`, why: 'Bez vlastního nastavení hra naslouchá na všech adresách a na portu 8080.' }] : []);
 /** Hra spuštěná rukou drží port, takže se vedle ní služba nerozběhne. */
 const stopManual = (S, name) => {
   const app = appOf(S.hosts[name]);
@@ -100,6 +104,8 @@ const stopManual = (S, name) => {
 /** Proč hru na serveru neslyší hráči, i když běží. */
 const wrongPort = (host) => (appOf(host) && appOf(host).port !== PORT ? `Hra na ${host.name} naslouchá na portu ${appOf(host).port}, hráči ale chodí na ${PORT}. Port nastavuje config.ini.` : null);
 
+/** Cesta v souboru služby a v pravidle logrotate: se zvláštním znakem patří do uvozovek. */
+const inConfig = (path) => (!/[\s"';{#\\]/.test(path) ? path : path.includes('"') ? `'${path}'` : `"${path}"`);
 const unitText = (S, restart, name) => {
   const folder = gameDir(S, name);
   return `[Unit]
@@ -109,7 +115,7 @@ After=network-online.target
 [Service]
 User=deploy
 WorkingDirectory=${folder}
-ExecStart=${folder}/krypta-server
+ExecStart=${inConfig(`${folder}/krypta-server`)}
 ${restart ? 'Restart=on-failure\n' : ''}
 [Install]
 WantedBy=multi-user.target
@@ -241,7 +247,7 @@ const m1 = {
         ...go(S, 'vps-01'),
         ...(appOf(vps1(S)) ? [{ cmd: `${appOf(vps1(S)).user === 'root' ? 'sudo ' : ''}pkill krypta`, why: 'Ukončí hru, která naslouchá špatně.' }] : []),
         ...takeOver(S, 'vps-01'),
-        { cmd: `cd ${short(gameDir(S))}`, why: 'Hra hledá svoje soubory v aktuální složce, proto musíš být v ní.' },
+        { cmd: `cd ${typed(gameDir(S))}`, why: 'Hra hledá svoje soubory v aktuální složce, proto musíš být v ní.' },
         ...openUp(S, 'vps-01'),
         { cmd: 'chmod +x start.sh', why: 'Dá skriptu právo ke spuštění.' },
         { cmd: './start.sh', why: 'Spustí hru.' },
@@ -307,7 +313,7 @@ const m2 = {
         'Konec souboru ukáže tail. Log hry je v podsložce logs.',
         '`tail -n 20 server.log`: posledních dvacet řádků. Zajímá tě ten úplně poslední. SIGHUP je signál, který systém pošle programům, když terminál, ze kterého jsi je spustil, zmizí.',
       ],
-      solution: (S) => [...go(S, 'vps-01'), { cmd: `tail -n 20 ${short(gameDir(S))}/logs/server.log`, why: 'Ukáže konec logu. SIGHUP = terminál zavěsil a vzal program s sebou.' }],
+      solution: (S) => [...go(S, 'vps-01'), { cmd: `tail -n 20 ${typed(gameDir(S))}/logs/server.log`, why: 'Ukáže konec logu. SIGHUP = terminál zavěsil a vzal program s sebou.' }],
       learned: 'Program spuštěný v SSH patří tomu přihlášení. Spojení spadne, systém pošle SIGHUP („zavěšeno“) a program skončí. A i když ho odpojíš přes nohup, po pádu ho nikdo nezvedne.',
     },
     {
@@ -591,8 +597,8 @@ const m3 = {
           ...stopManual(S, 'vps-02'),
           ...takeOver(S, 'vps-02'),
           /^\s*bind\s*=\s*127\.0\.0\.1\s*$/m.test(textAt(S.hosts['vps-02'].fs, `${gameDir(S, 'vps-02')}/config.ini`) ?? '') && !/^\s*port\s*=/m.test(textAt(S.hosts['vps-02'].fs, `${gameDir(S, 'vps-02')}/config.ini`) ?? '')
-            ? { cmd: `sed -i 's/127.0.0.1/0.0.0.0/' ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Přepíše adresu v nastavení.' }
-            : { cmd: `echo 'bind = 0.0.0.0' > ${short(gameDir(S, 'vps-02'))}/config.ini`, why: 'Nastavení s adresou, na které hru uslyší všichni.' },
+            ? { cmd: `sed -i 's/127.0.0.1/0.0.0.0/' ${typed(gameDir(S, 'vps-02'))}/config.ini`, why: 'Přepíše adresu v nastavení.' }
+            : { cmd: `echo 'bind = 0.0.0.0' > ${typed(gameDir(S, 'vps-02'))}/config.ini`, why: 'Nastavení s adresou, na které hru uslyší všichni.' },
           { cmd: `sudo systemctl restart ${bare(unitOf(S, 'vps-02'))}`, why: 'Hra čte nastavení jen při startu.' },
         ]),
       ],
@@ -806,7 +812,7 @@ function blocked(S, name) {
 }
 /** Jeden server odliší složka, jméno služby i to, co mu na něm překáží. */
 const updateLine = (S, name) => [
-  `cd ${short(gameDir(S, name))}`, blocked(S, name).owner && 'sudo chown -R deploy .', blocked(S, name).ahead ? 'git reset --hard origin/main' : blocked(S, name).edits && 'git restore --staged --worktree .',
+  `cd ${typed(gameDir(S, name))}`, blocked(S, name).owner && 'sudo chown -R deploy .', blocked(S, name).ahead ? 'git reset --hard origin/main' : blocked(S, name).edits && 'git restore --staged --worktree .',
   'git pull', `sudo systemctl restart ${bare(unitOf(S, name))}`,
 ].filter(Boolean).join(' && ');
 /** Stačí na serveru obvyklý příkaz, aby na něm běžela nová verze? */
@@ -837,7 +843,7 @@ for i in {01..10}; do
   server="vps-$i"` : `
 for server in ${names.join(' ')}; do`) + `
   echo "== $server"
-  ssh -o StrictHostKeyChecking=accept-new "$server" '${line}'
+  ssh -o StrictHostKeyChecking=accept-new "$server" ${quoted(line)}
 done
 `;
   return `#!/usr/bin/env bash
@@ -859,6 +865,8 @@ vps-[01:10]
 [krypta:vars]
 ansible_user=deploy
 `;
+/** Cesta v playbooku. YAML by dvojtečku s mezerou nebo křížek četl jinak než jako text. */
+const inYaml = (path) => (/[^\p{L}\p{N}_./ -]/u.test(path) ? JSON.stringify(path) : path);
 const playbookText = (S) => {
   const { folder, unit } = standard(S);
   const edits = FLEET.some((name) => blocked(S, name).edits);
@@ -871,14 +879,14 @@ const playbookText = (S) => {
     - name: Kód hry v nejnovější verzi
       ansible.builtin.git:
         repo: ${REPO_URL}
-        dest: ${folder}
+        dest: ${inYaml(folder)}
         version: main${edits ? '\n        force: true' : ''}
       become: ${owner}
       notify: Restartuj hru
 
 ${FLEET.some((name) => deaf(S, name)) ? `    - name: Žádné vlastní nastavení, hra naslouchá na všech adresách
       ansible.builtin.file:
-        path: ${folder}/config.ini
+        path: ${inYaml(`${folder}/config.ini`)}
         state: absent
       notify: Restartuj hru
 
@@ -921,8 +929,8 @@ function lame(S) {
 const makeInventory = (S) => (textAt(S.hosts.notebook.fs, `${ANSIBLE}/inventory.ini`) === inventoryText ? [] : [{ edit: `${ANSIBLE}/inventory.ini`, text: inventoryText, cmd: 'nano ~/ansible/inventory.ini', why: 'Skupina krypta a v ní deset serverů.' }]);
 
 /** Stáhne soubor ze serveru na notebook. Co smí číst jen root, to scp nevezme. */
-const fetch = (S, name, path, to, why) => (readable(S.hosts[name].fs, path, 'deploy') ? { cmd: `scp ${name}:${path} ${to}`, why }
-  : { cmd: `ssh ${name} 'sudo cat ${path}' > ${to}`, why: `${why} Číst ho smí jen root, proto sudo.` });
+const fetch = (S, name, path, to, why) => (readable(S.hosts[name].fs, path, 'deploy') ? { cmd: `scp ${name}:${typed(path)} ${typed(to)}`, why }
+  : { cmd: `ssh ${name} ${quoted(`sudo cat ${typed(path)}`)} > ${typed(to)}`, why: `${why} Číst ho smí jen root, proto sudo.` });
 
 /** Celý playbook od nuly. Vzor služby si vezme ze serveru, na kterém opravdu funguje. */
 function writePlaybook(S) {
@@ -1033,7 +1041,7 @@ const m4 = {
           ...restoreAliases(S),
           ...cure(S, ill),
           ...next.flatMap((name) => [
-            { cmd: `ssh ${name} '${updateLine(S, name)}'`, why: `Aktualizuje ${name}.` },
+            { cmd: `ssh ${name} ${quoted(updateLine(S, name))}`, why: `Aktualizuje ${name}.` },
             ...(S.hosts[name].known || ill.includes(name) ? [] : [{ say: 'yes', why: 'Nový server, neznámý otisk klíče.' }]),
           ]),
         ];
@@ -1148,7 +1156,7 @@ const m4 = {
         const { site } = S.facts;
         const works = site && heals(S, site) && settles(S, site);
         return [
-          ...(works ? [...go(S, 'notebook'), ...restoreAliases(S), ...cure(S, sick(S, FLEET, manageable)), ...makeAnsible(S), { cmd: `cd ${short(site.cwd)}`, why: 'Tam, odkud jsi ho pouštěl.' }] : writePlaybook(S)),
+          ...(works ? [...go(S, 'notebook'), ...restoreAliases(S), ...cure(S, sick(S, FLEET, manageable)), ...makeAnsible(S), { cmd: `cd ${typed(site.cwd)}`, why: 'Tam, odkud jsi ho pouštěl.' }] : writePlaybook(S)),
           { cmd: works ? lineOf(site.cmd) : RUN_SITE, why: 'changed=0 na všech deseti.' },
         ];
       },
@@ -1169,7 +1177,7 @@ const m4 = {
 // ---------------------------------------------------------------- boss
 
 const EATEN = 'vps-03';
-const rotateText = (S, names) => `${[...new Set(names.map((name) => `${gameDir(S, name)}/logs/*.log`))].join('\n')} {
+const rotateText = (S, names) => `${[...new Set(names.map((name) => inConfig(`${gameDir(S, name).replace(/[*?[\]\\]/g, '\\$&')}/logs/*.log`)))].join('\n')} {
     su deploy deploy
     daily
     rotate 7
@@ -1188,14 +1196,14 @@ function ansibleFrom(S) {
     return { inventory: ['-i', 'inventory.ini'], cwd: ANSIBLE, play: (name) => `ansible-playbook -i inventory.ini ${name}`, prepare: [...makeAnsible(S), ...makeInventory(S), { cmd: 'cd ~/ansible', why: 'Složka s inventářem a playbooky.' }] };
   }
   const play = (name) => lineOf(cmd.map((word) => (resolve(cwd, word, '/home/dev') === path ? name : word)));
-  return { inventory, cwd, play, prepare: [...(cwd === ANSIBLE ? makeAnsible(S) : []), { cmd: `cd ${short(cwd)}`, why: 'Složka, odkud pouštíš playbooky.' }] };
+  return { inventory, cwd, play, prepare: [...(cwd === ANSIBLE ? makeAnsible(S) : []), { cmd: `cd ${typed(cwd)}`, why: 'Složka, odkud pouštíš playbooky.' }] };
 }
 const rightRule = (node) => !node || (node.o === 'root' && !(node.m & 0o022));
 /** Co na serveru brání logrotate, i když je pravidlo napsané dobře: { cmd, why }, nebo null. */
 function jammed(S, name) {
   const host = S.hosts[name];
   const { missing, folder } = rotationProblem(host) ?? {};
-  if (folder) return { cmd: `sudo mv ${folder} ${spare(host, folder)}`, why: `Na ${name} leží složka ${folder} přesně tam, kam má logrotate odložit starý log, takže log přeskočí. Přesuň ji jinam.` };
+  if (folder) return { cmd: `sudo mv ${typed(folder)} ${typed(spare(host, folder))}`, why: `Na ${name} leží složka ${folder} přesně tam, kam má logrotate odložit starý log, takže log přeskočí. Přesuň ji jinam.` };
   return missing ? { cmd: `${appOf(host).svc ? '' : 'sudo pkill krypta; '}sudo systemctl restart ${bare(unitOf(S, name))}`, why: `Hra na ${name} píše do logu, který už na disku nemá jméno, takže ho logrotate nenajde. Po restartu si založí nový.` } : null;
 }
 const bigLogs = (S) => Object.entries(S.hosts[EATEN].fs).filter(([, node]) => node.size > GB).map(([path]) => path);
@@ -1258,7 +1266,7 @@ const boss = {
         'Velikost složek měří du. Seřadí je sort.',
         '`du -h ~ | sort -h`: du změří složky, -h píše velikosti čitelně, sort -h je seřadí, takže největší je dole. Soubory v ní ukáže `ls -lh`.',
       ],
-      solution: (S) => [...go(S, EATEN), { cmd: 'du -h ~ | sort -h | tail -n 5', why: 'Pět největších složek.' }, { cmd: `ls -lh ${short(gameDir(S, EATEN))}/logs`, why: 'A v ní viník.' }],
+      solution: (S) => [...go(S, EATEN), { cmd: 'du -h ~ | sort -h | tail -n 5', why: 'Pět největších složek.' }, { cmd: `ls -lh ${typed(gameDir(S, EATEN))}/logs`, why: 'A v ní viník.' }],
       learned: 'df = kolik zbývá na celém disku. du = kolik zabírá konkrétní složka. Potřebuješ obojí.',
     },
     {
@@ -1279,7 +1287,7 @@ const boss = {
         '`truncate -s 0 server.log` nastaví velikost na nulu a hra píše do stejného souboru dál. Když už jsi ho smazal, pomůže restart služby.',
       ],
       solution(S) {
-        const empty = bigLogs(S).map((path) => ({ cmd: `sudo truncate -s 0 ${short(path)}`, why: 'Vyprázdní log a nesmaže ho.' }));
+        const empty = bigLogs(S).map((path) => ({ cmd: `sudo truncate -s 0 ${typed(path)}`, why: 'Vyprázdní log a nesmaže ho.' }));
         return [
           ...go(S, EATEN),
           ...empty,
@@ -1361,7 +1369,7 @@ const boss = {
         const same = FLEET.every((one) => gameDir(S, one) === gameDir(S, EATEN));
         return [
           ...go(S, 'notebook'), ...restoreAliases(S), ...cure(S, ill),
-          ...jams.map(([one, { cmd, why }]) => ({ cmd: `ssh ${one} '${cmd}'`, why })), ...prepare,
+          ...jams.map(([one, { cmd, why }]) => ({ cmd: `ssh ${one} ${quoted(cmd)}`, why })), ...prepare,
           name && same ? fetch(S, EATEN, rule, 'krypta.logrotate', 'Hotové pravidlo jako vzor.')
             : { edit: `${cwd}/krypta.logrotate`, text: rotateText(S, FLEET), cmd: 'nano krypta.logrotate', why: same ? `Vzorové pravidlo. To na ${EATEN} už neplatí.` : 'Hra neleží všude ve stejné složce, tak pravidlo vyjmenuje všechny.' },
           { edit: `${cwd}/logy.yml`, text: `- name: Logy hry se samy otáčejí
@@ -1410,7 +1418,7 @@ const shutFolders = (S) => Object.values(S.hosts).flatMap((host) => {
 const opened = (solution) => (S) => {
   const shut = shutFolders(S);
   if (!shut.length) return solution(S);
-  const open = ({ path }) => ({ cmd: `chmod -R u+rwX ${short(path)}`, why: 'Tuhle složku sis příkazem chmod zavřel i sám před sebou. Tohle ti ji vrátí.' });
+  const open = ({ path }) => ({ cmd: `chmod -R u+rwX ${typed(path)}`, why: 'Tuhle složku sis příkazem chmod zavřel i sám před sebou. Tohle ti ji vrátí.' });
   const here = S.shell.at(-1).host;
   if (shut.every(({ host }) => host === here)) return [...go(S, here), ...shut.map(open), ...solution(S)];
   const home = standing(S, 'notebook');

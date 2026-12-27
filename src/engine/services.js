@@ -237,7 +237,7 @@ export function parseUnit(text) {
   if (starts > 1) def.problem = 'Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.';
   if (!['simple', 'exec', 'idle'].includes(type)) def.problem = `simulátor umí jen služby Type=simple, ${type || 'prázdný typ'} ne`;
   if (!def.exec) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
-  else if (!def.exec.replace(/^[-@:+!]+/, '').startsWith('/')) {
+  else if (!/^[-@:+!]*["']?\//.test(def.exec)) { // cesta s mezerou patří do uvozovek
     def.problem = `Neither a valid executable name nor an absolute path: ${def.exec.split(/\s+/)[0]}`;
   }
   return def;
@@ -812,15 +812,15 @@ export function parseLogrotate(text) {
   let entry = null;
   let script = null;
   for (const [index, raw] of text.split('\n').entries()) {
-    const line = raw.replace(/#.*$/, '').trim();
+    const line = raw.replace(/^((?:"[^"]*"|'[^']*'|[^#"'])*)#.*$/, '$1').trim(); // křížek v uvozovkách patří k cestě
     if (!line) continue;
     const [name, value = ''] = line.split(/[\s=]+/);
     if (script) {
       if (line === 'endscript') script = null;
       else entry[/^(pre|first)/.test(script) ? 'before' : 'script'] += `${line}\n`;
     } else if (!entry && /^["'/{]/.test(line)) {
-      const [, list, open] = /^([^{]*)(\{?)$/.exec(line) ?? [];
-      paths.push(...(list ?? '').split(/\s+/).filter(Boolean).map((p) => p.replace(/^["']|["']$/g, '')));
+      const [, list, open] = /^((?:"[^"]*"|'[^']*'|[^{"'])*)(\{?)$/.exec(line) ?? [];
+      paths.push(...[...(list ?? '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c));
       if (!paths.length || list === undefined) return { error: `${index + 1}: pravidlo má tvar cesta { a pod ní volby, každá na svém řádku` };
       if (open) {
         entry = { paths, when: common.when, options: { ...common.options }, before: '', script: '' };

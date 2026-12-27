@@ -95,12 +95,15 @@ Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.js
 | `most`, `godot/most` | spojení se simulací v `src/engine`, která běží vedle v Node |
 | `smer/scena.json`, `smer/blender` | rozmístění věcí a skripty, které z něj postaví byt, postavy a světlo |
 
-Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je tři kroky v Blenderu 5.2:
+Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je Blender 5.2, pečení světla trvá na RX 9070 desítky minut:
 
 ```
-blender -b -P smer/blender/scene.py -- .dilna/blend/byt.blend
-blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- .dilna/godot 192 4096
-blender -b .dilna/blend/byt-lm.blend -P smer/blender/export.py -- godot/podklady
+blender -b -P smer/blender/scene.py -- .dilna/blend/byt.blend                          # scéna
+blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- .dilna/godot 192 4096     # světlo do atlasů a objemu
+blender -b .dilna/blend/byt-lm.blend -P smer/blender/export.py -- godot/podklady       # byt pro Godot
+blender -b -P smer/blender/ziva.py -- godot/podklady/postavy                           # postavy s pohyby
+godot --headless --path godot --import
+godot --headless --path godot -s res://nastroje/prekazky.gd                            # kudy se dá chodit
 ```
 
 Skripty čekají stažené podklady v `.dilna` (jinou složku nastavíš v `SMER_DATA`).

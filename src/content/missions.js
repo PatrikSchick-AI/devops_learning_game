@@ -26,8 +26,8 @@ const unitOf = (S, name = 'vps-01') => {
   return appOf(S.hosts[name])?.svc ?? (own ?? units.find(([, { def }]) => !def.exec))?.[0] ?? 'krypta.service';
 };
 const short = (path) => path.replace(/^\/home\/(deploy|dev)(?=\/|$)/, '~');
-/** Cesta do příkazu. Mezera a další zvláštní znaky dostanou zpětné lomítko, takže je to vždycky jeden parametr. */
-const typed = (path) => short(path).replace(/[^\p{L}\p{N}_@%+=:,./~-]/gu, '\\$&');
+/** Cesta do příkazu. Mezera a další zvláštní znaky dostanou zpětné lomítko, takže je to vždycky jeden parametr. Mezera na konci dostane uvozovky, ať ji nic neořízne. */
+const typed = (path) => short(path).replace(/[^\p{L}\p{N}_@%+=:,./~-]/gu, (char, at, all) => (char === '\n' || (/\s/.test(char) && at === all.length - 1) ? `'${char}'` : `\\${char}`));
 /** Celý příkaz jako jeden parametr, třeba pro ssh. */
 const quoted = (line) => `'${line.replaceAll("'", "'\\''")}'`;
 /** Příkaz z historie zpátky na řádek terminálu. Slova se zvláštními znaky potřebují uvozovky. */
@@ -868,7 +868,7 @@ vps-[01:10]
 ansible_user=deploy
 `;
 /** Cesta v playbooku. YAML by dvojtečku s mezerou nebo křížek četl jinak než jako text. */
-const inYaml = (path) => (/[^\p{L}\p{N}_./ -]/u.test(path) ? JSON.stringify(path) : path);
+const inYaml = (path) => (/[^\p{L}\p{N}_./ -]| $/u.test(path) ? JSON.stringify(path) : path);
 const playbookText = (S) => {
   const { folder, unit } = standard(S);
   const edits = FLEET.some((name) => blocked(S, name).edits);

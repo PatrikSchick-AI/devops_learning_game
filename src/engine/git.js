@@ -143,13 +143,13 @@ export function changes(S, host, path, user = 'root') {
   const { found, denied } = vfs.walk(host.fs, path, user);
   const visible = new Set(found);
   const locked = [];
-  const hidden = new Set(); // sledované soubory v zavřené složce, o těch Git nezjistí nic
+  // Sledované soubory v zavřené složce. Git o nich nezjistí nic, ani jestli tam ještě jsou.
+  const hidden = new Set(Object.keys(next).filter((name) => !vfs.reachable(host.fs, `${path}/${name}`, user)));
   for (const key of vfs.subtree(host.fs, path)) {
     const name = key.slice(path.length + 1);
     if (host.fs[key].t !== 'f' || name.startsWith('.git/')) continue;
     if (!visible.has(key) && !Object.hasOwn(next, name)) continue; // o obsahu zavřené složky Git neví
     disk[name] = host.fs[key].c;
-    if (!vfs.reachable(host.fs, key, user)) hidden.add(name);
     if (!vfs.readable(host.fs, key, user)) locked.push(name);
   }
   const runs = (name, wanted = willRun(S, repo, name)) => wanted && (isGame(name) || hidden.has(name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));

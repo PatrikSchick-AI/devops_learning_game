@@ -461,6 +461,21 @@ const patterned = (name, code, run) => (ctx, args) => {
   }
 };
 
+/** Práce se soubory, která se povede celá, nebo je nechá přesně tak, jak byly. Vzor se totiž může odmítnout až na druhém z nich. */
+function wholly(fs, work) {
+  const before = new Map(Object.entries(fs).map(([path, node]) => [path, [node, { ...node }]]));
+  try {
+    return work();
+  } catch (error) {
+    for (const path of Object.keys(fs)) if (!before.has(path)) delete fs[path];
+    for (const [node, was] of before.values()) {
+      for (const key of Object.keys(node)) if (!Object.hasOwn(was, key)) delete node[key];
+      Object.assign(node, was);
+    }
+    throw error;
+  }
+}
+
 function sed(ctx, args) {
   const expressions = [];
   const files = [];
@@ -485,32 +500,19 @@ function sed(ctx, args) {
     ctx.err("sed: simulátor umí jen nahrazení: sed -i 's/staré/nové/' soubor\n");
     return 1;
   }
-  const done = new Map(); // text před a po
-  const change = (text) => {
-    if (!done.has(text)) done.set(text, text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n'));
-    return done.get(text);
-  };
+  const change = (text) => text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n');
   if (inPlace === null) {
     const read = inputs(ctx, 'sed', files);
     // Soubor bez konce řádku se s dalším neslepí.
     read.list.forEach(({ text }, i) => ctx.out(change(text) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : '')));
     return read.code && 2;
   }
-  // Napřed všechno spočítat, teprve pak první zápis: vzor odmítnutý až na druhém souboru nesmí nechat přepsaný první.
-  const texts = new Map();
-  for (const file of files) {
-    const path = ctx.path(file);
-    if (!ctx.fs[path] || !vfs.readable(ctx.fs, path, ctx.user)) continue; // chybu vypíše až zápis
-    const before = texts.get(path) ?? ctx.fs[path].c;
-    if (inPlace) texts.set(path + inPlace, before);
-    texts.set(path, change(before));
-  }
-  return (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
+  return wholly(ctx.fs, () => (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
     const after = change(before);
     if (inPlace) ctx.write(file + inPlace, before);
     ctx.write(file, after);
-  });
+  }));
 }
 
 function help(ctx, args) {

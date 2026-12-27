@@ -1085,6 +1085,40 @@ test('službu se jménem, které systemd nevezme, nejde zapnout a mise jde dohr�
   assert.equal(S.stage, 'done');
 });
 
+test('git add nechá připravený obsah ze zavřené složky, i když soubor na disku už není', () => {
+  const S = twoClones();
+  run(S, 'cd ~/A', 'mkdir d', 'echo jedna > d/x', 'echo dva > d/y', 'git add d', 'echo nove > d/x', 'rm d/y', 'chmod 000 d');
+  for (const line of ['git add d', 'git add .', 'git add -A', 'git add -u', 'git add d/y']) run(S, line);
+  assert.equal(run(S, 'chmod 755 d', 'git restore d', 'cat d/x d/y'), 'jedna\ndva\n');
+});
+
+test('sed -i se povede celý, nebo nezmění nic, ani když odmítne vzor až na vlastní záloze', () => {
+  const S = startOf('m1');
+  run(S, 'echo aab > a', 'echo aab > b', 'echo stara > b.bak', 'chmod 444 b.bak');
+  const before = JSON.stringify(S.hosts.notebook.fs);
+  for (const files of ['a a.bak a.bak', 'a b.bak b a.bak a']) {
+    assert.match(run(S, `sed -i.bak "s/\\(.*\\)\\1b/${'a'.repeat(2000)}/" ${files}; echo $?`), /simulátor nevezme[^\n]*\n1\n$/, files);
+    assert.equal(JSON.stringify(S.hosts.notebook.fs), before, files);
+  }
+  assert.equal(run(S, 'sed -i.bak s/a/x/ a a.bak', 'cat a a.bak a.bak.bak'), 'xab\nxab\naab\n');
+});
+
+test('nápověda otevře jen složku s mezerou na konci a mezera za zpětným lomítkem na konci řádku zůstane', () => {
+  for (const folder of ['moje hra ', "a' ' ", 'a\\ ', ' b']) {
+    const S = startOf('m1');
+    solve(S);
+    const q = (name) => `'${name.replaceAll("'", "'\\''")}'`;
+    const others = [...new Set([folder.trim(), folder.trimEnd()])].filter((name) => name !== folder);
+    run(S, 'mkdir apps', 'cd apps', `git clone https://git.example.com/krypta/server.git ${q(folder)}`, `touch ${others.map(q).join(' ')}`, `chmod 000 ${[folder, ...others].map(q).join(' ')}`);
+    const { fs } = S.hosts['vps-01'];
+    run(S, game.currentStep(S).solution(S)[0].cmd);
+    assert.equal(fs[`/home/deploy/apps/${folder}`].m & 0o700, 0o700, folder);
+    for (const name of others) assert.equal(fs[`/home/deploy/apps/${name}`].m, 0, `${folder}: ${name}`);
+  }
+  const S = startOf('m1');
+  assert.equal(run(S, 'mkdir d', 'cd d', 'touch a\\ ', 'touch b\\\\   ', 'ls -Q 2>/dev/null; for f in *; do echo "[$f]"; done').split('\n').filter((line) => line.startsWith('[')).join(), '[a ],[b\\]');
+});
+
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');

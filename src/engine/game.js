@@ -68,11 +68,17 @@ export const accepts = (S, line) => !S.mode || (S.mode.type === 'app' && gameVer
 /** Dva vykřičníky znamenají předchozí příkaz, i uvnitř dvojitých uvozovek. V apostrofech a za zpětným lomítkem zůstanou, jak jsou. */
 const recall = (input, before) => input.replace(/'[^']*'|\\.|"(?:[^"\\]|\\.)*"|!!/gs, (part) => (/^['\\]/.test(part) ? part : part.replaceAll('!!', () => before)));
 
+/** Řádek bez mezer na krajích. Mezera za zpětným lomítkem patří ke slovu, takže na konci zůstane. */
+const trimmed = (text) => {
+  const line = text.trimEnd();
+  return text.slice(0, line.length + (/(?<!\\)(?:\\\\)*\\$/.test(line) ? 1 : 0)).trimStart();
+};
+
 /** Spustí jeden řádek terminálu. `sleep` je, co udělá příkaz spat: v 3D bytě musí postava nejdřív dojít do postele. */
 export function run(S, input, sleep = goToSleep) {
   if (!accepts(S, input)) return [];
   const frame = S.shell.at(-1);
-  const line = recall(input, S.history.at(-1) ?? '').trim();
+  const line = trimmed(recall(input, S.history.at(-1) ?? ''));
   if (Math.max(input.length, line.length) > LINE_LIMIT) {
     print(S, 'err', `bash: řádek je moc dlouhý, vejde se ${LINE_LIMIT} znaků\n`);
     frame.last = 1;

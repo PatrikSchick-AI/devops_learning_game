@@ -7,6 +7,10 @@ signal zmena(stav: Dictionary)
 signal udalosti(seznam: Array)
 signal spadlo(duvod: String)
 
+## Déle na odpověď nečekat, proces se zasekl. Nejdelší dotaz, noc, trvá zlomek vteřiny.
+const NEJDELSI_ODPOVED_MS := 12000
+const KONEC_MS := 2000
+
 ## Kam se ukládá postup terminálové hry.
 @export var soubor := "user://production.json"
 
@@ -21,10 +25,23 @@ var _vlakno: Thread
 var _cekaji: Dictionary[int, Callable] = {}
 var _cislo := 0
 var _konci := false
+var _ceka_ms := 0
+var _minule_ms := 0
 
 
 func _ready() -> void:
 	znovu()
+
+
+## Zaseknutý proces nikdy neodpoví a hra by čekala navždy, třeba uprostřed noci. Zabitý se chová jako spadlý.
+func _process(_delta: float) -> void:
+	var ted := Time.get_ticks_msec()
+	# Dlouhý snímek se nepočítá celý: odpověď už může čekat, jen ji hra ještě nestihla převzít.
+	_ceka_ms = _ceka_ms + mini(ted - _minule_ms, 250) if bezi and not _cekaji.is_empty() else 0
+	_minule_ms = ted
+	if _ceka_ms > NEJDELSI_ODPOVED_MS:
+		_ceka_ms = 0
+		OS.kill(_pid)
 
 
 ## Spustí proces, i podruhé po pádu. Postup si načte ze souboru.
@@ -85,6 +102,7 @@ func _prislo(o: Dictionary) -> void:
 	var cislo := 0 if o.get("cislo") == null else int(o.cislo)
 	var zpet: Callable = _cekaji.get(cislo, Callable())
 	_cekaji.erase(cislo)
+	_ceka_ms = 0
 	if zpet.is_valid(): zpet.call(o)
 	var seznam: Array = o.get("udalosti", [])
 	if not seznam.is_empty(): udalosti.emit(seznam)
@@ -105,4 +123,8 @@ func _exit_tree() -> void:
 		_roura.store_line('{"co":"konec"}')
 		_roura.flush()
 		bezi = false
+		# Postup je uložený po každém dotazu, takže zaseknutý proces jde zabít bez ztráty.
+		var do := Time.get_ticks_msec() + KONEC_MS
+		while _vlakno.is_alive() and Time.get_ticks_msec() < do: OS.delay_msec(5)
+		if _vlakno.is_alive(): OS.kill(_pid)
 	if _vlakno and _vlakno.is_started(): _vlakno.wait_to_finish()

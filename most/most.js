@@ -3,11 +3,15 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as game from '../src/engine/game.js';
+import { MORNING } from '../src/engine/night.js';
 import { START_CLOCK } from '../src/engine/world.js';
 import { pohled, rada, zalozky } from './pohled.js';
 
 const DEN = 86400;
 const PRVNI_PULNOC = Math.floor(START_CLOCK / DEN) * DEN;
+
+/** První den hry má číslo 1 a mění se o půlnoci, stejně jako v bytě. */
+const denPodle = (clock) => Math.floor((clock - PRVNI_PULNOC) / DEN) + 1;
 
 export class Most {
   constructor(soubor, seminko = Math.floor(Math.random() * 1e6) + 1) {
@@ -47,11 +51,12 @@ export class Most {
     renameSync(`${this.soubor}.nove`, this.soubor);
   }
 
-  /** Hodiny serverů jdou podle hodin v bytě, ale nikdy zpátky. */
+  /** Hodiny i číslo dne jdou na serverech podle bytu, ale nikdy zpátky. */
   #cas({ den, minuty } = {}) {
     if (!Number.isFinite(den) || !Number.isFinite(minuty)) return;
     const ted = PRVNI_PULNOC + (den - 1) * DEN + Math.floor(minuty * 60);
     if (ted > this.S.clock) this.S.clock = ted;
+    this.S.day = Math.max(this.S.day, denPodle(this.S.clock));
   }
 
   #zacatekMise() {
@@ -59,7 +64,7 @@ export class Most {
     return zpet?.mission === this.S.mission ? zpet : null;
   }
 
-  #proved({ co, text = '', id, jaky }) {
+  #proved({ co, text = '', id, jaky, cas }) {
     const { S } = this;
     switch (co) {
       case 'stav': return {};
@@ -81,16 +86,25 @@ export class Most {
         game.takeHint(S, id);
         return {};
       case 'spat': {
+        // Kdo jde spát po půlnoci, prospí ještě noc po předchozím dni.
+        if (game.canSleep(S)) S.day = denPodle(S.clock - MORNING);
         const noc = game.goToSleep(S);
         return noc ? { udalosti: noc.events, rada: rada(S, noc.report) } : { udalosti: [], beze_zpravy: true };
       }
       case 'pohled': if (!Object.hasOwn(zalozky, jaky)) throw new Error(`neznámá záložka ${jaky}`); return { zalozka: zalozky[jaky](S) };
       case 'od_zacatku_mise': {
         const zpet = this.#zacatekMise();
-        if (zpet) this.S = zpet;
+        if (zpet) {
+          this.S = zpet;
+          this.#cas(cas);
+        }
         return { vraceno: Boolean(zpet) };
       }
-      case 'nova_hra': this.S = game.newGame(this.seminko += 1); this.zacatek = null; return {};
+      case 'nova_hra':
+        this.S = game.newGame(this.seminko += 1);
+        this.zacatek = null;
+        this.#cas(cas);
+        return {};
       default: throw new Error(`neznámý dotaz ${co}`);
     }
   }

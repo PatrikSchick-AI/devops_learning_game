@@ -6,7 +6,7 @@ import { dropSessions } from './net.js';
 import { newer, publishNext, runsLatest } from './git.js';
 
 const NIGHT = 480;
-const [MORNING, BEDTIME] = [6 * 3600, 22 * 3600];
+export const [MORNING, BEDTIME] = [6 * 3600, 22 * 3600];
 
 const random = (seed) => () => {
   seed = (seed + 0x6d2b79f5) | 0;

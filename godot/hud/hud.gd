@@ -13,6 +13,8 @@ signal zvoleno(index: int)
 signal panel_akce(panel: int, polozka: Variant, akce: Variant)
 signal panel_zavren(id: int)
 signal akce_mista(id: Variant)
+## Klik vedle otevřené nabídky ji zavřel a pokračuje do bytu.
+signal klik_vedle
 signal report_zavren
 signal budik_vypnut
 
@@ -240,6 +242,11 @@ func _zmen_rychlost(krok: int) -> void:
 	rychlost_zmenena.emit(krok)
 
 
+## Zrychlený čas vrátí na normální, pauzu nechá být.
+func zpomal() -> void:
+	if _lista.rychlost > 1: _zmen_rychlost(1)
+
+
 ## Tlačítko otevřeného panelu ho zavře, jiné ho vymění.
 func _zvol_akci(cislo: int) -> void:
 	var otevreny := _panel.cislo
@@ -310,6 +317,7 @@ func _input(udalost: InputEvent) -> void:
 	# Klik vedle nabídku zavře, ale sám propadne dál, takže může rovnou vybrat jinou věc.
 	if _nabidka.otevreno and not _nabidka.get_global_rect().has_point(tl.position):
 		_nabidka.zavri()
+		klik_vedle.emit()
 	if tl.button_index == MOUSE_BUTTON_LEFT and get_viewport().gui_get_hovered_control() == null:
 		_napoveda.krok()
 

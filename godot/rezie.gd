@@ -3,6 +3,9 @@ extends Node
 ## Vede hru: co hráč v bytě udělá, předá pravidlům (Hra) a jejich odpověď přehraje postavami, kamerou a rozhraním.
 ## Pravidla o scéně nevědí a scéna si nic nepočítá sama.
 
+## Stalo se něco, co už je uložené i na serverech, tak ať to byt nedožene až za pár vteřin.
+signal uloz_hned
+
 ## Co se zrovna děje. Čas běží a postava poslouchá jen v bytě.
 enum Rezim {BYT, CINNOST, ROZHOVOR, POCITAC, NOC}
 
@@ -33,7 +36,10 @@ var karel: Postava
 var ovladani: Ovladani
 var pocitac: Pocitac
 
-var rezim := Rezim.BYT
+var rezim := Rezim.BYT:
+	set(novy):
+		rezim = novy
+		_povol()
 var rychlost := 1
 ## Čas, který je vidět: při činnosti a v noci dobíhá za pravidly, ta počítají naráz.
 var cas := 0.0
@@ -45,6 +51,9 @@ var _pise_do := 0.0
 var _dvere := 0.0
 var _pohyb_cinnosti := &""
 var _spat_po_prichodu := false
+## Kam postava došla, když měl hráč otevřenou pauzu nebo okno. Nabídka místa počká, až je zavře.
+var _ceka_misto := &""
+var _karel_odchazi := false
 
 
 func zacni() -> void:
@@ -64,6 +73,7 @@ func zacni() -> void:
 	hud.zvoleno.connect(func(i: int) -> void: _veta(hra.rozhovor(_volby[i].id)))
 	hud.rychlost_zmenena.connect(func(krok: int) -> void: rychlost = krok)
 	hud.akce_mista.connect(_proved)
+	hud.klik_vedle.connect(_povol)
 	pocitac.zavreno.connect(_od_pocitace)
 	pocitac.chce_spat.connect(func() -> void: ovladani.jdi_k(&"postel"); _spat_po_prichodu = true)
 	pocitac.napsano.connect(func() -> void: _pise_do = 0.9)
@@ -79,8 +89,14 @@ func _process(delta: float) -> void:
 	if not hra: return
 	var v_byte := rezim == Rezim.BYT
 	var hud_drzi: bool = hud.bere_klavesy()
-	ovladani.povoleno = v_byte and not hud_drzi
+	_povol()
 	hud.smi_pauzu = v_byte
+	if _ceka_misto and not hud_drzi:
+		var misto := _ceka_misto
+		_ceka_misto = &""
+		if ovladani.kde == misto: _dosel(misto)
+	# Kdo si cestu do postele rozmyslel, toho postel příště zase nejdřív ohlásí nabídkou.
+	if _spat_po_prichodu and _ceka_misto != &"postel" and not ovladani.jde_k(&"postel"): _spat_po_prichodu = false
 	if v_byte:
 		if not hud_drzi: hra.tik(delta * MINUT_ZA_SEKUNDU * RYCHLOSTI[rychlost])
 		cas = hra.cas
@@ -94,6 +110,10 @@ func _process(delta: float) -> void:
 	most.cas = {"den": int(cas / Hra.DEN) + 1, "minuty": int(fmod(cas, Hra.DEN))}
 	_znacky()
 	_pohledy()
+
+
+func _povol() -> void:
+	if ovladani: ovladani.povoleno = rezim == Rezim.BYT and not hud.bere_klavesy()
 
 
 # ---------------------------------------------------------------- rozhraní
@@ -121,7 +141,10 @@ func _ohlas(u: Dictionary) -> void:
 		&"uroven": hud.oznam(u.text, "uroven")
 		&"zakazka": hud.oznam(u.text, "dobre" if u.povedlo_se else "spatne")
 		&"karel":
-			if u.kde == &"klepe": hud.oznam(u.text, "info")
+			if u.kde == &"klepe":
+				hud.oznam(u.text, "info")
+				# Při zrychleném čase by to vzdal dřív, než k němu hráč dojde.
+				hud.zpomal()
 			elif karel.visible: _karel_odejde()
 		&"oznameni": hud.oznam(u.text, "info")
 
@@ -168,7 +191,7 @@ func _znacky() -> void:
 	if rezim != Rezim.BYT or hud.bere_klavesy(): hud.vyzva("")
 	elif kde_karel == &"dvere": hud.vyzva("Promluvit")
 	elif kde_karel == &"klepe": hud.vyzva("Otevřít dveře", u_dveri + Vector2(60, 120))
-	elif ovladani.kde: hud.vyzva(NAZVY[ovladani.kde], _na_obrazovce(hrac.hlava()) + Vector2(80, 60))
+	elif ovladani.kde and ovladani.kde != &"karel": hud.vyzva(NAZVY[ovladani.kde], _na_obrazovce(hrac.hlava()) + Vector2(80, 60))
 	else: hud.vyzva("")
 
 
@@ -187,6 +210,9 @@ func _pohledy() -> void:
 
 func _dosel(misto: StringName) -> void:
 	if rezim != Rezim.BYT: return
+	if hud.bere_klavesy():
+		_ceka_misto = misto
+		return
 	var spat := _spat_po_prichodu and misto == &"postel"
 	_spat_po_prichodu = false
 	if spat: _spat()
@@ -202,7 +228,7 @@ func _vyzva() -> void:
 			if karel.visible: _proved(&"promluvit")
 		&"klepe": ovladani.jdi_k(&"dvere")
 		_:
-			if ovladani.kde: _nabidni(ovladani.kde, false)
+			if ovladani.kde and ovladani.kde != &"karel": _nabidni(ovladani.kde, false)
 
 
 ## Jedinou možnost udělá rovnou. Postel se ptá vždycky, spánek ukončí den.
@@ -352,13 +378,16 @@ func _karel_prijde() -> void:
 	await _dojdi(&"karel")
 
 
-func _karel_odejde() -> void:
+func _karel_odejde(rozlouceni := true) -> void:
+	if _karel_odchazi: return
+	_karel_odchazi = true
 	# Rozloučení musí doběhnout, než se otočí.
-	await get_tree().create_timer(1.8).timeout
+	if rozlouceni: await get_tree().create_timer(1.8).timeout
 	karel.pizza(false)
 	await _karel_jde([PRAH, ZA_ROHEM], false)
 	karel.visible = false
 	await _otevri_dvere(0.0)
+	_karel_odchazi = false
 
 
 func _karel_jde(body: Array[Vector3], s_pizzou: bool) -> void:
@@ -390,10 +419,17 @@ func _otevri_dvere(na: float) -> void:
 func _spat() -> void:
 	rezim = Rezim.NOC
 	_odloz = true
+	# Vyčerpaný padne tam, kde zrovna je, cestu už nedojde.
+	if hra.usina: await ovladani.zastav()
 	var report := {}
-	# Terminálová hra umí noc až po první misi, předtím není co hlídat.
-	if hra.je_noc() and most.bezi and most.stav.get("muze_spat", false):
-		var o := await most.zeptej_se({"co": "spat"})
+	var potiz := ""
+	if hra.je_noc():
+		# Spadlý proces hráč v bytě nevidí, tak se nahodí sám. Hned po načtení hry zase ještě není znát stav.
+		if not most.bezi: most.znovu()
+		var o := await most.zeptej_se({"co": "stav"})
+		# Terminálová hra umí noc až po první misi, předtím není co hlídat.
+		if o.ok and o.stav.muze_spat: o = await most.zeptej_se({"co": "spat"})
+		if not o.ok: potiz = o.chyba
 		for u: Dictionary in o.get("udalosti", []):
 			if u.type == "night": report = u.report
 	var noc := hra.spat(report)
@@ -401,6 +437,9 @@ func _spat() -> void:
 		rezim = Rezim.BYT
 		_dohlas()
 		return hud.oznam(noc.duvod, "info")
+	uloz_hned.emit()
+	# Kdo na hráče marně čekal ve dveřích, odejde teď, a ne až ráno.
+	if karel.visible and hra.kde_je_karel() == &"pryc": _karel_odejde(false)
 	for i: int in noc.kroky.size(): await _nocni_krok(noc.kroky[i], noc.kroky[i + 1].kdy if i + 1 < noc.kroky.size() else noc.kroky[i].kdy)
 	if not report.is_empty():
 		hud.report(report)
@@ -411,6 +450,7 @@ func _spat() -> void:
 	else: hrac.hraj(&"stoji" if ovladani.kde not in [&"gauc", &"pocitac"] else &"sedi")
 	rezim = Rezim.BYT
 	_dohlas()
+	if potiz: hud.oznam("Servery v noci nikdo nehlídal. %s" % potiz, "spatne")
 
 
 func _nocni_krok(k: Dictionary, do: float) -> void:

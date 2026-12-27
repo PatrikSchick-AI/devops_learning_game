@@ -149,7 +149,7 @@ func _primo(a: Vector2, b: Vector2, pres_veci: bool) -> bool:
 
 func _od_kraje(bod: Vector2) -> Vector2:
 	var b := _bunka_bodu(bod)
-	var tady := _odstup[b]
+	var tady: float = _odstup.get(b, 0.0)  # cesta může začínat na židli, tedy mimo volnou podlahu
 	if tady >= REZERVA: return Vector2.ZERO
 	var smer := Vector2.ZERO
 	for d: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]: smer += Vector2(d) * float(_odstup.get(b + d, 0.0))

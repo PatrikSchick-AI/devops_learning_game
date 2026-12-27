@@ -113,8 +113,8 @@ func _draw() -> void:
 	var p := k + Vector2(15, 0)
 	# Tmavý lem drží tvar i na světlé zdi nebo v okně.
 	draw_polyline(PackedVector2Array([h, p, d, l, h]), Color(0.02, 0.16, 0.11, 0.8), 5.0, true)
-	draw_colored_polygon(PackedVector2Array([h, d, l]), Color("a6f7d3"))
-	draw_colored_polygon(PackedVector2Array([h, p, d]), Color("63dcab"))
+	draw_primitive(PackedVector2Array([h, d, l]), PackedColorArray([Color("a6f7d3")]), PackedVector2Array())
+	draw_primitive(PackedVector2Array([h, p, d]), PackedColorArray([Color("63dcab")]), PackedVector2Array())
 	draw_polyline(PackedVector2Array([h, p, d, l, h]), Color("c9ffe6"), 1.5, true)
 
 	var nad := {"karel": _karel, "pocitac": _pocitac}.get(cil, Vector2.INF) as Vector2

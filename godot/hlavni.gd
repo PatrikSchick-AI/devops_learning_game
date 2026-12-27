@@ -54,6 +54,7 @@ func _ready() -> void:
 
 	for v: Array in [["hra", hra], ["most", most], ["hud", hud], ["kamera", kamera], ["byt", byt], ["hrac", hrac], ["karel", karel], ["ovladani", ovladani], ["pocitac", pocitac]]:
 		rezie.set(v[0], v[1])
+	rezie.uloz_hned.connect(uloz)
 	add_child(rezie)
 	rezie.zacni()
 	hud.akce_mista.connect(_nabidka_pauzy)
@@ -127,7 +128,11 @@ func _notification(co: int) -> void:
 
 
 func _nova_hra() -> void:
-	await most.zeptej_se({"co": "nova_hra"})
+	if not most.bezi: most.znovu()
+	most.cas = {}  # servery začnou znovu v pondělí večer, ne dnes
+	var o := await most.zeptej_se({"co": "nova_hra"})
+	# Smazat jen byt by nechalo v počítači hotové mise.
+	if not o.ok: return hud.oznam("Nová hra nejde založit, všechno zůstalo, jak bylo. %s" % o.chyba, "spatne")
 	DirAccess.rename_absolute(ULOZENO, ULOZENO + ".predchozi")
 	get_tree().reload_current_scene()
 

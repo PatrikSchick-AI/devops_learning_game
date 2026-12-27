@@ -49,6 +49,7 @@ func _initialize() -> void:
 	_vypnute_ovladani()
 	_karel()
 	_sipky()
+	_nahodne_cesty()
 	print("POHYB chyb: %d" % chyby)
 	quit(1 if chyby else 0)
 
@@ -95,6 +96,18 @@ func _stoji_u(misto: StringName) -> String:
 	if absf(angle_difference(postava.global_rotation.y, uhel)) > 0.02: return "kouká %.2f místo %.2f" % [postava.global_rotation.y, uhel]
 	if postava.pohyb != kotva.get("smycka", &"stoji"): return "hraje %s" % postava.pohyb
 	return ""
+
+
+## Cesta mezi libovolnými dvěma body podlahy vede až do cíle. Vyhlazený bod přitom smí padnout i těsně za kraj mřížky.
+func _nahodne_cesty() -> void:
+	seed(1)
+	var bod := func() -> Vector3: return o.navigace.nejblizsi(Vector3(randf_range(0, 6), 0, randf_range(-5, 0)))
+	var spatne := 0
+	for i in 1500:
+		var cil: Vector3 = bod.call()
+		var cesta := o.navigace.cesta(bod.call(), cil)
+		if cesta.is_empty() or cesta[-1].distance_to(cil) > 0.01: spatne += 1
+	_over("1500 náhodných cest vede do cíle", spatne == 0, spatne)
 
 
 func _rozmisteni() -> void:

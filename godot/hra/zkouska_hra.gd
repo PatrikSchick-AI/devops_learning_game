@@ -517,6 +517,8 @@ func _terminal() -> void:
 	h.prijmi_udalosti([{"type": "step", "title": "Stáhni hru na server"}, {"type": "step", "title": "Spusť ji"}, {"type": "mission", "title": "U mě to funguje"},
 		{"type": "skill", "title": "SSH", "id": "ssh"}, {"type": "skill", "title": "Linux", "id": "linux"}, {"type": "skill", "title": "Git", "id": "git"}])
 	_over("po první misi úroveň 2 a drobné na kafe", h.uroven() == 2 and h.penize == pred.penize + 200)
+	h.prijmi_udalosti([{"type": "mission", "title": "U mě to funguje"}])
+	_over("mise dohraná podruhé už peníze nepřidá", h.penize == pred.penize + 200 and h.mise.size() == 1)
 	_over("úkol se odškrtne", Array(h.panel(4).polozky).any(func(u: Dictionary) -> bool: return u.id == "krypta" and u.stav == "hotovo"))
 	h.prijmi_udalosti([null, 5, {}, {"type": "neznama"}, {"type": "night"}, {"type": "night", "report": "nic"}])
 	h.energie = 3.0

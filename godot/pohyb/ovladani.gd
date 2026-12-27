@@ -80,6 +80,29 @@ func vstan() -> void:
 	if _stav in [Stav.SEDA, Stav.SEDI]: _zadej(Prikaz.VSTAT)
 
 
+## Míří postava právě k tomuhle místu?
+func jde_k(misto: StringName) -> bool:
+	return _prikaz == Prikaz.MISTO and _cil_misto == misto
+
+
+## Zastaví postavu tam, kde je. Sedání nebo vstávání nejdřív dokončí.
+func zastav() -> void:
+	match _stav:
+		Stav.SEDA:
+			_prikaz = Prikaz.MISTO
+			_cil_misto = _sedadlo
+			await dosel
+		Stav.VSTAVA:
+			_prikaz = Prikaz.VSTAT
+			await dosel
+		Stav.JDE, Stav.RUCNE, Stav.OTACI:
+			_prikaz = Prikaz.NIC
+			_stav = Stav.STOJI
+			_rychlost = 0.0
+			_smer = Vector3.ZERO
+			_pohyb = &""
+
+
 ## Rovnou posadí, položí nebo postaví postavu na místo, bez chůze: začátek hry a načtení uložené pozice.
 func umisti(misto: StringName) -> void:
 	_prikaz = Prikaz.NIC

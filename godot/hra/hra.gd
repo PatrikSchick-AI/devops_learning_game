@@ -570,9 +570,13 @@ func prijmi_udalosti(udalosti: Array) -> void:
 				_zmen("nalada", 2.0)
 				_zkus(10)
 			"mission":
-				if nazev not in mise: mise.append(nazev)
 				_zmen("nalada", 8.0)
 				_zmen("stres", -5.0)
+				# Mise vrácená na začátek a dohraná znovu už nevydělává.
+				if nazev in mise:
+					_ohlas("oznameni", "Mise „%s“ znovu hotová." % nazev)
+					continue
+				mise.append(nazev)
 				_plat(200, "Kluci z Krypty: na kafe")
 				_ohlas("oznameni", "Mise „%s“ hotová. Kluci se ti složili na kafe." % nazev)
 				_zkus(50)

@@ -85,6 +85,28 @@ test('hodiny serverů jdou s bytem a nikdy zpátky', () => {
   assert.equal(rekni(most, 'stav', { cas: { den: 2, minuty: 60 } }).stav.hodiny, '01:00');
 });
 
+test('den na serverech jde s bytem, i po noci bez serverů, po půlnoci a po návratu na začátek mise', () => {
+  const most = new Most(soubor(), 1);
+  const vecer = (den) => ({ cas: { den, minuty: 20 * 60 } });
+  assert.equal(rekni(most, 'stav', vecer(2)).stav.den, 2);
+  dohraj(most);
+  const prvni = rekni(most, 'spat', vecer(2));
+  assert.equal(prvni.udalosti[0].report.day, 2);
+  assert.equal(prvni.stav.den, 3);
+  rekni(most, 'dalsi', vecer(3));
+  rekni(most, 'start', vecer(3));
+  // Půl jedné v noci na čtvrtek je pořád noc po středě, tedy po třetím dni, a ráno je čtvrtý.
+  const druha = rekni(most, 'spat', { cas: { den: 4, minuty: 30 } });
+  assert.equal(druha.udalosti[0].report.day, 3);
+  assert.equal(druha.stav.den, 4);
+  const zpet = rekni(most, 'od_zacatku_mise', vecer(4));
+  assert.equal(zpet.vraceno, true);
+  assert.equal(zpet.stav.den, 4);
+  assert.equal(zpet.stav.hodiny, '20:00');
+  assert.equal(rekni(most, 'nova_hra', vecer(5)).stav.den, 5);
+  assert.equal(rekni(most, 'nova_hra').stav.den, 1);
+});
+
 test('chyba uprostřed dotazu nic nezmění ani neuloží', () => {
   const kam = soubor();
   const most = new Most(kam, 1);

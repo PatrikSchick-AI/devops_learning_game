@@ -20,7 +20,8 @@ async function* radky() {
   }
   if (zbytek) yield zbytek;
 }
-/** Godot píše svislý tabulátor jako \v a řídicí znaky kromě běžných konců řádku a tabulátoru nechává být. Ani jedno JSON nezná. */
+/** Godot píše svislý tabulátor jako \v a řídicí znaky kromě běžných konců řádku a tabulátoru nechává být. Ani jedno JSON nezná.
+ * String::json_escape v https://github.com/godotengine/godot/blob/master/core/string/ustring.cpp, nálezy F2 a N6.3 v LIN-360. */
 const platny = (radek) => radek.replace(/\\.|[^\P{Cc}\t\r]/gu, (znak) => (znak === '\\v' ? '\\u000b' : znak.length > 1 ? znak : `\\u${znak.charCodeAt(0).toString(16).padStart(4, '0')}`));
 
 for await (const radek of radky()) {

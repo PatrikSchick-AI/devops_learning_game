@@ -106,6 +106,7 @@ const wrongPort = (host) => (appOf(host) && appOf(host).port !== PORT ? `Hra na 
 
 /** Cesta v souboru služby a v pravidle logrotate: se zvláštním znakem patří do uvozovek. */
 const inConfig = (path) => (!/[\s"';{#\\]/.test(path) ? path : path.includes('"') ? `'${path}'` : `"${path}"`);
+/** Mezeru na konci řádku systemd zahodí (parse_line v https://github.com/systemd/systemd/blob/main/src/shared/conf-parser.c), proto za ní `/.`. Ověřeno přes systemd-analyze verify, nález N6.4 v LIN-360. */
 const unitText = (S, restart, name) => {
   const folder = gameDir(S, name);
   return `[Unit]
@@ -114,7 +115,7 @@ After=network-online.target
 
 [Service]
 User=deploy
-WorkingDirectory=${folder}${/\s$/.test(folder) ? '/.' : '' /* mezeru na konci řádku by systemd zahodil */}
+WorkingDirectory=${folder}${/\s$/.test(folder) ? '/.' : ''}
 ExecStart=${inConfig(`${folder}/krypta-server`)}
 ${restart ? 'Restart=on-failure\n' : ''}
 [Install]

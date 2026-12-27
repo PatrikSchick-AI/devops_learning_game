@@ -6,6 +6,7 @@ import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, s
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
 import { git } from './git.js';
 import { ansible, ansiblePlaybook } from './ansible.js';
+import { COURSE_COMMANDS } from './openssh.js';
 import { PatternError, compile, matches, shots } from './regex.js';
 
 export const LATER = {
@@ -21,6 +22,11 @@ export const INSTEAD = {
   jobs: 'programy na pozadí tu ukáže ps aux, ukončí je kill.',
   awk: 'v simulátoru není. Řádky vybere grep, text nahradí sed.', cut: 'v simulátoru není. Řádky vybere grep, část řádku grep -o.',
   uniq: 'v simulátoru není, stejné řádky vynechá sort -u.', tr: 'v simulátoru není, text nahradí sed.', xargs: 'v simulátoru není, stejnou práci udělá smyčka for.',
+  'ssh-keygen': 'v misích klíč už máš. Jak vzniká a co všechno umí, projdeš krok za krokem v kurzu SSH na záložce Kurz.',
+  'ssh-copy-id': 'v misích server tvůj klíč už zná. Jak se na něj dostal, ukáže kurz SSH na záložce Kurz.',
+  'ssh-agent': 'v misích klíč heslo nemá, takže agent není potřeba. Projdeš ho v kurzu SSH na záložce Kurz.',
+  'ssh-add': 'v misích klíč heslo nemá, takže agent není potřeba. Projdeš ho v kurzu SSH na záložce Kurz.',
+  sshd: 'nastavení SSH serveru se učíš v kurzu SSH na záložce Kurz.',
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
 
@@ -159,6 +165,7 @@ function list(ctx, args) {
     if (targets.length > 1 && node.t === 'd') ctx.out(`${target}:\n`);
     let names = node.t === 'd' && !flags.has('d') ? vfs.children(ctx.fs, path) : [target];
     if (!flags.has('a') && !flags.has('A') && node.t === 'd') names = names.filter((n) => !n.startsWith('.'));
+    if (ctx.S.course) ctx.S.facts[`ls:${ctx.host}:${path}`] = { long: flags.has('l'), names };
     const row = (name) => {
       const item = node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
       if (item !== node && !vfs.can(node, ctx.user, 1)) return `?????????? ? ?      ?                        ${name}\n`;
@@ -276,6 +283,15 @@ function shellOptions(ctx, name, args, found, extra = '') {
   }
   return at;
 }
+
+/** Příkaz podle jména. V kurzu má přednost jeho vlastní sada a příkazy mise v něm nejsou. */
+export function commandOf(S, name) {
+  if (S.course && Object.hasOwn(COURSE_COMMANDS, name)) return COURSE_COMMANDS[name];
+  return Object.hasOwn(COMMANDS, name) && !(S.course ? MISSION_ONLY : COURSE_ONLY).includes(name) ? COMMANDS[name] : null;
+}
+const MISSION_ONLY = ['start', 'dalsi', 'vyber', 'spat', 'ansible', 'ansible-playbook', 'git', 'nginx', 'logrotate'];
+const COURSE_ONLY = ['okno'];
+export const commandNames = (S, host) => [...new Set([...Object.keys(COMMANDS), ...(S.course ? Object.keys(COURSE_COMMANDS) : [])])].filter((name) => commandOf(S, name) && (!commandOf(S, name).on || commandOf(S, name).on(host)));
 
 /** Příkazy hry, ne Linuxu. Provede je až game.js, sem jen patří do nápovědy a doplňování. */
 const gameVerb = (verb) => (ctx, args) => {
@@ -519,16 +535,17 @@ function sed(ctx, args) {
 }
 
 function help(ctx, args) {
-  if (args[0] && Object.hasOwn(COMMANDS, args[0])) {
-    ctx.out(`${args[0]} – ${COMMANDS[args[0]].help}\n`);
+  const known = args[0] && commandOf(ctx.S, args[0]);
+  if (known) {
+    ctx.out(`${args[0]} – ${known.help}\n`);
     return 0;
   }
   if (args[0]) {
     ctx.err(`K příkazu ${args[0]} tu nápověda není.\n`);
     return 1;
   }
-  const names = Object.keys(COMMANDS).filter((n) => COMMANDS[n].help && (!COMMANDS[n].on || COMMANDS[n].on(ctx.host))).sort();
-  const rows = (game) => names.filter((n) => Boolean(COMMANDS[n].game) === game).map((n) => `  ${n.padEnd(17)}${COMMANDS[n].help}\n`).join('');
+  const names = commandNames(ctx.S, ctx.host).filter((n) => commandOf(ctx.S, n).help).sort();
+  const rows = (game) => names.filter((n) => Boolean(commandOf(ctx.S, n).game) === game).map((n) => `  ${n.padEnd(17)}${commandOf(ctx.S, n).help}\n`).join('');
   ctx.out(`Tady na ${ctx.host} máš tyhle příkazy (podrobnosti: help příkaz):\n${rows(false)}\nA tyhle ovládají hru, ve skutečném Linuxu nejsou:\n${rows(true)}`);
   return 0;
 }
@@ -632,6 +649,7 @@ export const COMMANDS = {
   dalsi: { game: true, help: 'po dokončené misi otevře další', run: gameVerb('dalsi') },
   vyber: { game: true, help: 'ukáže možnosti, když je z čeho vybírat; vyber 2 vezme druhou', run: gameVerb('vyber') },
   spat: { game: true, help: 'půjdeš spát a hra poběží osm hodin bez tebe', run: gameVerb('spat') },
+  okno: { game: true, help: 'přepne na druhé okno terminálu: okno 2', run: (ctx) => { ctx.err('okno: napiš okno 1, nebo okno 2\n'); return 1; } },
   help: { help: 'tahle nápověda', run: help },
   man: { help: 'nápověda k jednomu příkazu', run: help },
   clear: { help: 'smaže obrazovku (taky Ctrl+L)', run: (ctx) => { ctx.mode = { type: 'clear' }; } },

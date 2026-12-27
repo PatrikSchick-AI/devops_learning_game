@@ -1,7 +1,7 @@
 // Herní smyčka nad simulací: spouští řádky terminálu, hlídá úkoly, hvězdy a dovednosti a ukládá postup.
 import * as vfs from './fs.js';
 import { EXPORTED, makeContext, runText } from './shell.js';
-import { COMMANDS } from './commands.js';
+import { COMMANDS, commandNames } from './commands.js';
 import { enter, syncZone, trust } from './net.js';
 import { nginxTest, noteLog, showsDeath, stopProcess } from './services.js';
 import { growLogs, hardNight, rollout, sleepNight } from './night.js';
@@ -39,8 +39,9 @@ function print(S, kind, text) {
   while (size > 2 * vfs.TEXT_LIMIT && S.term.length > 1) size -= S.term.shift().s.length;
 }
 
-function contextFor(S, frame) {
+function contextFor(S, frame, ask = null) {
   const ctx = makeContext(S, {
+    ask,
     host: frame.host, user: frame.user, cwd: frame.cwd, sid: frame.sid, tty: true, env: frame.env, exported: frame.exported,
     emit: (kind, text) => {
       if (!text) return;
@@ -52,10 +53,10 @@ function contextFor(S, frame) {
   return ctx;
 }
 
-/** Otevřený režim po příkazu: program na popředí, dotaz na otisk klíče nebo editor. */
+/** Otevřený režim po příkazu: program na popředí, dotaz na otisk klíče, editor nebo tunel, který drží terminál. */
 function settle(S, mode) {
   if (mode?.type === 'clear') S.term = [];
-  S.mode = ['app', 'hostkey', 'editor'].includes(mode?.type) ? mode : null;
+  S.mode = ['app', 'hostkey', 'editor', 'hold'].includes(mode?.type) ? mode : null;
   if (mode?.type !== 'editor') return;
   noteLog(S, S.hosts[mode.host], mode.path);
   if (showsDeath(S, mode.content)) S.facts.seenDeath = true;
@@ -74,8 +75,8 @@ const trimmed = (text) => {
   return text.slice(0, line.length + (/(?<!\\)(?:\\\\)*\\$/.test(line) ? 1 : 0)).trimStart();
 };
 
-/** Spustí jeden řádek terminálu. `sleep` je, co udělá příkaz spat: v 3D bytě musí postava nejdřív dojít do postele. */
-export function run(S, input, sleep = goToSleep) {
+/** Spustí jeden řádek terminálu. `sleep` je, co udělá příkaz spat: v 3D bytě musí postava nejdřív dojít do postele. `ask` se v kurzu zeptá hráče. */
+export function run(S, input, sleep = goToSleep, ask = null) {
   if (!accepts(S, input)) return [];
   const frame = S.shell.at(-1);
   const line = trimmed(recall(input, S.history.at(-1) ?? ''));
@@ -95,9 +96,9 @@ export function run(S, input, sleep = goToSleep) {
   let size = S.history.reduce((sum, item) => sum + item.length, 0);
   while (S.history.length > 200 || size > vfs.TEXT_LIMIT) size -= S.history.shift().length;
   S.clock += 8;
-  if (frame.host !== 'notebook') S.work += 1;
+  if (frame.host !== 'notebook' && !S.course) S.work += 1;
   if (S.facts.diskEater) growLogs(S, 0.03 * GB);
-  const ctx = contextFor(S, frame);
+  const ctx = contextFor(S, frame, ask);
   runText(ctx, line);
   frame.cwd = ctx.cwd;
   frame.last = ctx.last;
@@ -106,6 +107,7 @@ export function run(S, input, sleep = goToSleep) {
   frame.exported = [...ctx.exported].filter((name) => !EXPORTED.includes(name));
   void [HOME, USER, SHELL, PATH];
   settle(S, ctx.mode);
+  if (S.course) return []; // kroky kurzu hlídá course.js
   noteScripts(S, ctx.budget.scripts);
   return [...(ctx.mode?.type === 'game' ? perform(S, ctx.mode, sleep) : []), ...progress(S)];
 }
@@ -239,8 +241,8 @@ export function complete(S, line) {
   const before = line.slice(0, at).trim().replace(/^sudo\s*/, '');
   let options;
   if ((!before || /[|;&]$/.test(before)) && !word.includes('/')) {
-    options = Object.keys(COMMANDS).filter((n) => n.length > 1 && (!COMMANDS[n].on || COMMANDS[n].on(frame.host))).map((n) => `${n} `);
-  } else if (/^(ssh|ping)$/.test(before)) options = Object.keys(S.hosts).filter((n) => n !== 'notebook').map((n) => `${n} `);
+    options = commandNames(S, frame.host).filter((n) => n.length > 1).map((n) => `${n} `);
+  } else if (/^(ssh|ping)$/.test(before) && !S.course) options = Object.keys(S.hosts).filter((n) => n !== 'notebook').map((n) => `${n} `);
   else if (/^(sudo )?systemctl\s+\S+$/.test(before) && Object.keys(host.units).length) options = [...Object.keys(host.units).map((n) => n.replace('.service', '')), ...(host.nginx ? ['nginx'] : [])];
   else {
     const slash = word.lastIndexOf('/') + 1;
@@ -297,6 +299,7 @@ export function takeHint(S, stepId) {
 
 /** Vyhodnotí stav světa. Vrací, co se právě povedlo, aby to rozhraní mohlo oslavit. */
 export function progress(S) {
+  if (S.course) return [];
   const events = [];
   for (let step = currentStep(S); step; step = currentStep(S)) {
     if (!step.check(S)) break;

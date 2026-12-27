@@ -3,6 +3,7 @@ import * as vfs from './fs.js';
 import { Exit, makeContext, runText } from './shell.js';
 import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, resolveName, siteOn, stamp } from './world.js';
 import { hangup, noteLog, reboot } from './services.js';
+import { tunnels } from './openssh.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
@@ -225,6 +226,8 @@ function gameAnswer(host, path) {
 }
 
 function answer(S, host, port, address, path) {
+  const web = host.web?.find((one) => one.port === port && ['0.0.0.0', address].includes(one.bind));
+  if (web) return { code: 200, text: 'OK', body: web.body };
   if (appOf(host)?.port === port && hears(host, address)) return gameAnswer(host, path);
   if (!host.nginx?.active) return null;
   const site = siteOn(host, port, address);
@@ -282,7 +285,11 @@ export function curl(ctx, args) {
   const target = reach(ctx, name);
   if (target.fail === 'dns') return complain(6, `Could not resolve host: ${name}`);
   if (target.fail) return complain(28, `Failed to connect to ${name} port ${port} after 5000 ms: Timeout was reached`);
-  const got = answer(S, target.host, port, target.ip, path);
+  // Tunel z kurzu: na notebooku je to místní port, odpovídá ale server na druhém konci.
+  const tunnel = S.course && target.local ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
+  const got = tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
+  if (S.course) S.facts[`web:${tunnel?.host ?? target.host.name}:${tunnel?.toPort ?? port}:${!got ? 'refused' : tunnel ? 'tunnel' : 'direct'}`] = true;
+  if (!got && tunnel) return complain(52, 'Empty reply from server');
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
     return complain(7, `Failed to connect to ${name} port ${port} after 1 ms: Couldn't connect to server (Connection refused)`);
@@ -398,6 +405,11 @@ export function ss(ctx, args) {
   if (host.nginx?.active) {
     const open = listening(host);
     for (const place of new Set(open.length ? open.map(({ ip: at, port }) => `${at === '*' ? '0.0.0.0' : at}:${port}`) : ['0.0.0.0:80'])) rows.push(['LISTEN', place, '0.0.0.0:*', owner('nginx')]);
+  }
+  if (ctx.S.course) {
+    for (const { bind, port, name } of host.web ?? []) rows.push(['LISTEN', `${bind}:${port}`, '0.0.0.0:*', owner(name)]);
+    for (const { port } of tunnels(ctx.S).filter(({ client }) => client === ctx.host)) rows.push(['LISTEN', `127.0.0.1:${port}`, '0.0.0.0:*', owner('ssh')]);
+    ctx.S.facts[`ss:${ctx.host}`] = true;
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);

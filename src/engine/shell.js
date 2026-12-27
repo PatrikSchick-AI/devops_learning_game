@@ -1,7 +1,7 @@
 // Spouští rozebraný příkaz nad falešným serverem. Kontext (ctx) nese stav hry, stroj, uživatele a výstup.
 import { parse, ParseError } from './parse.js';
 import * as vfs from './fs.js';
-import { COMMANDS, INSTEAD, LATER } from './commands.js';
+import { INSTEAD, LATER, commandOf } from './commands.js';
 import { noteLog, startApp } from './services.js';
 import { syncZone } from './net.js';
 
@@ -28,15 +28,15 @@ export class Jump extends Error {
 /** Proměnné, které vidí i spuštěné programy a skripty. Ostatní jsou jen pro tenhle shell, dokud je hráč neexportuje. */
 export const EXPORTED = ['HOME', 'USER', 'SHELL', 'PATH'];
 
-/** Nový kontext na stroji. `emit(druh, text)` dostává výstup: "out" nebo "err". */
-export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, exported = [], via = 'ssh', sid = 0, stdin = null, muted = false, budget }) {
+/** Nový kontext na stroji. `emit(druh, text)` dostává výstup: "out" nebo "err". `ask(dotaz, druh)` se v kurzu zeptá hráče. */
+export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, exported = [], via = 'ssh', sid = 0, stdin = null, muted = false, ask = null, budget }) {
   const home = user === 'root' ? '/root' : `/home/${user}`;
   return {
     S, host, user, login: user, home,
     cwd: cwd ?? home,
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
     exported: new Set([...EXPORTED, ...exported]),
-    emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin, mode: null,
+    emit, tty, ask, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin, mode: null,
     // Smyčky, ve kterých příkaz běží. `toFile`: výstup jde do souboru nebo do roury.
     // `muted`: výstup nikdo neuvidí. Hodnota "grep" říká, že ho aspoň prohledal grep a odpověděl návratovým kódem.
     loops: 0, toFile: false, muted, options: {},
@@ -492,7 +492,7 @@ function launch(ctx, words, background) {
   let code;
   if (name.includes('/')) code = executeFile(run, name, args);
   else {
-    const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : null;
+    const command = commandOf(ctx.S, name);
     if (!command || (command.on && !command.on(ctx.host))) {
       if (Object.hasOwn(LATER, name)) ctx.err(`${name}: tahle technologie přijde až v další kapitole (${LATER[name]})\n`);
       else if (Object.hasOwn(INSTEAD, name)) ctx.err(`${name}: ${INSTEAD[name]}\n`);

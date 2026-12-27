@@ -1,0 +1,228 @@
+// Kurz krok za krokem: vlastní simulovaný svět vedle rozehrané hry, dvě okna terminálu a kroky, které se poznají ze stavu světa.
+import * as game from './game.js';
+import { secret } from './sshkeys.js';
+import { COURSES } from '../content/courses.js';
+import { explain } from '../content/course-errors.js';
+
+/** Zvedne se, když se změní lekce tak, že rozdělaná by neseděla. Hotové lekce hráči zůstanou. */
+export const COURSE_VERSION = 1;
+const WINDOW = ['shell', 'term', 'history', 'mode'];
+
+const lessons = COURSES.flatMap((course) => course.lessons.map((lesson, index) => ({ ...lesson, course: course.id, number: index + 1 })));
+export const lessonOf = (S) => lessons.find(({ id }) => id === S.course.lesson);
+const courseOf = (S) => COURSES.find(({ id }) => id === lessonOf(S).course);
+export const stepOf = (S) => lessonOf(S).steps[S.course.step] ?? null;
+
+const copy = (S) => structuredClone({ ...S, course: { ...S.course, backup: null } });
+/** Vrátí celý svět do podoby `state`. Objekt zůstává stejný, drží si ho rozhraní. */
+function rewind(S, state) {
+  const { backup } = S.course;
+  for (const key of Object.keys(S)) delete S[key];
+  Object.assign(S, structuredClone(state));
+  S.course.backup = backup;
+}
+
+// ---------------------------------------------------------------- lekce
+
+/** Začátek lekce. Výsledky ostatních lekcí si bere z `results`. */
+export function startLesson(id, { seed, results = {} }) {
+  const lesson = lessons.find((one) => one.id === id) ?? lessons[0];
+  const S = lesson.world(seed);
+  Object.assign(S.course, { v: COURSE_VERSION, lesson: lesson.id, step: 0, just: [], advice: null, helped: false, finished: false, opened: true, backup: null, mark: 0, results });
+  S.course.windows[0] = null;
+  S.term = [{ k: 'note', s: `Kurz SSH, lekce ${lesson.number}: ${lesson.title}. Servery i klíče jsou jen jako, ke skutečným se nic nedostane.\n` }];
+  prepare(S);
+  return S;
+}
+export const newCourse = (seed) => {
+  const S = startLesson(lessons[0].id, { seed });
+  S.course.opened = false; // napoprvé uvidí hráč nejdřív přehled lekcí
+  return S;
+};
+/** Otevře lekci od začátku. Rozdělaná práce v té předchozí zmizí, její výsledek ne. */
+export const openLesson = (S, id) => startLesson(id, { seed: S.seed + 1, results: S.course.results });
+export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.course.lesson) + 1] ?? null;
+
+/** Před závěrečným úkolem si kurz schová svět, aby šel úkol zkusit znovu. */
+function prepare(S) {
+  S.course.mark = S.course.count;
+  if (stepOf(S)?.goals) S.course.backup = copy(S);
+}
+
+const met = (S, step) => (step.goals ? step.goals.every(({ check }) => check(S)) : step.check(S));
+
+/** Vyhodnotí svět po každé akci hráče. Vrací, co se povedlo. `output` je, co mu terminál právě vypsal. */
+function settle(S, output = '') {
+  const { course } = S;
+  const events = [];
+  const just = [];
+  for (let step = stepOf(S); step && met(S, step); step = stepOf(S)) {
+    just.push(step.id);
+    events.push({ type: 'step', title: step.title });
+    course.step += 1;
+    prepare(S);
+  }
+  if (just.length) Object.assign(course, { just, advice: null });
+  else course.advice = stepOf(S) ? stepOf(S).advice?.(S, output) ?? explain(S, output) : null;
+  if (!stepOf(S) && !course.finished) {
+    course.finished = true;
+    course.backup = null;
+    const before = course.results[course.lesson];
+    course.results = { ...course.results, [course.lesson]: { helped: course.helped && before?.helped !== false } };
+    events.push({ type: 'mission', title: `Lekce ${lessonOf(S).number}: ${lessonOf(S).title}` });
+  }
+  return events;
+}
+
+export const isTask = (S) => Boolean(stepOf(S)?.goals);
+/** Hráč se zasekl a chce vidět postup. Lekce si to poznamená. */
+export function showHelp(S) {
+  if (isTask(S)) S.course.helped = true;
+}
+/** Závěrečný úkol od začátku. Ukázaný postup zůstane ukázaný. */
+export function retryTask(S) {
+  const { backup, helped } = S.course;
+  if (!backup) return [];
+  rewind(S, backup);
+  Object.assign(S.course, { backup, helped });
+  S.term.push({ k: 'note', s: 'Úkol začíná znovu, servery i notebook jsou zase jako na jeho začátku.\n' });
+  return [];
+}
+
+// ---------------------------------------------------------------- terminál
+
+/** Příkaz se potřebuje na něco zeptat hráče. */
+class Question extends Error {
+  constructor(prompt, kind) {
+    super(prompt);
+    Object.assign(this, { prompt, kind });
+  }
+}
+
+/**
+ * Spustí řádek. Když se příkaz na něco zeptá, zastaví se a s odpovědí se celý řádek přehraje od začátku na schovaném světě.
+ * Simulace je celá daná stavem, takže skončí na stejném místě, a jde uložit i uprostřed otázky.
+ */
+function play(S, { text, answers = [], before = copy(S) }) {
+  let used = 0;
+  const ask = (prompt, kind = '') => {
+    if (used === answers.length) throw new Question(prompt, kind);
+    const given = answers[used];
+    used += 1;
+    S.term.push({ k: 'ask', s: `${prompt}${kind === 'secret' ? '' : given}` });
+    return given;
+  };
+  try {
+    game.run(S, text, undefined, ask);
+  } catch (error) {
+    if (!(error instanceof Question)) throw error;
+    S.mode = { type: 'ask', prompt: error.prompt, kind: error.kind, text, answers, before };
+  }
+  return settle(S, lastOutput(S));
+}
+const lastOutput = (S) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('');
+
+const WINDOW_COMMAND = /^\s*okno\s+([12])\s*$/;
+export const accepts = (S, text) => !S.mode || WINDOW_COMMAND.test(text);
+
+export function run(S, text) {
+  const window = WINDOW_COMMAND.exec(text);
+  if (window && S.mode?.type !== 'ask') return switchWindow(S, Number(window[1]) - 1);
+  return S.mode ? [] : play(S, { text });
+}
+
+/** Odpověď na dotaz. Z hesla zbude jen krátký otisk, samotný text se nikam neukládá. */
+export function answer(S, text) {
+  const { mode } = S;
+  if (mode?.type !== 'ask') return [];
+  // Svět se vrací před příkaz, postup v lekci ne: krok může být hotový už tím, že se příkaz zeptal.
+  const { step, just, mark, results, helped, finished } = S.course;
+  rewind(S, mode.before);
+  Object.assign(S.course, { step, just, mark, results, helped, finished });
+  return play(S, { text: mode.text, answers: [...mode.answers, mode.kind === 'secret' ? secret(text) : text], before: mode.before });
+}
+
+/** Ctrl+C: zruší dotaz, nebo zavře tunel, který drží terminál. */
+export function interrupt(S) {
+  if (S.mode?.type === 'ask') {
+    S.term.push({ k: 'ask', s: `${S.mode.prompt}^C` });
+    S.mode = null;
+    S.shell.at(-1).last = 130;
+  } else if (S.mode) game.interrupt(S);
+  return settle(S);
+}
+
+/** Přepne na druhé okno. Uprostřed otázky to nejde: odpověď by se přehrála na světě, který druhé okno mezitím změnilo. */
+export function switchWindow(S, index) {
+  const { course } = S;
+  if (index === course.window || !course.windows[index] || ['ask', 'editor'].includes(S.mode?.type)) return [];
+  course.windows[course.window] = Object.fromEntries(WINDOW.map((key) => [key, S[key]]));
+  Object.assign(S, course.windows[index]);
+  course.windows[index] = null;
+  course.window = index;
+  return settle(S);
+}
+
+export const complete = (S, text) => (S.mode ? { line: text, options: [] } : game.complete(S, text));
+export const saveFile = (S, text) => game.saveFile(S, text);
+export function closeEditor(S) {
+  game.closeEditor(S);
+  return settle(S);
+}
+
+// ---------------------------------------------------------------- co je vidět v panelu
+
+const link = (step) => ({ title: step.link[0], url: step.link[1] });
+
+/** Všechno, co kurz ukazuje vedle terminálu, jako prostá data. Kreslí je web i počítač v 3D hře. */
+export function view(S) {
+  const { course } = S;
+  const lesson = lessonOf(S);
+  const step = stepOf(S);
+  const here = S.shell.at(-1).host;
+  const next = nextLesson(S);
+  return {
+    course: courseOf(S).title, opened: course.opened,
+    lessons: lessons.filter((one) => one.course === lesson.course).map((one) => ({ id: one.id, number: one.number, title: one.title, about: one.about, state: one.id === lesson.id && !course.finished ? 'now' : course.results[one.id] ? 'done' : 'new', helped: Boolean(course.results[one.id]?.helped) })),
+    sources: courseOf(S).sources.map(([title, url]) => ({ title, url })),
+    lesson: { id: lesson.id, number: lesson.number, title: lesson.title, about: lesson.about, setup: lesson.setup, summary: course.finished ? lesson.summary : null },
+    steps: lesson.steps.map((one, index) => ({ id: one.id, title: one.title, state: index < course.step ? 'done' : index === course.step ? 'now' : 'later', result: index < course.step ? one.result ?? null : null, link: index < course.step ? link(one) : null })),
+    just: lesson.steps.filter(({ id }) => course.just.includes(id)).map((one) => ({ title: one.title, result: one.result ?? null, link: link(one) })),
+    step: step && {
+      id: step.id, title: step.title, why: step.why, link: link(step), done: step.done ?? null,
+      command: step.command ?? null, parts: (step.parts ?? []).map(([code, text]) => ({ code, text })), then: step.then ?? [], file: step.file ? { path: step.file[0], text: step.file[1] } : null,
+      goals: (step.goals ?? []).map(({ text, check }) => ({ text, met: Boolean(check(S)) })),
+      help: step.goals && course.helped ? step.help.map(([code, text]) => ({ code, text })) : null,
+      window: step.window ?? null,
+      // Krok počítá s jiným strojem nebo oknem, než kde hráč zrovna je.
+      elsewhere: S.mode ? null : step.window && step.window - 1 !== course.window ? `Tenhle krok patří do okna ${step.window}. Přepneš se tlačítkem nad terminálem nebo příkazem \`okno ${step.window}\`.`
+        : step.on && step.on !== here ? (here === 'notebook' ? `Teď jsi na notebooku, tenhle krok patří na \`${step.on}\`. Nejdřív se tam přihlas.` : `Teď jsi na \`${here}\`, tenhle krok patří na ${step.on === 'notebook' ? 'notebook' : `\`${step.on}\``}. Odhlásíš se příkazem \`exit\`.`) : null,
+    },
+    advice: course.advice, finished: course.finished, helped: course.helped, next: next && { id: next.id, number: next.number, title: next.title },
+    windows: course.windows.map((one, index) => ({ host: (one ?? S).shell.at(-1).host, active: index === course.window, busy: (one ?? S).mode?.type === 'hold' })),
+  };
+}
+
+// ---------------------------------------------------------------- ukládání
+
+export const serialize = (S) => JSON.stringify(S);
+
+const isResults = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((one) => typeof one?.helped === 'boolean');
+/** Načte uložený kurz. Rozdělanou lekci, které nerozumí, začne znovu, ale hotové lekce nechá. Vrací vždycky hratelný stav. */
+export function restore(text, seed) {
+  let results = {};
+  let lesson;
+  try {
+    const S = JSON.parse(text);
+    if (isResults(S.course.results)) ({ results, lesson } = S.course);
+    const model = startLesson(S.course.lesson, { seed: S.seed });
+    const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
+    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name]))) {
+      if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
+      view(S); // co nejde ukázat, to nejde ani hrát
+      run(structuredClone(S), 'ls');
+      return S;
+    }
+  } catch { /* poškozený zápis: začne se znovu, viz níž */ }
+  return lesson && lessons.some(({ id }) => id === lesson) ? startLesson(lesson, { seed, results }) : newCourse(seed);
+}

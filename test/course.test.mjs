@@ -1,0 +1,182 @@
+// Kurz: devět lekcí SSH projde hráč, který čte jen obrazovku. A co se nesmí: splnit úkol bez práce, prozradit heslo, sáhnout na rozehranou hru.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as course from '../src/engine/course.js';
+import { COURSES } from '../src/content/courses.js';
+import { createPlayer } from './kurz-hrac.mjs';
+
+const LESSONS = COURSES[0].lessons;
+const termText = (S) => S.term.map((row) => `${row.p ? `${row.p.user}@${row.p.host}:${row.p.place}$ ` : ''}${row.s}${row.s.endsWith('\n') ? '' : '\n'}`).join('');
+const start = (id, seed = 7) => ({ S: course.startLesson(id, { seed }) });
+
+/** Obrazovka přímo nad pravidly. Stav se po každé akci uloží a načte, jako kdyby hráč pokaždé zavřel hru. */
+function screenOf(box, { reload = true } = {}) {
+  const done = () => { if (reload && box.S.mode?.type !== 'editor') box.S = course.restore(course.serialize(box.S), 1); };
+  return {
+    view: () => course.view(box.S), term: () => termText(box.S),
+    asking: () => (box.S.mode?.type === 'ask' ? { prompt: box.S.mode.prompt, secret: box.S.mode.kind === 'secret' } : null),
+    editing: () => (box.S.mode?.type === 'editor' ? box.S.mode : null),
+    type: (text) => { if (box.S.mode?.type === 'ask') course.answer(box.S, text); else course.run(box.S, text); done(); },
+    save: (text) => { assert.equal(course.saveFile(box.S, text), null); course.closeEditor(box.S); done(); },
+    window: (n) => { course.switchWindow(box.S, n - 1); done(); },
+    help: () => { course.showHelp(box.S); done(); },
+  };
+}
+
+for (const lesson of LESSONS) {
+  test(`lekce „${lesson.title}“ jde projít jen podle obrazovky`, async () => {
+    const box = start(lesson.id);
+    const seen = await createPlayer(screenOf(box)).lesson();
+    assert.deepEqual(seen.map(({ id }) => id), lesson.steps.map(({ id }) => id), 'každý krok přijde na řadu');
+    assert.deepEqual(box.S.course.results, { [lesson.id]: { helped: true } });
+  });
+}
+
+/** Lekce otevřená rovnou na závěrečném úkolu. */
+async function atTask(id) {
+  const box = start(id);
+  const screen = screenOf(box);
+  const player = createPlayer(screen);
+  await player.lesson(() => { throw new Error('dost'); }).catch((error) => { if (error.message !== 'dost') throw error; });
+  assert.ok(course.isTask(box.S));
+  return { box, screen, player, met: () => course.view(box.S).step.goals.map(({ met }) => met) };
+}
+
+test('úkol zná i jinou správnou cestu a pozná, že hráč postup neviděl', async () => {
+  const ways = {
+    // Otisk vložený místo yes, přihlášení z domova serveru vps-01 se nepočítá za návrat.
+    'prvni-prihlaseni': async ({ box, screen }) => {
+      const print = /vps-02[^]*?otisk:\s+(\S+)/.exec(termText(box.S))[1];
+      for (const text of ['exit', 'ssh -l deploy 203.0.113.12', print, 'pes-okno-17', 'exit']) await screen.type(text);
+    },
+    // Klíč vyrobený dotazem na cestu, heslo dodané až potom.
+    'vlastni-klice': async ({ screen }) => {
+      for (const text of ['ssh-keygen -C dev@github', '/home/dev/.ssh/id_github', '', '', 'ssh-keygen -pf .ssh/id_github', 'tajne', 'tajne', 'ssh-keygen -l -f .ssh/id_github']) await screen.type(text);
+    },
+    // Klíč připsaný ručně přes ssh a práva 755 a 644, která sshd taky stačí.
+    'klic-na-server': async ({ screen }) => {
+      for (const text of ['exit', "cat .ssh/id_ed25519.pub | ssh deploy@203.0.113.12 'cat >> .ssh/authorized_keys; chmod 755 .ssh; chmod 644 .ssh/authorized_keys'", 'pes-okno-17', 'ssh deploy@203.0.113.12', 'modra-ponozka']) await screen.type(text);
+    },
+    // Klíč bez hesla a jiným jménem, zkratka se zápisem přes rovnítko.
+    'vic-klicu': async ({ screen, box }) => {
+      for (const text of ['ssh-keygen -q -N "" -f ~/.ssh/dvojka', 'ssh-copy-id -i ~/.ssh/dvojka deploy@203.0.113.12', 'pes-okno-17', 'nano ~/.ssh/config']) await screen.type(text);
+      await screen.save(`Host=vps-02\nhostname=203.0.113.12\nuser=deploy\nidentityfile=~/.ssh/dvojka\nidentitiesonly=yes\n\n${box.S.mode.content}`);
+      await screen.type('ssh vps-02');
+    },
+    agent: async ({ screen }) => {
+      for (const text of ['ssh-add -t 30m', 'modra-ponozka', 'ssh-add -d ~/.ssh/id_github', 'ssh deploy@203.0.113.12']) await screen.type(text);
+    },
+    // Starý řádek smazaný v editoru místo ssh-keygen -R.
+    'zmeneny-klic': async ({ box, screen }) => {
+      for (const text of ['exit', 'ssh vps-03', 'nano ~/.ssh/known_hosts']) await screen.type(text);
+      await screen.save(box.S.mode.content.split('\n').filter((line) => !line.startsWith('203.0.113.12')).join('\n'));
+      for (const text of ['ssh vps-02', 'yes']) await screen.type(text);
+    },
+    // Oprava přes sed na dálku a restart místo reloadu.
+    zabezpeceni: async ({ screen }) => {
+      for (const text of ["ssh vps-02 'sudo sed -i s/Authentification/Authentication/ /etc/ssh/sshd_config.d/10-zabezpeceni.conf && sudo systemctl restart ssh'", 'ssh vps-02 uptime']) await screen.type(text);
+    },
+    // Tunel přes -N v druhém okně a jiný port.
+    'kopie-a-tunely': async ({ screen }) => {
+      await screen.window(2);
+      await screen.type('ssh -N -L 7000:127.0.0.1:9000 vps-02');
+      await screen.window(1);
+      for (const text of ['curl -s localhost:7000 | ssh vps-02 "cat > kod.txt"', 'okno 2']) await screen.type(text);
+      await screen.interrupt();
+    },
+  };
+  for (const [id, way] of Object.entries(ways)) {
+    const task = await atTask(id);
+    task.screen.interrupt = () => { course.interrupt(task.box.S); };
+    await way(task);
+    assert.ok(task.box.S.course.finished, `${id}: ${JSON.stringify(course.view(task.box.S).step?.goals)}\n${termText(task.box.S).slice(-1500)}`);
+    assert.deepEqual(task.box.S.course.results[id], { helped: false });
+  }
+});
+
+test('úkol nejde splnit bez skutečné změny stavu', async () => {
+  for (const { id } of LESSONS) {
+    const { box, screen, met } = await atTask(id);
+    const before = met();
+    for (const text of ['ls', 'help', 'echo "yes"', 'cat ~/.ssh/config', "echo 'Accepted publickey for deploy'", 'echo Permission denied', 'history']) if (!box.S.mode) await screen.type(text);
+    // Opsaný postup vypsaný na obrazovku není provedený postup.
+    for (const [code] of LESSONS.find((one) => one.id === id).steps.at(-1).help) if (!box.S.mode) await screen.type(`echo '${code.replaceAll("'", '')}'`);
+    assert.deepEqual(met(), before, id);
+    assert.ok(!box.S.course.finished);
+  }
+});
+
+test('úkol začatý znovu vrátí svět na jeho začátek a ukázaný postup si pamatuje', async () => {
+  const { box, screen, met } = await atTask('vlastni-klice');
+  const before = met();
+  course.showHelp(box.S);
+  await screen.type('rm ~/.ssh/id_ed25519');
+  assert.notDeepEqual(met(), before);
+  assert.match(box.S.course.advice, /Začít úkol znovu/);
+  course.retryTask(box.S);
+  assert.deepEqual(met(), before);
+  assert.ok(course.view(box.S).step.help);
+});
+
+test('klíč otevírá jen to, co má, a odebraný klíč server nepustí', async () => {
+  const run = (S, ...lines) => { for (const line of lines) { if (S.mode?.type === 'ask') course.answer(S, line); else course.run(S, line); } return S.shell.at(-1); };
+  const batch = 'ssh -o BatchMode=yes -o IdentitiesOnly=yes';
+  const { S } = start('ztraceny-notebook');
+  assert.equal(run(S, `${batch} -i ~/zaloha/stary_klic deploy@203.0.113.11 true`).last, 0);
+  assert.equal(run(S, "ssh vps-01 'sed -i /x/d .ssh/authorized_keys; grep -v stary-notebook .ssh/authorized_keys > n; cat n > .ssh/authorized_keys'", `${batch} -i ~/zaloha/stary_klic deploy@203.0.113.11 true`).last, 255);
+  assert.equal(run(S, `${batch} -i ~/zaloha/stary_klic deploy@203.0.113.12 true`).last, 0, 'na druhém serveru platí dál');
+  assert.equal(run(S, 'ssh vps-01 true').last, 0, 'nový klíč funguje');
+});
+
+test('heslo není v uložené hře, v terminálu ani v historii', async () => {
+  const { S } = start('prvni-prihlaseni');
+  for (const [text, secret] of [['ssh deploy@203.0.113.11'], ['yes'], ['mojePraveHeslo123', true], ['mojePraveHeslo123', true]]) {
+    if (S.mode?.type === 'ask') {
+      if (secret) assert.equal(S.mode.kind, 'secret');
+      course.answer(S, text);
+    } else course.run(S, text);
+    assert.ok(!course.serialize(S).includes('mojePraveHeslo123'));
+  }
+});
+
+test('Ctrl+C zruší dotaz a uložený kurz přežije zavření uprostřed otázky', () => {
+  let { S } = start('prvni-prihlaseni');
+  course.run(S, 'cat poznamky.txt');
+  course.run(S, 'ssh deploy@203.0.113.11');
+  S = course.restore(course.serialize(S), 1);
+  assert.match(S.mode.prompt, /continue connecting/);
+  course.interrupt(S);
+  assert.equal(S.mode, null);
+  assert.equal(S.shell.length, 1);
+  assert.match(S.course.advice ?? '', /Dotaz už na obrazovce není/);
+});
+
+test('poškozený nebo starší zápis kurzu nechá hotové lekce', () => {
+  const { S } = start('agent');
+  S.course.results = { 'prvni-prihlaseni': { helped: false } };
+  for (const spoil of [(D) => { D.course.v = 0; }, (D) => { delete D.hosts['vps-01']; }, (D) => { D.shell = []; }, (D) => { D.course.windows = [null]; }, (D) => { D.course.step = 99; }, (D) => { D.term = [{ k: 1 }]; }]) {
+    const data = JSON.parse(course.serialize(S));
+    spoil(data);
+    const back = course.restore(JSON.stringify(data), 5);
+    course.run(back, 'ls');
+    assert.ok(course.view(back).lesson);
+    assert.deepEqual(back.course.results, S.course.results);
+  }
+  for (const text of ['', 'null', '{}', '[]', '{"course":{"results":{"x":1}}}', '{"course":null}']) assert.equal(course.view(course.restore(text, 5)).opened, false);
+});
+
+test('každý krok má vysvětlení, příkaz s rozpisem, výklad výstupu a odkaz', () => {
+  for (const lesson of LESSONS) {
+    assert.ok(lesson.setup && lesson.about && lesson.summary.length >= 2);
+    for (const step of lesson.steps) {
+      const place = `${lesson.id}.${step.id}`;
+      const sentences = step.why.split(/[.!?](?:\s|$)/).filter(Boolean).length;
+      assert.ok(sentences >= 1 && sentences <= 5, `${place}: ${sentences} vět`);
+      assert.ok(step.result, place);
+      assert.match(step.link[1], /^https:\/\//, place);
+      if (step.goals) assert.ok(step.help.length && !step.command && step.goals.length >= 2, place);
+      else assert.ok(step.command && step.parts.length && step.done, place);
+      for (const text of [step.why, step.result, ...(step.then ?? [])]) assert.equal(text.split('`').length % 2, 1, `${place}: neuzavřený kód`);
+    }
+  }
+});

@@ -11,6 +11,7 @@ var cas := "3:07"
 var zvoni := false
 var _telefon := Control.new()
 var _text: Label
+var _od := ""
 var _zare := TextureRect.new()
 var _t := 0.0
 
@@ -41,10 +42,13 @@ func _ready() -> void:
 	set_process(false)
 
 
+## Text „Pepa69: Vole, spíš?“ má odesílatele před dvojtečkou, bez něj volá dohled nad servery.
 func zazvon(text: String) -> void:
 	if _text:
 		_text.free()
-	_text = Styl.odstavec(text, TELEFON.x - 76.0, 22, Styl.TEXT, Styl.tucne())
+	var kdo := text.get_slice(": ", 0)
+	_od = kdo if kdo != text and not " " in kdo else "Monitoring"
+	_text = Styl.odstavec(text.trim_prefix(kdo + ": ") if _od == kdo else text, TELEFON.x - 76.0, 22, Styl.TEXT, Styl.tucne())
 	_text.position = Vector2(38, 268)
 	_telefon.add_child(_text)
 	_telefon.position = ((size - TELEFON) * 0.5).round()
@@ -96,6 +100,6 @@ func _kresli() -> void:
 	Styl.pilulka(c, karta, 20, Color(0.93, 0.96, 1.0, 0.13), Color(Styl.CERVENA, 0.9), 2)
 	c.draw_circle(Vector2(50, 238), 11.0, Styl.CERVENA, true, -1.0, true)
 	Styl.napis(c, Vector2(50, 238), "!", Styl.tucne(), 17, Color.WHITE, 0)
-	Styl.napis(c, Vector2(70, 238), "Monitoring", Styl.pismo(), 18, Color("ffc9c4"))
+	Styl.napis(c, Vector2(70, 238), _od, Styl.pismo(), 18, Color("ffc9c4"))
 	Styl.klavesa(c, Rect2(stred - 84, TELEFON.y - 78, 32, 32), "E")
 	Styl.napis(c, Vector2(stred - 40, TELEFON.y - 62), "Vzít telefon", Styl.tucne(), 20, Styl.TEXT)

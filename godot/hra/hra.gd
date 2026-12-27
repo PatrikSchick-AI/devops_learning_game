@@ -544,7 +544,9 @@ func _krok(jmeno: StringName, misto: StringName, pohyb: StringName, text: String
 
 
 func _ranni_text(noc: bool, odpadl: bool, vzbuzen: bool, s_kafem: bool) -> String:
-	if not noc: return "Probudil ses s otiskem podlahy na tváři. Venku je pořád den."
+	if not noc:
+		var tma := fposmod(cas, 1440.0) >= 18 * 60
+		return "Probudil ses s otiskem podlahy na tváři. " + ("Venku je tma, ale ráno to není." if tma else "Venku je pořád den.")
 	if vzbuzen: return "Budík. Cítíš se jak server po tvrdým restartu."
 	if odpadl: return "Ráno. Krk nejde otočit doleva. Doprava taky ne."
 	if hlad < 15.0: return "Vzbudil tě vlastní žaludek. Byl dost konkrétní."

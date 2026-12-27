@@ -19,6 +19,7 @@ const MONITOR := Vector3(3.98, 1.08, -4.44)
 const KAREL_VE_DVERICH := Vector3(5.15, 0, -2.32)
 const KAREL_UHEL := deg_to_rad(116.0 - 180.0)
 ## Chodba není v mřížce pohybu, Karel tudy chodí po pevné cestě: práh a kus za rohem, kde už není vidět.
+const USTUP := Vector3(4.2, 0, -2.2)
 const PRAH := Vector3(6.28, 0, -3.07)
 const ZA_ROHEM := Vector3(7.05, 0, -2.06)
 
@@ -78,6 +79,7 @@ func _process(delta: float) -> void:
 	var v_byte := rezim == Rezim.BYT
 	var hud_drzi: bool = hud.bere_klavesy()
 	ovladani.povoleno = v_byte and not hud_drzi
+	hud.smi_pauzu = v_byte
 	if v_byte:
 		if not hud_drzi: hra.tik(delta * MINUT_ZA_SEKUNDU * RYCHLOSTI[rychlost])
 		cas = hra.cas
@@ -338,9 +340,12 @@ func _karel_prijde() -> void:
 	karel.look_at(KAREL_VE_DVERICH, Vector3.UP, true)
 	karel.pizza(hra.ma_karel_pizzu())
 	karel.visible = true
+	# Hráč otevřel a stojí mu v cestě, tak ustoupí, a teprve pak si stoupne proti němu.
+	ovladani.jdi_na(USTUP)
 	await _otevri_dvere(1.0)
 	await _karel_jde([KAREL_VE_DVERICH], hra.ma_karel_pizzu())
 	_karel_stoji()
+	await _dojdi(&"karel")
 
 
 func _karel_odejde() -> void:

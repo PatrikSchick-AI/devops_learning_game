@@ -37,6 +37,7 @@ const Budik := preload("res://hud/budik.gd")
 ## Klávesy, které patří hlavní scéně i ve chvíli, kdy HUD zakrývá celý obraz.
 const SYSTEMOVE: Array[Key] = [KEY_ESCAPE, KEY_F11]
 const OKRAJ := 12.0
+const DOZVUK_MS := 700
 
 @onready var _koren: Control = $Koren
 @onready var _karta: KartaPostavy = $Koren/KartaPostavy
@@ -60,6 +61,9 @@ const OKRAJ := 12.0
 var _pred_pauzou: int = 1
 var _ceka: Dictionary = {}
 var _misto_popisku := Vector2.ZERO
+var _rozhovor_skoncil := -10000
+## Pauza má smysl jen tehdy, když čas běží sám. V rozhovoru, při činnosti a v noci ho vede hra.
+var smi_pauzu := true
 
 
 func _ready() -> void:
@@ -129,6 +133,8 @@ func volby(moznosti: Array[String], napovedy: Array[String] = []) -> void:
 
 
 func skryj_rozhovor() -> void:
+	if _rozhovor.otevreno:
+		_rozhovor_skoncil = Time.get_ticks_msec()
 	_rozhovor.skryj()
 	_uhni_ukolem()
 
@@ -358,6 +364,8 @@ func _obsluz(kod: Key) -> bool:
 		promluvit.emit()
 	elif kod == KEY_SPACE and _rozhovor.otevreno:
 		_rozhovor.pokracuj()
+	elif kod == KEY_SPACE and (not smi_pauzu or Time.get_ticks_msec() - _rozhovor_skoncil < DOZVUK_MS):
+		pass  # hráč ještě odklepává věty, pauzu tím nechtěl
 	elif kod == KEY_SPACE:
 		_zmen_rychlost(0 if _lista.rychlost > 0 else _pred_pauzou)
 	elif kod == KEY_H:

@@ -6,6 +6,7 @@ extends Camera3D
 const VYCHOZI_POLOHA := Vector3(2.86, 3.12, 3.2)
 const VYCHOZI_CIL := Vector3(2.9, 1.2, -1.95)
 const ZORNY_UHEL := 33.2
+const ROZOSTRENI := 0.05
 
 @export_group("Meze")
 @export var mez_vodorovne := 12.0 ## stupně na obě strany
@@ -32,6 +33,9 @@ var _rychlost_uhlu := Vector2.ZERO
 var _rychlost_priblizeni := 0.0
 var _rychlost_posunu := Vector3.ZERO
 var _cas := 0.0
+var _detail := Transform3D.IDENTITY
+var _podil_detailu := 0.0
+var _prejezd: Tween
 
 
 func _ready() -> void:
@@ -95,6 +99,27 @@ func vrat_vychozi() -> void:
 	_chce_posun = Vector3.ZERO
 
 
+## Najede na zblízka zadaný záběr (třeba na monitor). Ovládání mezitím stojí. Vrací Tween, na jehož konec jde počkat.
+func najed(odkud: Vector3, kam: Vector3, doba := 0.9) -> Tween:
+	ovladani = false
+	_detail = Transform3D(Basis.IDENTITY, odkud).looking_at(kam)
+	return _prejed(1.0, doba)
+
+
+## Vrátí se ze záběru zblízka do bytu.
+func odjed(doba := 0.8) -> Tween:
+	var t := _prejed(0.0, doba)
+	t.tween_callback(func() -> void: ovladani = true)
+	return t
+
+
+func _prejed(podil: float, doba: float) -> Tween:
+	if _prejezd: _prejezd.kill()
+	_prejezd = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_prejezd.tween_property(self, "_podil_detailu", podil, doba)
+	return _prejezd
+
+
 func _process(delta: float) -> void:
 	_cas += delta
 	# Přesné řešení kriticky tlumené pružiny pro libovolně dlouhý krok.
@@ -131,3 +156,6 @@ func _umisti() -> void:
 		sin(_cas * 1.25) * 0.7 + sin(_cas * 0.53 + 2.1) * 0.3,
 		sin(_cas * 0.31 + 0.7) * 0.5) * dychani
 	look_at_from_position(misto, cil)
+	if _podil_detailu > 0.0: global_transform = global_transform.interpolate_with(_detail, _podil_detailu)
+	# Rozostřené popředí patří k pohledu na celý byt, zblízka by rozmazalo i monitor.
+	if attributes: attributes.set("dof_blur_amount", ROZOSTRENI * (1.0 - _podil_detailu))

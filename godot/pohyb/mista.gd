@@ -21,7 +21,8 @@ const SEZNAM: Dictionary[StringName, Dictionary] = {
 	},
 	&"gauc": {
 		"popisek": "Sednout na gauč", "stoj": Vector3(3.37, 0, -1.15), "hledi": Vector3(3.37, 0, -2.0),
-		"obaly": [AABB(Vector3(1.98, 0.03, -0.92), Vector3(2.04, 0.96, 0.98))],
+		# Opěradlo a sedák zvlášť: jeden vysoký kvádr by sebral i kliky na podlahu za gaučem.
+		"obaly": [AABB(Vector3(1.98, 0.03, -0.36), Vector3(2.04, 0.96, 0.42)), AABB(Vector3(1.98, 0.03, -0.92), Vector3(2.04, 0.6, 0.56))],
 		# Měkký sedák je o něco výš než židle.
 		"kotva": {"bod": Vector3(3.37, 0.05, -0.55), "uhel": PI, "tam": &"sedni", "smycka": &"sedi", "zpet": &"vstan"},
 	},

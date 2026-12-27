@@ -61,9 +61,11 @@ Nový krok mise je objekt v `src/content/missions.js`: `check` pozná hotový st
 
 Simulátor umí jen to, co hra potřebuje. Když narazíš na příkaz nebo volbu, kterou nezná, řekne to.
 
-## 3D ukázka LOCALHOST
+## LOCALHOST: hra v bytě
 
-Ukázka směru, kterým se hra vydává: garsonka v Plzni, večer, déšť a Karel s pizzou ve dveřích. Běží v [Godotu 4.8](https://godotengine.org) na Linuxu.
+PRODUCTION má kolem sebe život. Bydlíš v podkrovní garsonce v Plzni, jíš, spíš, bereš zakázky a servery spravuješ na počítači u okna. Co necháš na serveru špatně, to tě v noci vzbudí. Zatím je hotový první večer, noc a pár dalších dní s Karlem a jeho rezervacemi.
+
+Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `godot/podklady` (viz níž).
 
 ```
 ./spustit.sh          # celá obrazovka
@@ -72,18 +74,26 @@ Ukázka směru, kterým se hra vydává: garsonka v Plzni, večer, déšť a Kar
 
 | Ovládání | Co udělá |
 |---|---|
-| pravé tlačítko myši, kolečko, Home | otáčení, přiblížení, výchozí pohled |
-| E | promluví s Karlem |
-| mezerník, tlačítka nahoře | pauza a rychlost času |
-| L | zhasne nebo rozsvítí lampy |
-| N | posune čas o tři hodiny |
-| H, F11, Esc | skryje rozhraní, celá obrazovka, konec |
+| levé tlačítko | dojde na místo nebo použije věc |
+| WASD, šipky | chůze |
+| E | promluví, otevře dveře nebo ukáže, co se dá dělat |
+| pravé tlačítko, kolečko, Home | otáčení, přiblížení, výchozí pohled |
+| 1 až 8 | počítač, telefon, zprávy, úkoly, dovednosti, inventář, finance, vztahy |
+| mezerník | další věta, jinak pauza |
+| F1, H, F11 | nápověda, skrytí rozhraní, celá obrazovka |
+| Esc | zavře okno, vstane od počítače, jinak pauza s ukončením a novou hrou |
+
+Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery.
 
 | Složka | Obsah |
 |---|---|
-| `smer/scena.json` | rozmístění věcí, postav a kamery |
-| `smer/blender` | skripty, které z rozmístění postaví byt, spočítají světlo a vyvezou ho |
-| `godot` | scéna, shadery, město za oknem a rozhraní |
+| `godot/hlavni.gd`, `godot/rezie.gd` | skládání scény, světlo podle hodiny, ukládání; průběh hry |
+| `godot/hra` | pravidla: čas, potřeby, zakázky, rozhovory a noc, bez grafiky |
+| `godot/pohyb`, `godot/postavy` | chůze po bytě a postavy s pohyby |
+| `godot/hud`, `godot/pocitac` | rozhraní a obrazovka počítače |
+| `godot/svet`, `godot/mesto`, `godot/zivot` | povrchy a světlo bytu, město za oknem, kamera, pára a prach |
+| `most`, `godot/most` | spojení se simulací v `src/engine`, která běží vedle v Node |
+| `smer/scena.json`, `smer/blender` | rozmístění věcí a skripty, které z něj postaví byt, postavy a světlo |
 
 Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je tři kroky v Blenderu 5.2:
 
@@ -102,13 +112,21 @@ npm test                          # simulace a obsah
 npm install
 npx playwright install chromium
 npm run e2e                       # celá hra v prohlížeči
+
+godot/nastroje/zkus.sh zkouska_hry          # první večer a noc v bytě skutečnými kliky
+godot/nastroje/zkus.sh zkouska_ovladani     # kamera, okna a klávesy
+godot --headless --path godot -s res://hra/zkouska_hra.gd
+godot --headless --path godot -s res://pohyb/zkouska_pohybu.gd
+godot --headless --path godot -s res://most/zkouska_most.gd
 ```
+
+Zkoušky v bytě běží mimo obrazovku přes [gamescope](https://github.com/ValveSoftware/gamescope) a s vlastním uloženým postupem.
 
 ## Cizí části
 
 - Písma Anton, IBM Plex Sans a JetBrains Mono, licence SIL OFL 1.1 (`public/fonts`)
-- Modely a textury ve 3D ukázce: [Poly Haven](https://polyhaven.com), licence CC0
-- Postavy: [MakeHuman a MPFB](https://static.makehumancommunity.org), základní síť a doplňky CC0
+- Modely a textury bytu: [Poly Haven](https://polyhaven.com), licence CC0
+- Postavy: [MakeHuman a MPFB](https://static.makehumancommunity.org), základní síť a doplňky CC0; pohyby [Mesh2Motion](https://mesh2motion.org), CC0
 - Ikony [Lucide](https://lucide.dev), licence ISC (`godot/ikony`); písmo Caveat, licence SIL OFL 1.1 (`godot/pisma`)
 - [Godot Engine](https://godotengine.org), licence MIT
 - [js-yaml](https://github.com/nodeca/js-yaml), licence MIT (`vendor`)

@@ -40,5 +40,11 @@ func blikni(cislo: int) -> void:
 	_tlacitka[cislo - 1].blikni()
 
 
+## Zvýrazní tlačítko otevřeného panelu, 0 zhasne všechna.
+func zvyrazni(cislo: int) -> void:
+	for t in _tlacitka:
+		t.aktivni = t.cislo == cislo
+
+
 func nastav_odznak(cislo: int, pocet: int) -> void:
 	_tlacitka[cislo - 1].odznak = pocet

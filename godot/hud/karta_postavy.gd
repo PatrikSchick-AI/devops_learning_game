@@ -24,6 +24,11 @@ func _ready() -> void:
 	set_process(false)
 
 
+## Klik vedle portrétu mimo sklo patří bytu.
+func _has_point(bod: Vector2) -> bool:
+	return Rect2(68, 9, 374, 208).has_point(bod) or bod.distance_to(Vector2(72, 72)) < 60.0
+
+
 func nastav(stav: Dictionary) -> void:
 	jmeno = str(stav.get("jmeno", jmeno))
 	uroven = int(stav.get("uroven", uroven))

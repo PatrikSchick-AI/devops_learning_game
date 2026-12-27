@@ -34,3 +34,9 @@ func _prekresli() -> void:
 func _draw() -> void:
 	_material.set_shader_parameter("velikost", size)
 	draw_rect(Rect2(Vector2.ZERO, size).grow(PRESAH), Color.WHITE)
+
+
+## Podloží kontejner. Ten si děti rozmístí po svém, sklo se proto vždy vrátí přes celou plochu.
+func podloz(k: Container) -> void:
+	k.add_child(self, false, Node.INTERNAL_MODE_FRONT)
+	k.sort_children.connect(func() -> void: umisti(Rect2(Vector2.ZERO, k.size)))

@@ -13,6 +13,12 @@ var odznak: int = 0:
 		odznak = v
 		queue_redraw()
 
+## Panel tohohle tlačítka je otevřený.
+var aktivni: bool = false:
+	set(v):
+		aktivni = v
+		queue_redraw()
+
 var _sklo: Sklo
 var _bublina: Sklo
 var _zdvih: float = 0.0
@@ -58,7 +64,7 @@ func _usad() -> void:
 
 func _draw() -> void:
 	var y := -6.0 * _zdvih
-	var sviti := maxf(_zdvih, _zablesk)
+	var sviti := 1.0 if aktivni else maxf(_zdvih, _zablesk)
 	if sviti > 0.0:
 		Styl.pilulka(self, Rect2(0, y, size.x, size.y), 15, Color(Styl.MATA, 0.08 * sviti), Color(Styl.MATA, 0.85 * sviti), 2)
 	var stred := Vector2(size.x * 0.5, size.y * 0.44 + y)

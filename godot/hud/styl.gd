@@ -104,3 +104,64 @@ static func portret(cil: CanvasItem, jmeno: String, stred: Vector2, polomer: flo
 			ramena.append(stred + Vector2.from_angle(u) * 0.99 * k)
 		cil.draw_colored_polygon(ramena, silueta)
 	cil.draw_arc(stred, polomer + 0.5, 0.0, TAU, 96, Color(0.86, 0.9, 0.95, 0.75), 2.0, true)
+
+
+const ZALOMENI := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+
+
+## Zalamovaný text známé šířky. Výšku má spočítanou hned: Label ji sám zná až po rozmístění
+## a karty by při prvním zobrazení poskočily.
+static func odstavec(obsah: String, sirka: float, velikost: int, barva: Color, font: Font = null) -> Label:
+	var l := Label.new()
+	var f := font if font else pismo()
+	l.text = obsah
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.clip_text = true  # bez toho by minimální výšku určoval Label podle dočasné nulové šířky
+	l.add_theme_font_override("font", f)
+	l.add_theme_font_size_override("font_size", velikost)
+	l.add_theme_color_override("font_color", barva)
+	l.add_theme_constant_override("line_spacing", 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.custom_minimum_size = Vector2(sirka, ceilf(f.get_multiline_string_size(obsah, HORIZONTAL_ALIGNMENT_LEFT, sirka, velikost, -1, ZALOMENI).y) + 1.0)
+	l.size = l.custom_minimum_size
+	return l
+
+
+static func sirka_textu(obsah: String, velikost: int, font: Font = null) -> float:
+	return ceilf((font if font else pismo()).get_string_size(obsah, HORIZONTAL_ALIGNMENT_LEFT, -1, velikost).x) + 1.0
+
+
+## Klávesa v rámečku, stejná jako ve výzvě "[E] Promluvit".
+static func klavesa(cil: CanvasItem, r: Rect2, znak: String, barva: Color = MATA) -> void:
+	pilulka(cil, r, 7, Color(barva, 0.1), barva, 2)
+	napis(cil, r.get_center(), znak, tucne(), 17, barva, 0)
+
+
+## Plynule ukáže nebo schová uzel. Předchozí prolínání zruší, jinak by se rychlé přepnutí popralo.
+static func prolni(uzel: CanvasItem, ukaz: bool, doba: float = 0.16) -> void:
+	if uzel.has_meta("prolinani"):
+		(uzel.get_meta("prolinani") as Tween).kill()
+	if ukaz and not uzel.visible:
+		uzel.modulate.a = 0.0
+		uzel.visible = true
+	var t := uzel.create_tween()
+	uzel.set_meta("prolinani", t)
+	t.tween_property(uzel, "modulate:a", 1.0 if ukaz else 0.0, doba)
+	if not ukaz:
+		t.tween_callback(uzel.hide)
+
+
+## Úzký posuvník; výchozí vzhled Godotu by se sklem neladil.
+static func posuvnik(s: ScrollContainer) -> void:
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.follow_focus = false
+	# Na konci seznamu by jinak kolečko propadlo do světa a přiblížilo kameru.
+	s.mouse_force_pass_scroll_events = false
+	var lista := s.get_v_scroll_bar()
+	for d: Array in [["scroll", LINKA], ["grabber", Color(MATA, 0.55)], ["grabber_highlight", MATA], ["grabber_pressed", MATA]]:
+		var b := StyleBoxFlat.new()
+		b.bg_color = d[1]
+		b.set_corner_radius_all(3)
+		b.content_margin_left = 3
+		b.content_margin_right = 3
+		lista.add_theme_stylebox_override(d[0], b)

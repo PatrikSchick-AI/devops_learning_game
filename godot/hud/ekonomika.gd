@@ -13,6 +13,9 @@ var _sklo_reputace: Sklo
 func _ready() -> void:
 	_sklo_penize = Sklo.new(23.0)
 	_sklo_reputace = Sklo.new(23.0)
+	# Karta je širší než pilulky, kliknutí proto zachytí jen ony.
+	_sklo_penize.mouse_filter = Control.MOUSE_FILTER_STOP
+	_sklo_reputace.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_sklo_penize)
 	add_child(_sklo_reputace)
 
@@ -21,6 +24,11 @@ func nastav(stav: Dictionary) -> void:
 	penize = int(stav.get("penize", penize))
 	reputace = int(stav.get("reputace", reputace))
 	queue_redraw()
+
+
+## Zabraná plocha: jen pilulky, celý uzel je širší.
+func plocha() -> Rect2:
+	return _sklo_penize.get_global_rect().merge(_sklo_reputace.get_global_rect())
 
 
 ## České oddělení tisíců mezerou.

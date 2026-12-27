@@ -8,6 +8,9 @@ const UKLADAT_PO := 5.0
 @onready var kamera: Kamera = $Kamera
 @onready var zrcadlo: Zrcadlo = $Zrcadlo
 
+## Nad tolika body obrazu (širší monitor než 2560×1440) se 3D počítá menší, aby hra držela 120 snímků za sekundu. Doostří ho FSR 2.
+const VELKY_OBRAZ := 5_000_000
+
 var hra: Hra
 var most := Most.new()
 var rezie := Rezie.new()
@@ -26,6 +29,8 @@ var _zmeneno := false
 
 
 func _ready() -> void:
+	get_viewport().size_changed.connect(_ostrost)
+	_ostrost()
 	mesto = _pridej("res://mesto/mesto.tscn")
 	_pridej("res://mesto/sklo.tscn")
 	(_pridej("res://zivot/para.tscn") as Node3D).position = Vector3(4.10, 0.755, -4.06)  # hrnek na psacím stole
@@ -62,6 +67,11 @@ func _ready() -> void:
 	if ulozene.is_empty(): hud.napoveda_ovladani(true)
 	lampy_sviti = 1.0 if hra.sviti else 0.0
 	_svetlo(rezie.cas)
+
+
+func _ostrost() -> void:
+	var v := get_window().size
+	get_viewport().scaling_3d_scale = 0.67 if v.x * v.y > VELKY_OBRAZ else 0.77
 
 
 func _pridej(cesta: String) -> Node:

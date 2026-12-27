@@ -114,7 +114,7 @@ After=network-online.target
 
 [Service]
 User=deploy
-WorkingDirectory=${folder}
+WorkingDirectory=${folder}${/\s$/.test(folder) ? '/.' : '' /* mezeru na konci řádku by systemd zahodil */}
 ExecStart=${inConfig(`${folder}/krypta-server`)}
 ${restart ? 'Restart=on-failure\n' : ''}
 [Install]

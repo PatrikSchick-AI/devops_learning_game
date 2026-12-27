@@ -20,8 +20,8 @@ async function* radky() {
   }
   if (zbytek) yield zbytek;
 }
-/** Godot píše svislý tabulátor jako \v a ostatní řídicí znaky nechává být. Ani jedno JSON nezná. */
-const platny = (radek) => radek.replace(/\\.|\p{Cc}/gu, (znak) => (znak === '\\v' ? '\\u000b' : znak.length > 1 ? znak : `\\u${znak.charCodeAt(0).toString(16).padStart(4, '0')}`));
+/** Godot píše svislý tabulátor jako \v a řídicí znaky kromě běžných konců řádku a tabulátoru nechává být. Ani jedno JSON nezná. */
+const platny = (radek) => radek.replace(/\\.|[^\P{Cc}\t\r]/gu, (znak) => (znak === '\\v' ? '\\u000b' : znak.length > 1 ? znak : `\\u${znak.charCodeAt(0).toString(16).padStart(4, '0')}`));
 
 for await (const radek of radky()) {
   if (!radek.trim()) continue;

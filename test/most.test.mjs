@@ -260,3 +260,14 @@ test('text se znaky, které Godot píše jinak než JSON, se vrátí celý a spo
   assert.deepEqual([cislo, ok], [1, true]);
   assert.ok(stav.terminal.radky.some(({ casti }) => casti.map(({ text }) => text).join('') === 'a\u000bb\u0001c\u2028d\\v'));
 });
+
+test('dotaz ukončený CRLF nebo odsazený tabulátorem je platný a odpověď nese jeho číslo', async (t) => {
+  const proces = spawn(process.execPath, [fileURLToPath(new URL('../most/spust.js', import.meta.url)), soubor()]);
+  t.after(() => proces.kill());
+  let text = '';
+  proces.stdout.setEncoding('utf8').on('data', (kus) => { text += kus; });
+  proces.stdin.write('{"cislo":1,"co":"stav"}\r\n{\t"cislo":2,"co":"stav"}\n');
+  proces.stdin.end();
+  await new Promise((hotovo) => { proces.stdout.once('end', hotovo); });
+  assert.deepEqual(text.split('\n').slice(1, 3).map((radek) => JSON.parse(radek)).map(({ cislo, ok }) => [cislo, ok]), [[1, true], [2, true]]);
+});

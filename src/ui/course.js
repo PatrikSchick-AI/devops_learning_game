@@ -12,6 +12,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
   let S = course.restore(storage.get(SAVE) ?? '', newSeed());
   let asked = null; // na které tlačítko se kurz ptá podruhé, než zahodí rozdělanou lekci
   let shown = '';
+  let advised = null;
 
   function act(change) {
     const events = change() ?? [];
@@ -30,7 +31,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
   });
   const editor = createEditor({
     act, rules: course, id: 'kurz-editor', onClose: () => terminal.focus(), pasteLabel: 'Vložit obsah z kroku',
-    solutionFor: (path) => (course.stepOf(S)?.file && path.endsWith(course.stepOf(S).file[0].replace(/^~/, '')) ? course.stepOf(S).file[1] : null),
+    solutionFor: (path) => course.wantedText(S, path),
     guide: () => {
       const { step } = course.view(S);
       return step && !step.goals.length ? { lines: step.then, text: step.file?.text } : null;
@@ -138,7 +139,9 @@ export function createCourse({ storage, newSeed, onSaved }) {
     if (all) panel.querySelector('.all-steps').open = true;
     const now = `${view.lesson.id}.${S.course.step}`;
     if (now !== shown) panel.scrollTop = 0;
+    else if (view.advice && view.advice !== advised) panel.querySelector('.trouble').scrollIntoView({ block: 'nearest' });
     shown = now;
+    advised = view.advice;
     terminal.paint(S);
   }
 

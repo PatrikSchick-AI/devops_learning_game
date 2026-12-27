@@ -95,6 +95,7 @@ test('heslo není vidět, chyba se vysvětlí sama a rozdělaná lekce přežije
   await expect(page.locator('#kurz-input')).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('Enter');
   await expect(panel(page).getByRole('status')).toContainText('Heslo účtu nesedělo');
+  await expect(panel(page).getByRole('status')).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('spatne-heslo');
   await page.reload();
   await openCourse(page);

@@ -169,6 +169,11 @@ export function switchWindow(S, index) {
 
 export const complete = (S, text) => (S.mode ? { line: text, options: [] } : game.complete(S, text));
 export const saveFile = (S, text) => game.saveFile(S, text);
+/** Co má podle kroku být v souboru, který je zrovna otevřený. */
+export function wantedText(S, path) {
+  const [name, text] = stepOf(S)?.file ?? [];
+  return name && path.endsWith(name.replace(/^~/, '')) ? text : null;
+}
 export const { prompt, reopenEditor } = game;
 export function closeEditor(S) {
   game.closeEditor(S);
@@ -217,6 +222,7 @@ const isResults = (value) => value !== null && typeof value === 'object' && !Arr
 export function restore(text, seed) {
   let results = {};
   let lesson;
+  if (!text) return newCourse(seed);
   try {
     const S = JSON.parse(text);
     if (isResults(S.course.results)) ({ results, lesson } = S.course);
@@ -229,5 +235,8 @@ export function restore(text, seed) {
       return S;
     }
   } catch { /* poškozený zápis: začne se znovu, viz níž */ }
-  return lesson && lessons.some(({ id }) => id === lesson) ? startLesson(lesson, { seed, results }) : newCourse(seed);
+  const known = lessons.some(({ id }) => id === lesson);
+  const S = known ? startLesson(lesson, { seed, results }) : newCourse(seed);
+  S.term.push({ k: 'note', s: known ? 'Rozdělaná lekce nejde načíst, takže začíná od začátku. Hotové lekce zůstaly.\n' : 'Uložený kurz nejde načíst, takže začíná znovu.\n' });
+  return S;
 }

@@ -220,9 +220,9 @@ func _zalozky() -> void:
 	await snimek("11-uvod-druhe-mise")
 	await most.zeptej_se({"co": "spat"})  # noc patří bytu, tady stojí za něj zkouška
 	await _napis("start")
-	_klavesa(KEY_F2)
+	_klavesa(KEY_F3)
 	await _klid()
-	over("F2 otevře strom", _je_videt("Zdroje (otevřou se v prohlížeči)"))
+	over("F3 otevře strom", _je_videt("Zdroje (otevřou se v prohlížeči)"))
 	over("strom se neořezává", _orezane().is_empty())
 	await snimek("12-strom")
 	_klavesa(KEY_RIGHT)
@@ -235,7 +235,7 @@ func _zalozky() -> void:
 	over("noční report", _je_videt("Noc po dni 1") and _je_videt("Notebook usnul, SSH spojení spadlo"))
 	over("report se neořezává", _orezane().is_empty())
 	await snimek("14-reporty")
-	_klavesa(KEY_F3)
+	_klavesa(KEY_F4)
 	await _klid()
 	over("prázdný inventář to řekne", _je_videt("Zatím prázdný. Jakmile v editoru napíšeš první soubor, objeví se tady a půjde zkopírovat."))
 	_klavesa(KEY_ESCAPE)
@@ -299,7 +299,7 @@ func _editor() -> void:
 	await snimek("17-jen-pro-cteni")
 	_klavesa(KEY_ESCAPE)
 	await _klid()
-	_klavesa(KEY_F3)
+	_klavesa(KEY_F4)
 	await _klid()
 	over("inventář ukáže napsaný soubor", _je_videt("poznamka.txt"))
 	await _klikni(_tlacitko("Zkopírovat do schránky"))
@@ -404,7 +404,7 @@ func _cela() -> void:
 	await snimek("32-konec-kapitoly")
 	for i in 3:
 		var zalozka: String = ["strom", "inventar", "reporty"][i]
-		_klavesa([KEY_F2, KEY_F3, KEY_F4][i])
+		_klavesa([KEY_F3, KEY_F4, KEY_F5][i])
 		await _klid()
 		over("záložka %s se neořezává" % zalozka, _orezane().is_empty())
 		await snimek("%d-%s-konec" % [33 + i, zalozka])

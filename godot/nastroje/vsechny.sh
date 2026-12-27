@@ -17,7 +17,7 @@ else vysledek nastroje/zkouska_pojistky CHYBA; grep CHYBA <<<"$ven"; spatne=1; f
 if ven=$("$p/nastroje/zkouska_disku.sh" 2>&1); then vysledek nastroje/zkouska_disku OK
 else vysledek nastroje/zkouska_disku CHYBA; grep HRA <<<"$ven"; spatne=1; fi
 export VELIKOST
-for z in {nastroje/zkouska_{hry,dalsi_den,ovladani},pohyb/zkouska_kliku,hud/zkouska_{vstupy,stavu},pocitac/zkouska_pocitac}:1920x1080 svet/zkouska_svetla:256x256; do
+for z in {nastroje/zkouska_{hry,dalsi_den,ovladani},pohyb/zkouska_kliku,hud/zkouska_{vstupy,stavu},pocitac/zkouska_{pocitac,kurz}}:1920x1080 svet/zkouska_svetla:256x256; do
 	VELIKOST=${z#*:}; z=${z%:*}
 	if ven=$("$p/nastroje/zkus.sh" "$z" ${1:+"$1/$(basename "$z")"} 2>&1); then vysledek "$z" OK
 	else vysledek "$z" CHYBA; grep -v "HRA OK" <<<"$ven"; spatne=1; fi

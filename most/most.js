@@ -1,11 +1,11 @@
 // Most mezi 3D hrou a hrou PRODUCTION: jeden dotaz na řádku vstupu, jedna odpověď na řádku výstupu, obojí JSON.
 // Pravidla hry zůstávají v src/engine, tady je jen předávání, čas a ukládání do souboru.
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import * as game from '../src/engine/game.js';
 import { MORNING } from '../src/engine/night.js';
 import { START_CLOCK } from '../src/engine/world.js';
+import { Kurz } from './kurz.js';
 import { pohled, rada, zalozky } from './pohled.js';
+import { Soubor } from './soubor.js';
 
 const DEN = 86400;
 const PRVNI_PULNOC = Math.floor(START_CLOCK / DEN) * DEN;
@@ -21,16 +21,16 @@ const chceSpat = (S) => (game.canSleep(S) ? { events: [{ type: 'chce_spat' }] } 
 
 export class Most {
   constructor(soubor, seminko = Math.floor(Math.random() * 1e6) + 1) {
-    this.soubor = soubor;
+    this.soubor = new Soubor(soubor);
+    this.kurz = new Kurz(soubor.replace(/(\.json)?$/, '-kurz.json'), seminko);
     this.seminko = seminko;
     this.S = game.newGame(seminko);
     this.zacatek = null; // stav před misí, sem vrací „tuhle misi od začátku“
-    this.naDisku = null; // co naposled přečetla nebo zapsala tahle hra
     this.#nacti();
   }
 
   #nacti() {
-    const text = this.#precti();
+    const text = this.soubor.precti();
     if (text === null) return;
     let S = null;
     try {
@@ -44,33 +44,15 @@ export class Most {
     }
     if (S) {
       this.S = S;
-      this.naDisku = text;
+      this.soubor.naDisku = text;
     } else {
-      const stranou = `${this.soubor}.necitelny-${Date.now()}`;
-      renameSync(this.soubor, stranou);
+      const stranou = this.soubor.odloz();
       this.S.term.push({ k: 'note', s: `Uložený postup nejde načíst, takže hra začíná znovu. Původní zůstal v souboru ${stranou}.\n` });
     }
   }
 
-  /** Uložený postup, nebo null, když žádný není. Když existuje a jen nejde přečíst, je to chyba: začít znovu by ho přepsalo. */
-  #precti() {
-    try {
-      return readFileSync(this.soubor, 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    }
-  }
-
-  /** Zápis vedle a přejmenování, aby pád uprostřed nezničil předchozí postup. */
   #uloz() {
-    mkdirSync(dirname(this.soubor), { recursive: true });
-    const ted = this.#precti();
-    if (ted !== null && ted !== this.naDisku) throw new Error('Postup mezitím uložila jiná spuštěná hra. Zavři ji a tuhle pusť znovu.');
-    const text = JSON.stringify({ hra: game.serialize(this.S), zacatek: this.zacatek });
-    writeFileSync(`${this.soubor}.nove`, text, { mode: 0o600 });
-    renameSync(`${this.soubor}.nove`, this.soubor);
-    this.naDisku = text;
+    this.soubor.uloz(JSON.stringify({ hra: game.serialize(this.S), zacatek: this.zacatek }));
   }
 
   /** Hodiny i číslo dne jdou na serverech podle bytu, ale nikdy zpátky. */
@@ -126,7 +108,7 @@ export class Most {
         return { vraceno: Boolean(zpet) };
       }
       case 'nova_hra':
-        if (this.#precti() !== null) copyFileSync(this.soubor, `${this.soubor}.predchozi`);
+        this.soubor.zazalohuj();
         this.S = game.newGame(this.seminko += 1);
         this.zacatek = null;
         this.#cas(cas);
@@ -137,6 +119,7 @@ export class Most {
 
   /** Vyřídí dotaz. Chyba uprostřed vrátí svět do stavu před ním, aby se neuložila půlka změny. */
   vyrid(dotaz) {
+    if (dotaz.kde === 'kurz') return this.kurz.vyrid(dotaz);
     const pred = game.serialize(this.S);
     const predZacatek = this.zacatek;
     const uvod = this.S.stage === 'intro';

@@ -13,6 +13,7 @@ const ERRORS = [
   [/Host key verification failed/, 'Klíč serveru jsi nepotvrdil, takže ssh spojení ukončilo a nic neposlalo. Pusť příkaz znovu a porovnej otisk.'],
   [/Permission denied \(publickey\)/, 'Server bere jen klíče a žádný z nabídnutých nezná. Který se nabídl, ukáže `ssh -v`.'],
   [/Permission denied \(publickey,password\)/, 'Server nevzal ani klíč, ani heslo. Zkontroluj uživatele, adresu a heslo.'],
+  [/Permission denied, please try again\.\s*$/, 'Heslo účtu nesedělo. Terminál ho při psaní neukazuje, ani hvězdičky, takže ho prostě napiš znovu. Po třech špatných pokusech server spojení ukončí.'],
   [/Could not resolve hostname (\S+?):/, (match) => `Jméno \`${match[1]}\` nikdo nezná. Není v ~/.ssh/config, nebo je v něm překlep.`],
   [/port \d+: Connection timed out/, 'Na téhle adrese nikdo neodpovídá. Nejčastěji je to překlep v adrese.'],
   [/ssh: connect to host .* Connection refused/, 'Stroj odpověděl, ale na tomhle portu SSH neběží. Zkontroluj port, nebo jestli služba ssh na serveru běží.'],
@@ -26,7 +27,7 @@ const ERRORS = [
   [/([^\s:]+): command not found/, (match) => `Příkaz \`${match[1]}\` tu není. Nejspíš překlep, nebo jsi na jiném stroji, než si myslíš. Podívej se na začátek řádku.`],
   [/(\S+): Is a directory|(\S+): Not a directory/, 'Cesta ukazuje na složku místo souboru, nebo naopak. Zkontroluj ji.'],
   [/No such file or directory/, 'Soubor na téhle cestě není. Zkontroluj překlepy a na kterém stroji jsi. Co ve složce je, vypíše `ls -la`.'],
-  [/Permission denied/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
+  [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 
 /** Vysvětlení poslední chyby, nebo null. */

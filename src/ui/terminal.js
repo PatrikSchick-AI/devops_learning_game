@@ -16,14 +16,23 @@ const promptParts = ({ user, host, place }) => [
 ];
 
 /** Příkazy hry, které se zrovna hodí. */
-export const STAGE_HINT = {
+const STAGE_HINT = {
   intro: 'Misi spustíš příkazem start.',
   done: 'Další misi otevře příkaz dalsi, noc pustí spat.',
   free: 'Noc pustí příkaz spat.',
 };
 
 /** Na co terminál čeká místo příkazu: otisk serveru v misi, nebo dotaz programu v kurzu. */
-const asks = (S) => ['hostkey', 'ask'].includes(S.mode?.type);
+export const asks = (S) => ['hostkey', 'ask'].includes(S.mode?.type);
+
+/** Rada pod řádkem: co se v téhle fázi hodí, nebo proč terminál zrovna nebere příkazy. */
+export function hintOf(S) {
+  const stage = S.course ? '' : STAGE_HINT[S.stage] ?? '';
+  if (!S.mode) return stage;
+  if (S.mode.kind === 'secret') return 'Heslo se při psaní neukazuje. Napiš ho a potvrď Enterem.';
+  if (S.mode.type === 'hold') return 'Tunel je otevřený a drží tohle okno. Zavře ho Ctrl+C, pracovat můžeš v druhém okně.';
+  return S.mode.type === 'app' ? `Hra běží na popředí a drží ti terminál, ukončí ji Ctrl+C. ${stage}` : '';
+}
 
 /** `rules` jsou pravidla, podle kterých terminál jede: mise (game.js), nebo kurz (course.js). `extras` přidá tlačítka do hlavičky. */
 export function createTerminal({ act, onEditor, rules = game, id = 'term', name = 'Terminál', extras = () => null }) {
@@ -134,14 +143,7 @@ export function createTerminal({ act, onEditor, rules = game, id = 'term', name 
   const root = h('section', { class: 'panel terminal', 'aria-label': name }, h('header', { class: 'panel-head' }, title, more, quick), help, screen);
 
   function paintHint() {
-    const app = S.mode?.type === 'app';
-    let text = S.course ? '' : STAGE_HINT[S.stage] ?? '';
-    if (offers.length) text = offers.slice(0, 24).join('   ') + (offers.length > 24 ? '   …' : '');
-    else if (S.mode?.kind === 'secret') text = 'Heslo se při psaní neukazuje. Napiš ho a potvrď Enterem.';
-    else if (S.mode?.type === 'hold') text = `${refused ? 'Tenhle příkaz by teď nikdo nepřečetl. ' : ''}Tunel je otevřený a drží tohle okno. Zavře ho Ctrl+C, pracovat můžeš v druhém okně.`;
-    else if (S.mode && !app) text = '';
-    else if (app) text = `${refused ? 'Tenhle příkaz by teď nikdo nepřečetl. ' : ''}Hra běží na popředí a drží ti terminál, ukončí ji Ctrl+C. ${text}`;
-    hint.textContent = text;
+    hint.textContent = offers.length ? offers.slice(0, 24).join('   ') + (offers.length > 24 ? '   …' : '') : `${refused ? 'Tenhle příkaz by teď nikdo nepřečetl. ' : ''}${hintOf(S)}`;
   }
 
   function paint() {

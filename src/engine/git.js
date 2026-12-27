@@ -51,22 +51,22 @@ function nextFiles(S, repo) {
 }
 
 /** Nový commit. Číslo počítá z předka, zprávy, času a obsahu jako skutečný Git, takže ani dva stejně pojmenované nesplynou. */
-function commitOn(S, before, msg, files) {
+function commitOn(S, before, msg, files, x = before.x) {
   let value = 2166136261;
   for (const char of `${before.hash}|${msg}|${S.clock}|${JSON.stringify(files)}`) value = Math.imul(value ^ char.codePointAt(0), 16777619);
-  return { hash: (value >>> 0).toString(16).padStart(8, '0').slice(0, 7), msg, files };
+  return { hash: (value >>> 0).toString(16).padStart(8, '0').slice(0, 7), msg, files, ...(x?.length ? { x } : {}) };
 }
 
+/** Jde soubor podle commitu spustit? Program hry vždycky, u ostatních si to commit pamatuje. */
 const isGame = (path) => vfs.base(path) === 'krypta-server';
-/** Má soubor práva, se kterými ho Git zakládá? Program hry musí jít spustit, každý soubor přečíst. */
-const usable = ({ bin, m }, path) => Boolean(m & 0o400 && (!isGame(path) || (bin && m & 0o100)));
+const executable = ({ x = [] }, name) => isGame(name) || x.includes(name);
 
 /** Git píše pod právy toho, kdo ho pustil. Chybějící podsložky si založí. */
-function place(fs, path, content, user) {
+function place(fs, path, content, user, exec = isGame(path) || Boolean(fs[path]?.m & 0o100)) {
   const bin = isGame(path) ? { bin: 'krypta' } : {};
   if (!fs[vfs.parent(path)]) vfs.mkdir(fs, vfs.parent(path), user, true);
-  if (fs[path]) Object.assign(fs[path], { c: content, o: user, m: (isGame(path) ? 0o755 : 0o644) | (fs[path].m & 0o111) }, bin);
-  else fs[path] = vfs.file(content, user, bin.bin ? 0o755 : 0o644, bin);
+  if (fs[path]) Object.assign(fs[path], { c: content, o: user, m: exec ? 0o755 : 0o644 }, bin);
+  else fs[path] = vfs.file(content, user, exec ? 0o755 : 0o644, bin);
 }
 
 /** Smí uživatel do složky zapisovat? U zatím neexistující rozhoduje nejbližší, která existuje. */
@@ -104,21 +104,23 @@ export function sealed(ctx, path, writes) {
   return problem && `cannot open '${folder}': ${problem}`;
 }
 
-/** Pravidla z .gitignore. Pozdější přebíjí dřívější, `!` soubor vrátí a lomítko jinde než na konci váže pravidlo ke kořeni repozitáře. */
+/** Sedí cesta na vzor po složkách? `**` je libovolně mnoho složek. */
+const fitsPath = ([first, ...rest], path) => (first === undefined ? !path.length
+  : first === '**' ? (rest.length ? path.some((_, i) => fitsPath(rest, path.slice(i))) : path.length > 0)
+    : path.length > 0 && vfs.matches(first, path[0]) && fitsPath(rest, path.slice(1)));
+
+/** Pravidla z .gitignore. Poslední, které sedí, vyhrává a `!` soubor vrátí, ale ne z ignorované složky. Lomítko jinde než na konci váže pravidlo ke kořeni. */
 function ignores(rules, name) {
   const real = name.split('/');
-  let ignored = false;
-  for (const line of rules) {
-    const rule = line.replace(/^!/, '').replace(/\/$/, '');
-    const wanted = rule.replace(/^\//, '').split('/');
-    const hit = real.some((part, i) => {
-      if (line.endsWith('/') && i === real.length - 1) return false; // pravidlo platí jen pro složky
-      const path = rule.includes('/') ? real.slice(0, i + 1) : [part];
-      return path.length === wanted.length && wanted.every((piece, n) => vfs.matches(piece, path[n]));
+  return real.some((part, i) => {
+    const folder = i < real.length - 1;
+    const rule = rules.findLast((line) => {
+      const text = line.replace(/^!/, '').replace(/\/$/, '');
+      if (line.endsWith('/') && !folder) return false;
+      return text.includes('/') ? fitsPath(text.replace(/^\//, '').split('/'), real.slice(0, i + 1)) : vfs.matches(text, part);
     });
-    if (hit) ignored = !line.startsWith('!');
-  }
-  return ignored;
+    return Boolean(rule) && !rule.startsWith('!');
+  });
 }
 
 /** Rozdíl pracovní složky a připravených změn proti poslednímu commitu, jak ho vidí `user`. V `locked` je, co nesmí číst. */
@@ -242,7 +244,10 @@ function parseArgs(verb, args) {
   const found = { words: [], paths: [], flags: new Set(), values: {} };
   if (!spec) return { ...found, words: args.filter((a) => !a.startsWith('-')), flags: new Set(args) };
   const { known, valued = [] } = spec;
-  const take = (flag, value) => { found.values[flag] = [...(found.values[flag] ?? []), value]; };
+  const take = (flag, value) => {
+    if (value === undefined) found.empty = flag;
+    found.values[flag] = [...(found.values[flag] ?? []), value ?? ''];
+  };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     const long = /^(--[\w-]+)=(.*)$/s.exec(arg);
@@ -371,7 +376,9 @@ const VERBS = {
       ctx.out('On branch main\nno changes added to commit (use "git add" and/or "git commit -a")\n');
       return 1;
     }
-    const made = commitOn(S, headOf(S, repo), message, next);
+    const last = headOf(S, repo);
+    const x = Object.keys(next).filter((name) => (Object.hasOwn(repo.index, name) && host.fs[`${path}/${name}`] ? host.fs[`${path}/${name}`].m & 0o100 : executable(last, name)));
+    const made = commitOn(S, last, message, next, x);
     repo.ahead.push(made);
     repo.index = {};
     ctx.out(`[main ${made.hash}] ${message}\n ${staged.length} file(s) changed\n`);
@@ -406,9 +413,11 @@ const VERBS = {
   reset(ctx, { path, repo, state }, { flags, paths, words: [to = 'HEAD', ...more] }) {
     if (!flags.has('--hard') || more.length || paths.length || !['HEAD', 'origin/main'].includes(to)) return refuse(ctx, 'git reset umí jen --hard HEAD a --hard origin/main');
     const ahead = to === 'origin/main' ? [] : repo.ahead;
-    const { files, hash, msg } = headOf(ctx.S, { ...repo, ahead });
+    const target = headOf(ctx.S, { ...repo, ahead });
+    const { files, hash, msg } = target;
     const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
-    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !usable(ctx.fs[`${path}/${name}`], name));
+    const asCommitted = ({ m, bin }, name) => Boolean(m & 0o400) && Boolean(m & 0o100) === executable(target, name) && (!isGame(name) || Boolean(bin));
+    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !asCommitted(ctx.fs[`${path}/${name}`], name));
     // Napřed všechny překážky, ať se nevrátí jen půlka souborů.
     const blocked = [...extra, ...changed].find((name) => ctx.fs[`${path}/${name}`]?.t === 'd' || !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user));
     if (blocked) {
@@ -417,7 +426,7 @@ const VERBS = {
     }
     Object.assign(repo, { ahead, index: {} });
     for (const name of extra) delete ctx.fs[`${path}/${name}`];
-    for (const name of changed) place(ctx.fs, `${path}/${name}`, files[name], ctx.user);
+    for (const name of changed) place(ctx.fs, `${path}/${name}`, files[name], ctx.user, executable(target, name));
     ctx.out(`HEAD is now at ${hash} ${msg}\n`);
     return 0;
   },
@@ -515,6 +524,10 @@ export function git(outer, argv) {
   const parsed = parseArgs(verb, rest);
   if (parsed.bad) {
     ctx.err(`simulátor: git ${verb} neumí volbu ${parsed.bad}, nic se nezměnilo\n`);
+    return 129;
+  }
+  if (parsed.empty) {
+    ctx.err(`error: option \`${parsed.empty.replace(/^-+/, '')}' requires a value\n`);
     return 129;
   }
   if (verb === 'clone') return clone(ctx, parsed);

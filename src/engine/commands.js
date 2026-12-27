@@ -98,39 +98,78 @@ function existing(ctx, word) {
 
 const CLASSES = { digit: '0-9', alpha: 'A-Za-z', alnum: 'A-Za-z0-9', upper: 'A-Z', lower: 'a-z', space: '\\s', blank: ' \\t', xdigit: '0-9A-Fa-f' };
 
-/** Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem. */
+/**
+ * Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem.
+ * Co by JavaScript pochopil jinak a převést to nejde, skončí chybou.
+ */
 function regex(text, extended, flags) {
   const branchEnd = extended ? /^(?:[|)]|$)/ : /^(?:\\[|)]|$)/;
   let source = '';
-  let start = true; // začátek výrazu nebo větve: jen tady je bez -E stříška kotva a hvězdička obyčejný znak
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    const next = text[i + 1];
-    let opens = false;
-    if (char === '[') {
-      const [whole, not, body] = /^\[(\^?)(\]?(?:\[:\w+:\]|[^\]])*)\]/.exec(text.slice(i)) ?? [];
+  let groups = 0;
+  let before = 'start'; // co je těsně před: 'start' větve, 'anchor', 'item', který jde opakovat, nebo 'many' po opakování
+  for (let i = 0; i < text.length;) {
+    const escaped = text[i] === '\\';
+    const char = escaped ? text[i + 1] : text[i];
+    const rest = text.slice(i);
+    const active = escaped !== extended && '+?|(){}'.includes(char); // znak, který tu má zvláštní význam
+    const brace = active && char === '{' ? /^\\?\{(?=[\d,])(\d*)(,?)(\d*)\\?\}/.exec(rest) : null;
+    let taken = escaped ? 2 : 1;
+    let now = 'item';
+    if (char === undefined) throw new SyntaxError('zpětné lomítko na konci');
+    if (brace || (active && '+?'.includes(char)) || (char === '*' && !escaped && (extended || !before.startsWith('start')))) {
+      if (before !== 'item') throw new SyntaxError(`není co opakovat: ${char}`);
+      source += brace ? `{${brace[1] || 0}${brace[2]}${brace[3]}}` : char;
+      if (brace) taken = brace[0].length;
+      now = 'many';
+    } else if (active && '|(){'.includes(char)) {
+      if (char === '{' && !extended) throw new SyntaxError('\\{');
+      if (char === '(') groups += 1;
+      source += char === '{' ? '\\{' : char;
+      if ('|('.includes(char)) now = 'start';
+    } else if (escaped) {
+      if (/[^\WwWsSbBnt1-9_]/.test(char) || Number(char) > groups) throw new SyntaxError(`\\${char}`);
+      source += { '<': '\\b(?=\\w)', '>': '\\b(?<=\\w)' }[char] ?? `\\${char}`;
+      if ('<>bB'.includes(char)) now = 'anchor';
+    } else if (char === '[') {
+      const [whole, not, body] = /^\[(\^?)(\]?(?:\[:\w+:\]|[^\]])*)\]/.exec(rest) ?? [];
       if (!whole) throw new SyntaxError('chybí ]');
-      source += `[${not}${body.replace(/\[:(\w+):\]|\\(?![nt])|[\][]/g, (found, name) => (name ? CLASSES[name] ?? found : `\\${found}`))}]`;
-      i += whole.length - 1;
-    } else if (char === '\\') {
-      i += 1;
-      if (next === undefined || /[^\WwWsSbBnt1-9_]/.test(next)) throw new SyntaxError(`\\${next ?? ''}`);
-      if ('+?|(){}'.includes(next)) {
-        source += extended ? `\\${next}` : next;
-        opens = !extended && '|('.includes(next);
-      } else if (next === '<') source += '\\b(?=\\w)';
-      else if (next === '>') source += '\\b(?<=\\w)';
-      else source += `\\${next}`;
-    } else if (extended) source += char;
-    else if (char === '^') {
-      source += start ? '^' : '\\^';
-      opens = start;
-    } else if (char === '$') source += branchEnd.test(text.slice(i + 1)) ? '$' : '\\$';
-    else if ((char === '*' && start) || '+?|(){}'.includes(char)) source += `\\${char}`;
-    else source += char;
-    start = opens;
+      source += `[${not}${body.replace(/\[:(\w+):\]|\\(?![nt])|[\][]/g, (found, name) => {
+        if (!name) return `\\${found}`;
+        if (!Object.hasOwn(CLASSES, name)) throw new SyntaxError(found);
+        return CLASSES[name];
+      })}]`;
+      taken = whole.length;
+    } else if (char === '^' && (extended || before === 'start')) {
+      source += '^';
+      now = extended ? 'anchor' : 'start^';
+    } else if (char === '$' && (extended || branchEnd.test(rest.slice(1)))) {
+      source += '$';
+      now = 'anchor';
+    } else source += '^$*+?|(){}'.includes(char) ? `\\${char}` : char;
+    before = now;
+    i += taken;
   }
-  return new RegExp(source, flags);
+  return Object.assign(new RegExp(source, flags), { groups });
+}
+
+/** Všechny shody na řádku, jak je bere grep a sed: na stejném místě tu nejdelší z možností a hned za shodou žádnou prázdnou. */
+function* shots(pattern, line) {
+  const flags = pattern.flags.replace('g', '');
+  const next = new RegExp(pattern.source, `${flags}g`);
+  let end = -1;
+  for (let at = 0; at <= line.length;) {
+    next.lastIndex = at;
+    let found = next.exec(line);
+    if (!found) return;
+    for (let stop = line.length; /[|(]/.test(pattern.source) && stop > found.index + found[0].length; stop -= 1) {
+      const longer = new RegExp(`(?:${pattern.source})(?<=^[^]{${stop}})`, `${flags}y`);
+      longer.lastIndex = found.index;
+      found = longer.exec(line) ?? found;
+    }
+    if (found[0] || found.index !== end) yield found;
+    end = found.index + found[0].length;
+    at = found[0] ? end : end + 1;
+  }
 }
 
 /** Texty ze souborů, nebo ze vstupu roury. */
@@ -140,10 +179,12 @@ function inputs(ctx, name, files) {
     return { list: [{ name: '', text: ctx.stdin ?? '' }], code: 0 };
   }
   let code = 0;
+  let stdin = ctx.stdin ?? ''; // vstup jde přečíst jen jednou
   const list = [];
   for (const file of files) {
     const failed = guard(ctx, name, file, () => {
-      list.push({ name: file, text: file === '-' ? ctx.stdin ?? '' : ctx.read(file) });
+      list.push({ name: file, text: file === '-' ? stdin : ctx.read(file) });
+      if (file === '-') stdin = '';
     });
     code ||= failed;
   }
@@ -152,7 +193,7 @@ function inputs(ctx, name, files) {
 /** Co změní chmod a chown, nadřazená složka vždycky první. Práva /dev/null se nemění, ve hře ten soubor není. */
 const owned = (ctx, word, deep) => (deep ? vfs.subtree(ctx.fs, ctx.path(word)).sort() : [ctx.path(word)]).filter((key) => ctx.fs[key]);
 
-const linesOf = (text) => text.replace(/\n$/, '').split('\n').filter((line, i, all) => all.length > 1 || line !== '');
+const linesOf = (text) => (text ? text.replace(/\n$/, '').split('\n') : []);
 
 /** Hráč viděl velikost souboru, který žere disk. Platí jen pro server, na kterém se díval. Co šlo do /dev/null, neviděl nikdo. */
 function bigLog(ctx, node) {
@@ -463,17 +504,19 @@ function substitution(text, extended) {
   if (!match) return null;
   const [, , from, to, flags] = match;
   if (/\\[a-mo-su-zA-Z]/.test(to.replace(/\\\\/g, ''))) return null; // \U, \L a další převody
-  const pattern = regex(from, extended, flags.replace('I', 'i'));
+  const pattern = regex(from, extended, flags.includes('I') ? 'i' : '');
+  if ([...to.matchAll(/\\(.)/gs)].some(([, digit]) => Number(digit) > pattern.groups)) throw new SyntaxError('odkaz na skupinu, která ve vzoru není');
   // & a \1 v náhradě znamenají nalezený text, dolar nic zvláštního.
   const parts = (found) => to.replace(/\\(.)|&/gs, (all, letter) => (letter === undefined ? found[0] : /\d/.test(letter) ? found[letter] ?? '' : letter === 'n' ? '\n' : letter === 't' ? '\t' : letter));
   return (line) => {
-    let end = -1; // hned za nalezeným textem už sed prázdnou shodu nebere
-    return line.replace(pattern, (...found) => {
-      const at = found.find((value) => typeof value === 'number');
-      if (!found[0] && at === end) return '';
-      end = at + found[0].length;
-      return parts(found);
-    });
+    let made = '';
+    let end = 0;
+    for (const found of shots(pattern, line)) {
+      made += line.slice(end, found.index) + parts(found);
+      end = found.index + found[0].length;
+      if (!flags.includes('g')) break;
+    }
+    return made + line.slice(end);
   };
 }
 
@@ -676,7 +719,7 @@ export const COMMANDS = {
       }
       let pattern;
       try {
-        pattern = regex(flags.has('F') ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text, flags.has('E') || flags.has('F'), flags.has('i') ? 'gi' : 'g');
+        pattern = regex(flags.has('F') ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text, flags.has('E') || flags.has('F'), flags.has('i') ? 'i' : '');
         if (flags.has('w')) pattern = new RegExp(`(?<!\\w)(?:${pattern.source})(?!\\w)`, pattern.flags);
         if (flags.has('x')) pattern = new RegExp(`^(?:${pattern.source})$`, pattern.flags);
       } catch {
@@ -702,7 +745,7 @@ export const COMMANDS = {
         if (flags.has('q')) continue;
         if (flags.has('l')) ctx.out(hits.length ? `${name}\n` : '');
         else if (flags.has('c')) ctx.out(`${label === null ? '' : `${label}:`}${hits.length}\n`);
-        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => (all[i].match(pattern) ?? []).filter(Boolean).map((part) => row(i, part))).join(''));
+        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => [...shots(pattern, all[i])].filter(([part]) => part).map(([part]) => row(i, part))).join(''));
         else {
           let shown = -1;
           for (const [order, i] of hits.entries()) {
@@ -848,12 +891,16 @@ export const COMMANDS = {
       }
       return each(ctx, 'chmod', words, (word) => {
         existing(ctx, word);
+        const closed = []; // složky, do kterých se po změně práv už nedostane ani ten, kdo je zavřel
         let shut = false;
         for (const key of owned(ctx, word, found.flags.has('R'))) {
-          if (ctx.user !== 'root' && ctx.fs[key].o !== ctx.user) throw new vfs.FsError('Operation not permitted');
-          // Kdo si -R zavře složku, dovnitř už se nedostane.
-          if (key !== ctx.path(word) && !vfs.can(ctx.fs[vfs.parent(key)], ctx.user, 1)) shut = true;
-          else ctx.fs[key].m = vfs.chmodMode(ctx.fs[key].m, mode, ctx.fs[key].t === 'd');
+          if (closed.some((folder) => key.startsWith(`${folder}/`))) shut = true;
+          else if (ctx.user !== 'root' && ctx.fs[key].o !== ctx.user) throw new vfs.FsError('Operation not permitted');
+          else {
+            const node = ctx.fs[key];
+            node.m = vfs.chmodMode(node.m, mode, node.t === 'd');
+            if (found.flags.has('R') && node.t === 'd' && !(vfs.can(node, ctx.user, 1) && vfs.can(node, ctx.user, 4))) closed.push(key);
+          }
         }
         if (shut) throw new vfs.FsError('Permission denied');
       });

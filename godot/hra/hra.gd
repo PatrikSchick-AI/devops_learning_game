@@ -496,7 +496,7 @@ func spat(report: Dictionary = {}) -> Dictionary:
 		"Usnul jsi, kde jsi zrovna byl. Záda ti to ráno připomenou." if odpadl else "Spíš při rozsvíceným. Mozek si myslí, že je pořád směna." if sviti else "Hlava na polštáři. Konečně.")]
 	if not spatne.is_empty():
 		# Přerušený spánek nedobije: před výpadkem chybí ta druhá půlka noci, po něm už se spí mizerně.
-		_posun(Noc.vzbuzeni(spatne, cas) - cas, Jak.SPI, kvalita, minf(strop, 75.0))
+		_posun(Noc.vzbuzeni(report, cas) - cas, Jak.SPI, kvalita, minf(strop, 75.0))
 		kroky.append(_krok(&"vzbudit", misto, &"vstan_z_postele", "Pepa69: Vole, spíš? Ono to nejede."))
 		kroky.append(_krok(&"zasah", &"pocitac", &"pise", "Jedno oko otevřený, nahazuješ to ručně. Drží to na izolepě, pořádná oprava čeká v terminálu."))
 		_posun(30.0 + 10.0 * mini(spatne.size(), 3), Jak.UCI_SE)

@@ -168,6 +168,9 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
     }
   }
   assert.equal(game.restore(JSON.stringify({ ...saved(), term: [{ k: 'out', s: null }] })), null, 'výpis bez textu');
+  const second = JSON.parse(game.serialize(reach(startOf('m3'), 'second')));
+  delete second.hosts['vps-02'];
+  assert.equal(game.restore(JSON.stringify(second)), null, 'mise 03 bez druhého serveru');
   for (const name of Object.keys(saved().hosts)) {
     const broken = saved();
     delete broken.hosts[name];

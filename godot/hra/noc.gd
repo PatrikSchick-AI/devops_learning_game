@@ -20,20 +20,21 @@ static func _udalosti(report: Dictionary, vypadek: bool) -> Array[Dictionary]:
 	return ven
 
 
-## Čas probuzení v minutách od začátku hry. Výpadek po jedné ráno budí hned. Dřívějšího si nikdo nevšimne,
-## dokud to hráči nevzdají a kolem třetí nezavolají, takže 22:44 budí ve 2:44 a 0:17 ve 3:17.
-static func vzbuzeni(vypadky_noci: Array[Dictionary], usnul: float) -> float:
-	var kdy := 180
-	for i in vypadky_noci.size():
-		var m := _minuty(str(vypadky_noci[i].get("time", "")))
-		if m < 0: continue
-		if m >= HLUBOKA_NOC and m < 6 * 60:
-			kdy = mini(kdy, m) if i else m
-			break
-		if i == 0: kdy = (120 if m % 60 >= 30 else 180) + m % 60
-	# Půlnoc té noci, do které postava usnula: večer je to ta příští, po půlnoci ta minulá.
-	var pulnoc := floorf((usnul + 720.0) / 1440.0) * 1440.0
-	return maxf(pulnoc + kdy, usnul + NEJMIN_SPANKU)
+## Čas probuzení v minutách od začátku hry, nikdy ne před výpadkem. Ten po jedné ráno budí hned. Dřívějšího si nikdo
+## nevšimne, dokud to hráči nevzdají a kolem třetí nezavolají, takže 22:44 budí ve 2:44 a 0:17 ve 3:17.
+static func vzbuzeni(report: Dictionary, usnul: float) -> float:
+	# Servery i byt usínají zhruba naráz, v reportu jsou ale jen hodiny bez dne.
+	var zacatek := _minuty(str(report.get("slept", "")).get_slice(" ", 0))
+	if zacatek < 0: zacatek = 22 * 60
+	var usnuly := usnul + wrapf(zacatek - usnul, -720.0, 720.0)
+	var pulnoc := floorf((usnul + 720.0) / 1440.0) * 1440.0  # večer je to ta příští, po půlnoci ta minulá
+	var kdy := INF
+	for u in vypadky(report):
+		var m := _minuty(str(u.get("time", "")))
+		var spadla := usnuly + posmod(m - zacatek, 1440) if m >= 0 else pulnoc
+		if spadla < pulnoc + HLUBOKA_NOC: spadla = pulnoc + (120 if m % 60 >= 30 else 180) + maxi(m, 0) % 60
+		kdy = minf(kdy, spadla)
+	return maxf(kdy, usnul + NEJMIN_SPANKU)
 
 
 ## Podle čeho se pozná, že stejná noc přišla podruhé (jednou jako report, podruhé jako událost).

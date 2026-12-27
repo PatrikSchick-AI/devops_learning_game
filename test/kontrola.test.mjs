@@ -9,6 +9,7 @@ import { newer } from '../src/engine/git.js';
 import { parent } from '../src/engine/fs.js';
 import { growLogs } from '../src/engine/night.js';
 import { logProtected, unitFile } from '../src/engine/services.js';
+import { noci } from '../godot/hra/zkouska_noci.mjs';
 import { act, at, finish, output, reach, run, solve, startOf, step } from './helpers.mjs';
 
 const UNIT = '/etc/systemd/system/krypta.service';
@@ -704,6 +705,7 @@ test('hvězdička funguje v proměnné, uprostřed cesty i s množinou, v uvozov
   const cases = {
     'D=~/t; echo $D/*': '/home/dev/t/*zaloha /home/dev/t/a /home/dev/t/b /home/dev/t/c[1] /home/dev/t/d /home/dev/t/e', 'X=[ab]; echo $X "$X"': 'a b [ab]',
     'echo */s ./*/s': 'd/s e/s ./d/s ./e/s', 'echo */': 'd/ e/', 'echo "*"* \\**': '*zaloha *zaloha', 'echo "c["*': 'c[1]', 'echo [!a-b]': 'd e', 'echo nic* "a"*': 'nic* a', 'echo [ab \\[ab]': '[ab [ab]',
+    'echo ["!"1] [a"-"b]': '[!1] a b', 'echo [[:constructor:]]': '[[:constructor:]]', 'X=x; echo "$X""a"': 'xa',
   };
   for (const [command, expected] of Object.entries(cases)) assert.equal(run(S, command), `${expected}\n`, command);
 });
@@ -719,9 +721,11 @@ test('grep a sed čtou vzor jako skutečné, ne jako JavaScript', () => {
     "echo '$TTL 300' | sed 's/$TTL 300/$TTL 60/'": '$TTL 60', "echo '$5' | grep '$5'": '$5', "echo 'port=1 report' | sed 's/\\<port\\>/X/g'": 'X=1 report', "echo 'a  ' | sed 's/ *$/;/g'": 'a;',
     "echo a | sed 's/^/\\t/'": '\ta', "echo 'a*b' | sed 's/a*b/x/'": 'a*x', "echo '*b' | sed 's/*b/x/'": 'x', "echo 'a^b' | grep 'a^b'": 'a^b', "echo 'x]' | sed 's/[]]/;/'": 'x;', "echo aab | sed -E 's/(a)\\1/<&>/'": '<aa>b',
     "echo 'a\\b' | grep -c '[\\]'": '1', "echo 'ab1' | sed 's/[[:digit:]]/x/'": 'abx', "echo 'a+b' | sed 's/a+b/x/'": 'x',
+    "echo abc | sed -E 's/a|ab/x/'": 'xc', "echo abc | grep -oE 'b|bc'": 'bc', "echo aaa | sed 's/a\\{,2\\}/x/'": 'xa', "echo | grep -c '^$'": '1',
   };
   for (const [command, expected] of Object.entries(cases)) assert.equal(run(S, command), `${expected}\n`, command);
   assert.match(run(S, "echo a | sed 's/a/\\U&/'"), /simulátor umí jen nahrazení/);
+  for (const bad of ["sed -i 's/a/\\1/' f", "sed -i 's/\\(a\\)/\\2/' f", "sed -i 's/[[:toString:]]/x/' f", "sed -E -i 's/a+?/x/' f"]) assert.match(run(S, 'echo aa > f', `${bad} && echo proslo`, 'cat f'), /^sed: [^]*\naa\n$/, bad);
 });
 
 test('sed s prázdným vzorem soubor nechá být', () => {
@@ -745,7 +749,7 @@ test('příkaz, který ve skutečnosti selže, selže i tady, takže && nepokra�
 
 test('cat a echo zapíšou přesně to, co skutečné', () => {
   const S = startOf('m1');
-  assert.equal(run(S, 'echo ahoj | wc -c -'), '5 -\n');
+  assert.equal(run(S, 'echo ahoj | wc -c -', 'echo A | cat - -'), '5 -\nA\n');
   run(S, 'echo b > b', 'echo a | cat - b > n', 'echo -n x > x', 'cat x x > dve', 'echo -ne "1\\n2\\n" > e');
   assert.deepEqual(['n', 'dve', 'e'].map((name) => S.hosts.notebook.fs[`/home/dev/${name}`].c), ['a\nb\n', 'xx', '1\n2\n']);
 });
@@ -757,6 +761,8 @@ test('chmod +w nedá zápis všem a chmod -R se do zavřené složky nedostane',
   assert.equal(mode('f'), '644');
   assert.match(run(S, 'chmod -R 600 d'), /Permission denied/);
   assert.deepEqual([mode('d'), mode('d/x')], ['600', '644']);
+  run(S, 'mkdir -p a/b', 'touch a/b/plan', 'chmod 600 a/b/plan', 'chmod -R 666 a');
+  assert.deepEqual([mode('a'), mode('a/b'), mode('a/b/plan')], ['666', '755', '600']);
 });
 
 test('jména vlastností JavaScriptu a /dev/null žádný příkaz neshodí', () => {
@@ -778,17 +784,25 @@ test('git reset --hard vrátí programu spustitelnost, i když se jeho obsah nez
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server', 'chmod -x krypta-server', 'git reset --hard');
   assert.match(run(S, 'ls -l krypta-server'), /^-rwxr-xr-x/);
+  run(S, 'chmod +x VERSION', 'git reset --hard');
+  assert.match(run(S, 'ls -l VERSION'), /^-rw-r--r--/);
+  // Co má v commitu právo ke spuštění, tomu ho reset nechá.
+  run(S, 'echo ls > nasad.sh', 'chmod +x nasad.sh', 'git add nasad.sh', 'git commit -m skript', 'echo pwd > nasad.sh', 'git reset --hard');
+  assert.match(run(S, 'ls -l nasad.sh', 'cat nasad.sh'), /^-rwxr-xr-x[^]*\nls\n$/);
 });
 
 test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server', 'git restore .', 'printf "# tajné\\n*.env\\n/koren\\n!ukazka.env\\n" >> .gitignore', 'mkdir -p x logs', 'touch a.env x/b.env ukazka.env koren x/koren logs/novy', 'git add .');
   assert.equal(run(S, 'git status -s'), 'M  .gitignore\nA  ukazka.env\nA  x/koren\n');
+  run(S, 'git reset --hard', 'printf "**/*.tmp\\n!logs/plan\\n" >> .gitignore', 'mkdir -p a/b', 'touch logs/plan x.tmp a/b/y.tmp', 'git add .');
+  assert.doesNotMatch(run(S, 'git status -s'), /plan|tmp/);
 });
 
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');
+  for (const command of ['git commit -m', 'git log -n', 'git clone https://git.example.com/krypta/server.git x -b']) assert.match(run(S, `${command} && echo proslo`), /^error: option `\w' requires a value\n$/, command);
   assert.match(run(S, 'git remote remove origin; echo $?', 'git commit -am "   "; echo $?', 'cd; git clone -b neni https://git.example.com/krypta/server.git jinam; echo $?', 'ls'), /nic se nezměnilo\n1\n[^]*empty commit message[^]*\n1\n[^]*Remote branch neni not found[^]*\n128\n(?![^]*jinam)/);
 });
 
@@ -880,4 +894,9 @@ test('noční playbook, po kterém hra nejede, není noc bez zásahu', () => {
   assert.equal(zaplata.ok, false);
   assert.match(zaplata.text, /Hra po něm ale nejede na vps-09/);
   assert.ok(report.manual > 0 && !report.patched);
+});
+
+test('ukázkové noci pro zkoušky bytu odpovídají tomu, co hra opravdu hlásí', () => {
+  const saved = JSON.parse(readFileSync(new URL('../godot/hra/zkouska_noci.json', import.meta.url), 'utf8'));
+  assert.deepEqual(saved, JSON.parse(JSON.stringify(noci)), 'spusť znovu: node godot/hra/zkouska_noci.mjs');
 });

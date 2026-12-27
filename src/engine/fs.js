@@ -33,14 +33,36 @@ export function resolve(cwd, path, home = '/', on = null) {
   return `/${out.join('/')}`;
 }
 
-/** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. */
+const CLASSES = { digit: /\d/, alpha: /[a-z]/i, alnum: /[a-z\d]/i, upper: /[A-Z]/, lower: /[a-z]/, space: /\s/ };
+
+/** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. Znak za zpětným lomítkem nic zvláštního neznamená. */
 function charSet(pattern, at) {
-  const match = /^\[([!^]?)(\]?(?:\[:\w+:\]|\\.|[^\]\\])*)\]/s.exec(pattern.slice(at));
-  if (!match) return null;
-  const classes = { digit: /\d/, alpha: /[a-z]/i, alnum: /[a-z\d]/i, upper: /[A-Z]/, lower: /[a-z]/, space: /\s/ };
-  const tests = [...match[2].matchAll(/\[:(\w+):\]|\\?(.)-\\?(.)|\\?(.)/gs)].map(([, name, from, to, one]) => (char) =>
-    (name ? Boolean(classes[name]?.test(char)) : one === undefined ? char >= from && char <= to : char === one));
-  return { fits: (char) => tests.some((test) => test(char)) !== Boolean(match[1]), length: match[0].length };
+  let i = at + 1;
+  const not = pattern[i] === '!' || pattern[i] === '^';
+  if (not) i += 1;
+  const take = () => {
+    if (pattern[i] === '\\') i += 1;
+    i += 1;
+    return pattern[i - 1];
+  };
+  const tests = [];
+  for (let first = true; first || pattern[i] !== ']'; first = false) {
+    const [whole, name] = /^\[:(\w+):\]/.exec(pattern.slice(i)) ?? [];
+    if (whole) {
+      i += whole.length;
+      tests.push((char) => Object.hasOwn(CLASSES, name) && CLASSES[name].test(char));
+      continue;
+    }
+    const from = take();
+    let to = from;
+    if (pattern[i] === '-' && pattern[i + 1] !== ']') {
+      i += 1;
+      to = take();
+    }
+    if (from === undefined || to === undefined) return null;
+    tests.push((char) => char >= from && char <= to);
+  }
+  return { fits: (char) => tests.some((test) => test(char)) !== not, length: i + 1 - at };
 }
 
 /** Vzor rozložený na znaky, kterým musí text odpovídat. Hvězdička je `null`, zpětné lomítko bere další znak doslova. */

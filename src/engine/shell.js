@@ -204,7 +204,7 @@ function expandWord(ctx, parts) {
     const add = (text, quoted) => {
       current ??= { s: '', pattern: '', magic: false };
       current.s += text;
-      current.pattern += quoted ? text.replace(/[*?[\]\\]/g, '\\$&') : text;
+      current.pattern += quoted ? text.replace(/[*?[\]\\!^-]/g, '\\$&') : text;
       current.magic ||= !quoted && /[*?[]/.test(text);
     };
     const push = () => {

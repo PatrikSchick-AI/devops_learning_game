@@ -21,7 +21,7 @@ func _initialize() -> void:
 	noci = JSON.parse_string(FileAccess.get_file_as_string("res://hra/zkouska_noci.json"))
 	for zkouska: Callable in [_obsah_drzi_pohromade, _zacatek, _prvni_hodina, _zanedbani, _nabidka_akci, _jidlo_a_kafe, _pozvolny_cas,
 			_za_penize_vcas, _za_penize_pozde, _za_pizzu, _odmitnuti, _ignorovany_karel, _klepani_a_prace,
-			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_s_rozbitou_zaplatou, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
+			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_s_rozbitou_zaplatou, _kdy_vzbudi_vypadek, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
 			_terminal, _ulozeni, _poskozeny_stav, _bez_jidla_a_penez, _nahodne_hrani, _panely, _delka_hrani]:
 		var pred := chyby
 		zkouska.call()
@@ -446,10 +446,22 @@ func _noc_s_rozbitou_zaplatou() -> void:
 	var v := h.spat(noci.rozbita_zaplata)
 	var spadla: Dictionary = noci.rozbita_zaplata.events.filter(func(u: Dictionary) -> bool: return not u.ok)[0]
 	_over("rozbitá záplata: vzbudí ve chvíli, kdy hru shodila (%s)" % spadla.time, v.vzbuzen and v.kroky[1].cas.lpad(5, "0") == spadla.time)
-	var dva: Array[Dictionary] = [{"time": "22:30"}, {"time": "03:35"}]
-	_over("druhý výpadek probuzení neoddálí", is_equal_approx(fposmod(H.Noc.vzbuzeni(dva, 22 * 60.0), 1440.0), 150.0))
 	_over("rozbitá záplata: ráno je unavenější (%.0f proti %.0f)" % [h.energie, klid.energie], h.energie < klid.energie - 25.0)
 	_over("rozbitá záplata: hlášení o výpadku", h.zpravy[-1].predmet == "Noc s výpadkem" and "nejede" in h.zpravy[-1].text)
+
+
+## Kdy postava vstane k výpadku: hned, jen k večernímu až kolem třetí, a nikdy dřív, než nastal.
+func _kdy_vzbudi_vypadek() -> void:
+	for co: Array in [["22:00", 22.0, ["22:30", "03:35"], 26.5], ["22:00", 22.0, ["22:44"], 26.0 + 44.0 / 60.0], ["22:00", 22.0, ["00:17"], 27.0 + 17.0 / 60.0], ["22:00", 22.0, ["04:10", "02:05"], 26.0 + 5.0 / 60.0],
+			["01:00", 25.0, ["06:22"], 30.0 + 22.0 / 60.0], ["05:54", 29.9, ["12:30"], 36.5], ["01:05", 25.0, ["01:20"], 26.5], ["23:00", 21.5, ["23:10"], 27.0 + 10.0 / 60.0], ["22:00", 26.75, ["00:17"], 28.25]]:
+		var report := {"slept": co[0] + " až", "events": co[2].map(func(kdy: String) -> Dictionary: return {"time": kdy, "ok": false, "outage": true})}
+		var kdy := H.Noc.vzbuzeni(report, co[1] * 60.0) / 60.0
+		_over("servery usnuly %s, byt %.1f, výpadek %s: budí %.2f, má %.2f" % [co[0], co[1], co[2], kdy, co[3]], absf(kdy - co[3]) < 0.01)
+	var h := _nova("odmitnout")
+	_den(h, 2, 1.0)
+	var v := h.spat(noci.rozbita_po_ranu)
+	var spadla: Dictionary = noci.rozbita_po_ranu.events.filter(func(u: Dictionary) -> bool: return not u.ok)[0]
+	_over("výpadek po šesté budí až po šesté (%s)" % v.kroky[1].cas, v.vzbuzen and v.kroky[1].cas.lpad(5, "0") == spadla.time)
 
 
 func _noc_po_pulnoci() -> void:

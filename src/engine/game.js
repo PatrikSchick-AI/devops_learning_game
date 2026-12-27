@@ -392,10 +392,10 @@ const kind = (value) => (Array.isArray(value) ? 'array' : typeof value);
 const sameShape = (model, saved) => kind(saved) === 'object' && saved !== null
   && Object.entries(model).every(([key, value]) => kind(saved[key]) === kind(value) && (saved[key] !== null || value === null));
 
-/** Servery přibývají po řadě a žádný nemizí. Od druhého před nimi stojí balancer, po startu mise 04 jich je deset. */
-function allServers({ hosts, mission, stage }) {
+/** Servery přibývají po řadě a žádný nemizí. Druhý přijde s výběrem v misi 03 a s ním balancer, po startu mise 04 jich je deset. */
+function allServers({ hosts, mission, stage, steps }) {
   const ten = mission === 'boss' || stage === 'free' || (mission === 'm4' && stage !== 'intro');
-  const last = ten ? 10 : Math.max(...Object.keys(hosts).map((name) => Number(/^vps-(\d+)$/.exec(name)?.[1] ?? 1)));
+  const last = ten ? 10 : Math.max(steps['m3.choose'] ? 2 : 1, ...Object.keys(hosts).map((name) => Number(/^vps-(\d+)$/.exec(name)?.[1] ?? 1)));
   const names = Array.from({ length: last }, (_, i) => `vps-${String(i + 1).padStart(2, '0')}`);
   return ['notebook', ...names, ...(last > 1 ? ['lb-01'] : [])].every((name) => hosts[name]);
 }

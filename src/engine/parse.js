@@ -66,7 +66,7 @@ function tokenize(text) {
       i = end + 1;
     } else if (char === '"') {
       i += 1;
-      add('', '"');
+      (parts ??= []).push({ s: '', q: '"' }); // vždycky nový díl, jinak by z "$X""a" vznikla proměnná Xa
       while (i < text.length && text[i] !== '"') {
         if (text[i] === '\\' && '$"\\`'.includes(text[i + 1])) {
           add(text[i + 1], "'");

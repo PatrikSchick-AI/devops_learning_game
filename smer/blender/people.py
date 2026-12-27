@@ -1,6 +1,6 @@
-"""Postavy: hráč v hořčicové mikině u počítače a Karel ve dveřích. Těla a oblečení z MakeHuman (CC0), pózy, vlasy, vousy, čepice a tenisky vlastní.
+"""Postavy: hráč v hořčicové mikině a Karel v čepici s vousy. Těla a oblečení z MakeHuman (CC0), pózy, vlasy, vousy, čepice a tenisky vlastní.
+Pohyblivé postavy pro hru z nich skládá ziva.py.
 
-Zkouška:  blender -b -P people.py -- Karel | hráč
 Portrét:  blender -b -P people.py -- portrét Karel|hráč <obrázek.png> [vzorků] [strana]"""
 import sys, os, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +27,7 @@ def services():
     base = next(m.__name__ for m in addon_utils.modules() if m.__name__.endswith('.mpfb'))
     addon_utils.enable(base)
     get = lambda mod, cls: getattr(import_module(f'{base}.services.{mod}'), cls)
-    return get('humanservice', 'HumanService'), get('targetservice', 'TargetService'), get('humanservice', 'HumanService')
+    return get('humanservice', 'HumanService'), get('targetservice', 'TargetService')
 
 
 def asset(pack, kind, name, ext=None):
@@ -36,7 +36,7 @@ def asset(pack, kind, name, ext=None):
 
 
 def human(name, macro, targets, skin, hair, clothes, brows=('sys', 'eyebrows', 'eyebrow010'), **_):
-    HS, TS, _ = services()
+    HS, TS = services()
     info = TS.get_default_macro_info_dict()
     info.update({k: v for k, v in macro.items() if k != 'race'})
     info['race'] = {'asian': 0.0, 'caucasian': 1.0, 'african': 0.0}
@@ -338,8 +338,8 @@ def knit(name, color):
 
 # ---------------------------------------------------------------- pleť, oči, vlasy
 
-def skin(out, who, rest, look=0.0, nod=0.0, fine=False):
-    """Nechá jen viditelnou kůži, sjednotí povrchy a natočí oči. `look` a `nod` jsou stupně pohledu proti hlavě."""
+def skin(out, who, rest, look=0.0, fine=False):
+    """Nechá jen viditelnou kůži, sjednotí povrchy a natočí oči. `look` jsou stupně pohledu proti hlavě."""
     F = FEATURES[who]; o = out['tělo']
     w = weights(o, ('head', 'neck_01', 'hand_', 'index', 'middle', 'ring', 'pinky', 'thumb')); only(o, [i for i, x in enumerate(w) if x > 0.03])
     o.data.materials[0] = surface(f'{who} kůže', repaint(f'{who} kůže', o, [(asset(*s, ext='.png'), k) for s, k in zip(F['skin'], F['skin_mix'])]), rough=0.5, sss=0.12)
@@ -352,7 +352,7 @@ def skin(out, who, rest, look=0.0, nod=0.0, fine=False):
     e = out['oči']; balls = [i for i in split(e) if len(i) == 276]; only(e, [k for i in balls for k in i])
     root = os.path.join(MH, PACK['sys'], 'eyes', 'materials'); mix = [(os.path.join(root, f'{c}_eye.png'), k) for c, k in F['eyes']]
     e.data.materials[0] = surface(f'{who} oči', made(f'{who} oči', sum(pixels(p) * k for p, k in mix)[..., :3]), rough=0.08)
-    R = rest['delta'].to_3x3(); spin = R @ Matrix.Rotation(math.radians(look), 3, 'Z') @ Matrix.Rotation(math.radians(nod), 3, 'X') @ R.inverted()
+    R = rest['delta'].to_3x3(); spin = R @ Matrix.Rotation(math.radians(look), 3, 'Z') @ R.inverted()
     for isl in split(e):
         vs = [e.data.vertices[k] for k in isl]; c = sum((v.co for v in vs), Vector()) / len(vs)
         back = c - R @ Vector((0, -1, 0)) * 0.001
@@ -434,7 +434,7 @@ def beard_edge(A):
     return edge, y0, y1
 
 
-def shadow(out, who, rest, edge, tone=(0.42, 0.33, 0.27), strength=0.85):
+def shadow(out, rest, edge, tone=(0.42, 0.33, 0.27), strength=0.85):
     """Podbarví kůži pod vousy, aby mezi prameny neprosvítala holá brada."""
     o = out['tělo']; me = o.data; inv = rest['delta'].inverted(); uv = me.uv_layers.active.data; n = 1024; acc = np.zeros((n, n), np.float32)
     val = {v.index: step(-0.002, 0.006, edge(inv @ v.co)) for v in me.vertices if (inv @ v.co).y < rest['klid']['head'].y + 0.03 and v.co.z > rest['kosti']['neck_01'][0].z}; me.calc_loop_triangles()
@@ -639,12 +639,12 @@ def strap(name, path, cover, mat, width=0.045, thick=0.008, lift=0.007, samples=
 def rucksack(rest, coat):
     """Batoh na zádech, z předku jsou vidět hlavně popruhy. Popruhy leží na bundě v její konečné podobě."""
     m = jersey('batoh', '#2b2d31', normal=0.9); dark = jersey('batoh tmavý', '#1c1d20', normal=0.9)
-    D = rest['spine_03']; made_ = []; back = D @ Vector((0, 0.165, 1.27))
+    D = rest['spine_03']; made_ = []
     hit = coat.ray_cast(D @ Vector((0, 0.5, 1.30)), (D.to_3x3() @ Vector((0, -1, 0))).normalized()); y = (D.inverted() @ hit[0]).y if hit[0] else 0.15
-    for size, at, mat, puff in (((0.29, 0.13, 0.43), (0, y + 0.068, 1.265), m, 0.02), ((0.23, 0.06, 0.20), (0, y + 0.15, 1.17), dark, 0.012)):
+    for size, at, mat in (((0.29, 0.13, 0.43), (0, y + 0.068, 1.265), m), ((0.23, 0.06, 0.20), (0, y + 0.15, 1.17), dark)):
         bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1); bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=7, use_grid_fill=True)
         for v in bm.verts:
-            c = v.co * 2; k = (1 - abs(c.x) ** 4) * (1 - abs(c.y) ** 4) * (1 - abs(c.z) ** 4); q = Vector((c.x * math.sqrt(1 - 0.42 * c.y ** 2 - 0.3 * c.z ** 2 + 0.2 * c.y ** 2 * c.z ** 2), c.y * math.sqrt(1 - 0.42 * c.x ** 2 - 0.3 * c.z ** 2 + 0.2 * c.x ** 2 * c.z ** 2), c.z * math.sqrt(1 - 0.3 * c.y ** 2 - 0.3 * c.x ** 2 + 0.2 * c.y ** 2 * c.x ** 2)))
+            c = v.co * 2; q = Vector((c.x * math.sqrt(1 - 0.42 * c.y ** 2 - 0.3 * c.z ** 2 + 0.2 * c.y ** 2 * c.z ** 2), c.y * math.sqrt(1 - 0.42 * c.x ** 2 - 0.3 * c.z ** 2 + 0.2 * c.x ** 2 * c.z ** 2), c.z * math.sqrt(1 - 0.3 * c.y ** 2 - 0.3 * c.x ** 2 + 0.2 * c.y ** 2 * c.x ** 2)))
             v.co = Vector((q.x * size[0], q.y * size[1], q.z * size[2])) / 2 + Vector(at); v.co += noise.noise_vector(v.co * 11) * 0.007
         o = from_bmesh(bm, 'batoh', mat, 'postavy', 'vc', 180); boxuv(o, 0.16); o.data.transform(D); made_.append(o)
     for s in (-1, 1):
@@ -697,16 +697,8 @@ def spawn(who, smile=None):
     return rig, parts, shoes
 
 
-def seat(out, world, who):
-    e = bpy.data.objects.new(who, None); collect('postavy').objects.link(e); e.matrix_world = world
-    for o in out.values():
-        for x in (o if isinstance(o, list) else [o]): x.parent = e; x['who'] = who
-    return e, out
-
-
 def wear_player(out, solid, rest, shoes, hands, fine=False):
     """Mikina s kapucí, džíny, tenisky a vlasy hráče."""
-    A = anatomy(out, solid, rest)
     only(out['džíny'], split(out['džíny'])[0]); src = out['džíny'].data.materials[0]; refine(out['džíny'])
     out['džíny'].data.materials[0] = surface('hráč džíny', repaint('hráč džíny', out['džíny'], [(base_of(src).filepath_from_user(), 1)]), rough=0.85, tint='#8f98a8')
     out['ponožky'] = out.pop('boty'); out['ponožky'].data.materials[0] = jersey('ponožky', '#77797d')
@@ -758,7 +750,7 @@ def wear_karel(out, solid, rest, shoes, hands, fine=False):
     # Vlasy nad lemem čepice zmizí, dole vykukují.
     only(hair, [v.index for v in hair.data.vertices if (inv @ v.co).z < brim(inv @ v.co) + 0.022 and (inv @ v.co).y > A['ear_y'] - 0.012])
     out['kštice'] = mop(hair, rest, 900 if fine else 260, width=0.5 if fine else 0.7, segs=4, keep=lambda p: 1.0 if p.z < brim(p) + 0.004 and p.y > A['ear_y'] + 0.012 else 0.0, length=0.62)
-    shadow(out, 'Karel', rest, beard_edge(A)[0])
+    shadow(out, rest, beard_edge(A)[0])
     out['vousy'] = beard(A, rest, *((6500, ((0.030, 0.016, 0.010), (0.135, 0.070, 0.038)), 0.55, 5) if fine else (2500, ((0.030, 0.016, 0.010), (0.135, 0.070, 0.038)), 0.85)))
     out['sluchátka'] = neckphones(rest, tree(coat, shirt)); out['batoh'] = rucksack(rest, tree(coat))
     bpy.data.objects.remove(solid); bpy.data.objects.remove(shoes)
@@ -806,16 +798,6 @@ def on_keys(S):
     return c + side * 0.085, c - side * 0.085
 
 
-def player(at, heading, keys):
-    """Sedí u stolu. `at` je střed sedáku na zemi, `heading` směr pohledu těla, `keys` místa obou rukou ve světě."""
-    rig, parts, shoes = spawn('hráč')
-    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z')
-    wrists = sit(rig, [v.co.copy() for v in shoes.data.vertices], [world.inverted() @ Vector(k) for k in keys])
-    rest = frames(rig); out, solid = freeze(rig, parts); skin(out, 'hráč', rest, look=-6, nod=-4)
-    wear_player(out, solid, rest, shoes, wrists)
-    return seat(out, world, 'hráč')
-
-
 def carry(rig, last):
     """Krok do dveří: levá ruka nese krabici od pizzy, pravá zdraví. Vrací zápěstí."""
     root = rig.pose.bones['pelvis']; bpy.context.view_layer.update()
@@ -843,27 +825,6 @@ def on_fingers(body, wrist):
     return mid, tilt
 
 
-def karel(at, heading, box_hand=None):
-    """Vchází dveřmi, v levé ruce nese krabici od pizzy, pravou zdraví."""
-    rig, parts, shoes = spawn('Karel'); fit_karel(parts)
-    world = Matrix.Translation((*at, 0)) @ Matrix.Rotation(heading + math.pi, 4, 'Z')
-    wrists = carry(rig, [v.co.copy() for v in shoes.data.vertices]); rest = frames(rig)
-    out, solid = freeze(rig, parts); mid, tilt = on_fingers(out['tělo'], wrists[0])
-    skin(out, 'Karel', rest, look=-15, nod=-2); wear_karel(out, solid, rest, shoes, wrists)
-    e, out = seat(out, world, 'Karel')
-    from things import pizza_box
-    import room
-    pizza_box(room.mats(), mid, tilt, group='postavy', parent=e)
-    return e, out
-
-
-def cast(M):
-    """Obsadí scénu podle scena.json."""
-    import room
-    S = room.S; p, k = S['postavy']['hrac'], S['postavy']['karel']
-    player((p['x'], p['y']), math.radians(p['otoceni']), on_keys(S)); karel((k['x'], k['y']), math.radians(k['otoceni']))
-
-
 # ---------------------------------------------------------------- portréty
 
 def portrait(who, path, samples=256, side=512):
@@ -874,8 +835,7 @@ def portrait(who, path, samples=256, side=512):
     turn(rig, 'spine_02', x=1, z=4 * s); turn(rig, 'neck_01', x=2, y=1.5 * s, z=5 * s); turn(rig, 'head', x=-1, y=3 * s, z=8 * s)
     for k, sx in (('l', 1), ('r', -1)): turn(rig, f'clavicle_{k}', y=sx * 3); reach(rig, (f'upperarm_{k}', f'lowerarm_{k}'), (sx * 0.27, -0.07, 0.97), (sx * 0.6, 0.6, 1.1)); orient(rig, k, (-sx * 0.05, -0.2, -1), (-sx, 0, 0))
     wrists = [rig.pose.bones[f'hand_{k}'].head.copy() for k in 'lr']; rest = frames(rig); out, solid = freeze(rig, parts)
-    skin(out, who, rest, look=9 * s, nod=0, fine=True); (wear_player if who == 'hráč' else wear_karel)(out, solid, rest, shoes, wrists, True)
-    seat(out, Matrix(), who)
+    skin(out, who, rest, look=9 * s, fine=True); (wear_player if who == 'hráč' else wear_karel)(out, solid, rest, shoes, wrists, True)
     eyes = sum((v.co for v in out['oči'].data.vertices), Vector()) / len(out['oči'].data.vertices)
     look = eyes + Vector((0, 0.03, -0.028 if who == 'hráč' else -0.018)); az = math.radians(24 * s)
     data = bpy.data.cameras.new('portrét'); data.lens = 85; data.sensor_width = 36; cam = bpy.data.objects.new('portrét', data); bpy.context.scene.collection.objects.link(cam)
@@ -895,28 +855,5 @@ def portrait(who, path, samples=256, side=512):
     bpy.context.scene.render.image_settings.file_format = 'PNG'; bpy.context.scene.render.image_settings.color_mode = 'RGB'; bpy.context.scene.render.filepath = path; bpy.ops.render.render(write_still=True)
 
 
-def count():
-    """Trojúhelníky podle postav."""
-    tot = {}
-    for o in bpy.data.objects:
-        p = o
-        while p.parent: p = p.parent
-        if o.type == 'MESH' and p.name in FEATURES: d = tot.setdefault(p.name, {}); k = o.name.split('.')[0]; d[k] = d.get(k, 0) + sum(len(f.vertices) - 2 for f in o.data.polygons)
-    for k, d in tot.items(): print(k, sum(d.values()), 'trojúhelníků', d)
-
-
 if __name__ == '__main__':
-    args = sys.argv[sys.argv.index('--') + 1:]; reset()
-    if args[0] == 'portrét':
-        portrait(args[1], args[2], *(int(a) for a in args[3:])); sys.exit()
-    which = args[0]
-    if which == 'hráč':
-        player((0, 0), math.radians(-31), ((0.365, 0.4, 0.795), (0.195, 0.46, 0.795)))
-        import room, things
-        M = room.mats(); things.chair(M, (0, 0), math.radians(-31)); box((1.6, 0.7, 0.03), (0.45, 0.68, 0.74), M['door'])
-    else: karel((0, 0), math.pi)
-    count()
-    box((6, 6, 0.02), (0, 0, -0.01), material('zem', color='#555048'), bevel=0)
-    light('AREA', (2, -3, 3), 220, '#ffe0c0', target=(0, 0, 1.2), size=1.5); light('AREA', (-3, 1, 2), 90, '#a0c8ff', target=(0, 0, 1.2), size=1.5)
-    w = bpy.data.worlds.new('svět'); bpy.context.scene.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs['Color'].default_value = (0.06, 0.07, 0.09, 1)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(DATA, 'blend', which + '.blend'))
+    _, who, path, *rest = sys.argv[sys.argv.index('--') + 1:]; reset(); portrait(who, path, *map(int, rest))

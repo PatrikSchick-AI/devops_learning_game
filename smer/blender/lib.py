@@ -1,5 +1,5 @@
-"""Pomůcky pro stavbu scény: materiály z textur, tělesa se sraženou hranou, dráty, látka."""
-import math, os, random
+"""Pomůcky pro stavbu scény: materiály z textur, tělesa se sraženou hranou, dráty, látka. Na konci popis povrchů pro hru."""
+import math, os, random, re, shutil, unicodedata
 import bpy, bmesh
 from mathutils import Matrix, Vector, Euler, noise
 
@@ -240,7 +240,6 @@ def place(name, at, rot=0, scale=1.0, bake='vc', group='byt', keep=None, drop=No
             if keep and not any(k in o.name for k in keep): continue
             if drop and any(k in o.name for k in drop): continue
             o.data = o.data.copy(); o.data.transform(o.matrix_world); meshes.append(o.data)
-        bm = bmesh.new()
         mats = []
         for me in meshes:
             remap = []
@@ -291,7 +290,7 @@ def _tint(me, tint):
         me.materials[i] = _materials[key]
 
 
-def apply(obj, *mods):
+def apply(obj):
     """Zapeče modifikátory do sítě."""
     dg = bpy.context.evaluated_depsgraph_get()
     me = bpy.data.meshes.new_from_object(obj.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
@@ -352,7 +351,7 @@ def cloth_drop(sheet, colliders, frames=70, quality=8, stiffness=8, mass=0.35, p
     """Spustí látku na překážky a nechá ji ležet."""
     scene = bpy.context.scene
     for c in colliders:
-        m = c.modifiers.new('kolize', 'COLLISION')
+        c.modifiers.new('kolize', 'COLLISION')
         c.collision.thickness_outer = 0.012; c.collision.cloth_friction = 18
     mod = sheet.modifiers.new('latka', 'CLOTH')
     s = mod.settings
@@ -391,3 +390,94 @@ def light(kind, at, power, color, target=None, size=0.1, size_y=None, spot=60, b
     obj.location = at
     if target is not None: look_at(obj, target)
     return obj
+
+
+# ---------------------------------------------------------------- popis povrchů pro hru
+
+def slug(s):
+    return re.sub(r'[^a-z0-9]+', '_', unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode().lower()).strip('_')
+
+
+class Surfaces:
+    """Popis povrchů pro povrchy.json: hra si z něj skládá vlastní materiály. Obrázky zkopíruje do složky textury.
+
+    `res` je cesta k výstupu ve hře, `side` nejdelší strana obrázku (větší se zmenší), `bare` složky, které se do jména obrázku nepíšou."""
+
+    def __init__(self, out, res, side=None, bare=('textures',)):
+        self.dir, self.res, self.side, self.bare, self.used = os.path.join(out, 'textury'), res, side, bare, {}; os.makedirs(self.dir, exist_ok=True)
+
+    def texture(self, img, kind):
+        """Zkopíruje obrázek pod čitelným jménem. Pro každý druh použití zvlášť, protože se jinak komprimuje."""
+        src = bpy.path.abspath(img.filepath_raw or img.filepath); key = (src or img.name, kind)
+        if key in self.used: return self.used[key]
+        folder = os.path.basename(os.path.dirname(src)); stem, ext = os.path.splitext(os.path.basename(src)) if src else (img.name, '.png'); ext = ext.lower()
+        base = slug((folder + '_' if folder not in self.bare else '') + stem)[:60] + '_' + kind; name = base + ext; k = 1
+        while name in self.used.values(): k += 1; name = f'{base}{k}{ext}'
+        dst = os.path.join(self.dir, name)
+        if self.side and max(img.size) > self.side:
+            c = img.copy(); k = self.side / max(c.size); c.scale(round(c.size[0] * k), round(c.size[1] * k)); c.file_format = 'JPEG' if ext == '.jpg' else 'PNG'; c.filepath_raw = dst; c.save(quality=92); bpy.data.images.remove(c)
+        elif img.packed_file: open(dst, 'wb').write(img.packed_file.data)
+        else: shutil.copyfile(src, dst)
+        # Nastavení importu: 3D textury potřebují mipmapy a kompresi pro grafiku, normály svůj formát.
+        open(dst + '.import', 'w').write(f'''[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+
+[deps]
+
+source_file="{self.res}/textury/{name}"
+
+[params]
+
+compress/mode=2
+compress/high_quality={"true" if kind == "barva" else "false"}
+compress/normal_map={1 if kind == "normala" else 2}
+mipmaps/generate=true
+detect_3d/compress_to=0
+''')
+        self.used[key] = name; return name
+
+    def follow(self, sock):
+        """Projde uzly před vstupem a vrátí obrázek, kanál, násobek a použití barvy vrcholů."""
+        d = {}
+        def walk(sock):
+            if not sock.is_linked: return
+            link = sock.links[0]; n, out = link.from_node, link.from_socket.name
+            if n.type == 'TEX_IMAGE': d['img'] = n.image
+            elif n.type == 'VERTEX_COLOR': d['vrcholy'] = True
+            elif n.type == 'SEPARATE_COLOR': d['kanal'] = 'RGB'.index(out[0]); walk(n.inputs[0])
+            elif n.type == 'NORMAL_MAP': d['sila'] = n.inputs['Strength'].default_value; walk(n.inputs['Color'])
+            elif n.type == 'MATH':
+                for i in n.inputs[:2]:
+                    if i.is_linked: walk(i)
+                    elif n.operation == 'MULTIPLY': d['krat'] = d.get('krat', 1) * i.default_value
+            elif n.type == 'MIX' and n.blend_type == 'MULTIPLY':
+                for i in (n.inputs[6], n.inputs[7]):
+                    if i.is_linked: walk(i)
+                    else: d['odstin'] = [a * b for a, b in zip(d.get('odstin', (1, 1, 1)), i.default_value[:3])]
+            else: raise ValueError(f'neznámý uzel {n.type}')
+        walk(sock); return d
+
+    def surface(self, m):
+        I = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs; r = {'nazev': m.name}; d = self.follow(I['Base Color'])
+        if 'img' in d: r['t_barva'] = self.texture(d['img'], 'barva')
+        r['barva'] = [round(x, 4) for x in (d.get('odstin', (1, 1, 1)) if I['Base Color'].is_linked else I['Base Color'].default_value[:3])]
+        if 'vrcholy' in d: r['vrcholy'] = True
+        d = self.follow(I['Normal'])
+        if 'img' in d: r['t_normala'] = self.texture(d['img'], 'normala'); r['sila_normaly'] = round(d.get('sila', 1), 3)
+        for key, name in (('drsnost', 'Roughness'), ('kov', 'Metallic')):
+            d = self.follow(I[name])
+            if 'img' in d: r['t_arm'] = self.texture(d['img'], 'arm'); r[key + '_kanal'] = d['kanal']; r[key] = round(d.get('krat', 1), 4)
+            else: r[key] = round(I[name].default_value, 4)
+        d = self.follow(I['Alpha'])
+        if 'img' in d: r['vyrez'] = True; r['t_alfa'] = self.texture(d['img'], 'barva')
+        elif I['Alpha'].default_value < 1: r['alfa'] = round(I['Alpha'].default_value, 3)
+        power = I['Emission Strength'].default_value
+        if power > 0 and (I['Emission Color'].is_linked or sum(I['Emission Color'].default_value[:3]) > 0):
+            r['svit'] = round(power, 3); d = self.follow(I['Emission Color'])
+            if 'img' in d: r['t_svit'] = self.texture(d['img'], 'barva')
+            r['svit_barva'] = [round(x, 4) for x in ((1, 1, 1) if 'img' in d else I['Emission Color'].default_value[:3])]
+        for key, name in (('lak', 'Coat Weight'), ('chmyri', 'Sheen Weight'), ('pruhlednost', 'Transmission Weight'), ('kuze', 'Subsurface Weight')):
+            if I[name].default_value > 0: r[key] = round(I[name].default_value, 3)
+        return r

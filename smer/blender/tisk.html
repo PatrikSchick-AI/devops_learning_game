@@ -4,6 +4,8 @@
 @font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../../godot/pisma/jetbrains-mono-latin-400-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:400;src:url(../../godot/pisma/jetbrains-mono-latin-ext-400-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../../godot/pisma/jetbrains-mono-latin-700-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}@font-face{font-family:"JetBrains Mono";font-weight:700;src:url(../../godot/pisma/jetbrains-mono-latin-ext-700-normal.woff2);unicode-range:U+0100-02BA,U+1E00-1E9F}@font-face{font-family:Caveat;font-weight:400 700;src:url(../../godot/pisma/caveat.ttf)}
 *{box-sizing:border-box;margin:0}body{background:#222;font-family:"JetBrains Mono",Mono,monospace}
 section{position:relative;overflow:hidden;margin:10px}
+/* Adresa tisk.html#monitor nechá na stránce jen jeden blok v levém horním rohu, aby se dal vyfotit. */
+:root:has(section:target) body{background:none}:root:has(section:target) section{visibility:hidden}section:target{visibility:visible!important;position:fixed;top:0;left:0;margin:0}
 .ed{background:#0d1420;color:#c5d3e6}.k{color:#c792ea}.s{color:#9ee6a4}.n{color:#f5a97f}.c{color:#5b6f88}.f{color:#7cc7ff}.y{color:#ffd479}.g{color:#7ff0c0}.r{color:#ff7a85}
 #monitor{width:1920px;height:1080px;display:grid;grid-template:44px 1fr 32px/290px 1fr 640px;background:#0a101a;color:#c5d3e6;font-size:21px;line-height:31px}
 #monitor header{grid-column:1/4;background:#121b2a;display:flex;align-items:center;gap:26px;padding:0 20px;font-size:17px;color:#8ba0bc}

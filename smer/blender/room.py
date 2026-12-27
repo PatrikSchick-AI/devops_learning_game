@@ -40,7 +40,7 @@ def mats():
     )
 
 
-def grid_wall(name, origin, u, v, nu, nv, mat, holes=(), uv=1.4, wobble=0.004, thick=0.0, bake='lm', offset=(0, 0)):
+def grid_wall(name, origin, u, v, nu, nv, mat, holes=(), uv=1.4, wobble=0.004, bake='lm', offset=(0, 0)):
     """Stěna jako jemná síť, aby se omítka mohla zvlnit. Otvory jsou obdélníky v souřadnicích stěny."""
     origin, u, v = Vector(origin), Vector(u), Vector(v)
     lu, lv = u.length, v.length
@@ -71,7 +71,6 @@ def floor(M):
     bm = bmesh.new()
     uvl = bm.loops.layers.uv.new('UVMap'); col = bm.loops.layers.color.new('Color')
     W, n = 0.072, 6
-    L = W * n
     turn = Matrix.Rotation(math.radians(45), 3, 'Z')
     span = 80
     def plank(a, b, w, d, vertical):
@@ -105,7 +104,7 @@ def floor(M):
             plank(k, k + 1 - 2 * n * m, 1, n, True)
     obj = from_bmesh(bm, 'parkety', M['plank'], 'byt', 'lm', 30)
     obj['plan'] = 'xy'; obj['role'] = 'podlaha'
-    under = box((D1.x - WEST + 0.4, NORTH - SOUTH + 0.4, 0.2), ((D1.x + WEST) / 2, (NORTH + SOUTH) / 2, -0.115), M['dark'], bevel=0, name='pod podlahou', bake='none')
+    box((D1.x - WEST + 0.4, NORTH - SOUTH + 0.4, 0.2), ((D1.x + WEST) / 2, (NORTH + SOUTH) / 2, -0.115), M['dark'], bevel=0, name='pod podlahou', bake='none')
     return obj
 
 
@@ -130,7 +129,7 @@ def shell(M):
     for size, at, rot in (((0.018, NORTH - SOUTH, 0.09), (WEST + 0.009, (NORTH + SOUTH) / 2, 0.045), 0), ((EAST - 2.24, 0.018, 0.09), ((EAST + 2.24) / 2, NORTH - 0.009, 0.045), 0), ((0.018, NORTH - D0.y, 0.09), (EAST - 0.009, (NORTH + D0.y) / 2, 0.045), 0),
                           ((DOOR[0] - 0.09, 0.018, 0.09), on_wall((DOOR[0] - 0.09) / 2, 0.009, 0.045), WALL_ROT), ((length - DOOR[1] - 0.09, 0.018, 0.09), on_wall((length + DOOR[1] + 0.09) / 2, 0.009, 0.045), WALL_ROT)):
         box(size, at, M['trim'], bevel=0.005, name='lišta', bake='lm', rot=rot)
-    flake((WEST + 0.003, 3.35, 1.42), 0.24, math.pi / 2, M); flake((WEST + 0.003, 0.72, 1.3), 0.3, math.pi / 2, M); flake(on_wall(0.2, 0.003, 2.42), 0.26, WALL_ROT, M)
+    flake((WEST + 0.003, 3.35, 1.42), 0.24, math.pi / 2); flake((WEST + 0.003, 0.72, 1.3), 0.3, math.pi / 2); flake(on_wall(0.2, 0.003, 2.42), 0.26, WALL_ROT)
 
 
 def hallway(M):
@@ -160,7 +159,7 @@ def rough_beam(obj):
     return obj
 
 
-def flake(at, size, rot, M):
+def flake(at, size, rot):
     """Místo, kde opadla malba a je vidět starší vrstva."""
     bm = bmesh.new()
     n = 90; seed = rnd.random() * 50

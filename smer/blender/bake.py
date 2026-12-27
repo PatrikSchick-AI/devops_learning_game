@@ -1,5 +1,6 @@
-"""Spočítá světlo do atlasů a vyveze scénu pro Godot.
-Spuštění: blender -b byt.blend -P bake.py -- <složka pro Godot> [vzorků] [strana atlasu] [jen tyhle atlasy, třeba objem]
+"""Spočítá světlo do atlasů. Scénu s připravenými atlasy uloží do .dilna/blend/byt-lm.blend a světlo do .dilna/svetlo, odtud je vyveze export.py.
+Spuštění: blender -b byt.blend -P bake.py -- [vzorků] [strana atlasu] [jen tyhle atlasy, třeba objem]
+Na rychlou zkoušku stačí 4 1024, do menšího atlasu se ostrovy nevejdou.
 
 Světlo se peče ve třech vrstvách (okno, lampy, chodba), aby šlo ve hře zhasínat a střídat den s nocí.
 Postavy v něm nejsou, ve hře chodí. Světlo na nich a na dveřích se čte z objemu (objem.py)."""
@@ -10,10 +11,10 @@ from lib import *
 import room, scene, objem
 
 A = sys.argv[sys.argv.index('--') + 1:]
-OUT, SPP, SIDE = A[0], int(A[1]) if len(A) > 1 else 256, int(A[2]) if len(A) > 2 else 4096
+SPP, SIDE = int(A[0]) if A else 256, int(A[1]) if len(A) > 1 else 4096
 LAYERS = {'okno': ('obloha', 'paprsky'), 'lampy': ('lampička', 'linka', 'stolní lampa', 'monitor', 'světýlka', 'pokoj', 'stojací lampa'), 'chodba': ('chodba',)}
 ATLAS = {'objem': ['objem'], 'a': ['byt'], 'b': ['podlaha', 'židle', 'chodba'], 'c': ['drobnosti']}
-ONLY = A[3:] or list(ATLAS)
+ONLY = A[2:] or list(ATLAS)
 CAM = Vector(room.S['kamera']['poloha']); T0 = time.time()
 log = lambda *a: print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
 
@@ -129,6 +130,7 @@ def islands(o):
 def pack(parts, side, pad=2):
     """Police seřazené podle výšky. Vrací měřítko, při kterém se vše vejde, a umístění."""
     size = np.concatenate([p['size'] for p in parts]); k = 1.0
+    if (side // (2 * pad + 2)) ** 2 < len(size): raise ValueError(f'do atlasu {side} × {side} se {len(size)} ostrovů nevejde')
     while True:
         s = np.ceil(size * k) + 1 + pad * 2; swap = s[:, 1] > s[:, 0]; s2 = np.where(swap[:, None], s[:, ::-1], s)
         order = np.lexsort((-s2[:, 0], -s2[:, 1])); pos = np.zeros_like(s2); x = y = row = 0.0; ok = s2[:, 0].max() <= side
@@ -204,8 +206,6 @@ def save(px, path):
 
 
 def main():
-    os.makedirs(OUT, exist_ok=True)
-    for o in [o for o in bpy.data.objects if root(o).startswith(('hráč', 'Karel'))]: bpy.data.objects.remove(o)
     groups = {}
     src = [o for o in bpy.data.objects if o.type == 'MESH' and len(o.data.polygons)]
     for o in src:

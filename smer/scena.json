@@ -1,7 +1,5 @@
 {
-  "_": "Jediný zdroj pravdy o rozmístění. Metry, x doprava, y k oknu, z nahoru, úhly ve stupních. Čte ho Blender i prohlížeč.",
-  "nazev": "Garsonka v Plzni",
-  "cas": { "den": "Pondělí", "cislo": 1, "hodiny": "19:42", "teplota": 8, "pocasi": "déšť" },
+  "_": "Jediný zdroj pravdy o rozmístění. Metry, x doprava, y k oknu, z nahoru, úhly ve stupních. Čtou ho skripty v Blenderu a nástroje hry (godot/nastroje/prekazky.gd, godot/pohyb/zkouska_pohybu.gd).",
   "mistnost": { "zapad": 0, "sever": 5.0, "vychod": 5.32, "jih": -1.6, "strop": 3.25, "nadezdivka": 1.78, "sikmina": 46,
     "okno": { "x": [2.26, 4.98], "z": [1.0, 2.86], "sloupcu": 5, "rad": 4 },
     "sikma_stena": { "od": [5.32, 3.42], "do": [6.36, 2.06] },
@@ -24,7 +22,6 @@
     "gauc": { "x": 2.98, "y": 0.44, "otoceni": 180 }
   },
   "postavy": {
-    "hrac": { "jmeno": "Patrik", "x": 3.34, "y": 3.58, "otoceni": -31 },
-    "karel": { "jmeno": "Karel", "x": 5.15, "y": 2.32, "otoceni": 116 }
+    "hrac": { "x": 3.34, "y": 3.58, "otoceni": -31 }
   }
 }

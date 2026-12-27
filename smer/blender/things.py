@@ -1,7 +1,6 @@
 """Vybavení bytu. Každá věc má své místo ve scena.json a důvod: málo peněz, velké plány, špatný spánek."""
 from lib import *
-import room
-from room import S, V, WEST, NORTH, EAST, WIN, WALL_ROT, on_wall
+from room import V, WEST, NORTH, EAST, WIN, WALL_ROT, on_wall
 
 HALF = math.pi / 2
 
@@ -24,7 +23,7 @@ def fabric():
     )
 
 
-def glass(M, at, water=False, h=0.12, r=0.032):
+def glass(at, h=0.12, r=0.032):
     g = material('sklenice', color='#e8f2f2', rough=0.05, trans=0.95, ior=1.3)
     lathe([(0, 0), (r * 0.85, 0), (r, h), (r - 0.002, h), (r * 0.82, 0.006), (0, 0.006)], at, g, seg=28, name='sklenice', bake='none')
 
@@ -41,7 +40,7 @@ def mug(at, color, rot=0, coffee=True, scale=1.0, tilt=None):
 
 def book(at, size, rot, spine, flat=False, lean=0.0):
     """Kniha: desky, papír a hřbet s názvem z archu."""
-    w, d, t = size if flat else (size[0], size[1], size[2])
+    w, d, t = size
     cover = material('desky', img='spines.png', rough=0.55)
     paper = material('papír', color='#d8cdb4', rough=0.95)
     bm = bmesh.new(); uvl = bm.loops.layers.uv.new('UVMap')
@@ -63,7 +62,7 @@ def book(at, size, rot, spine, flat=False, lean=0.0):
     return obj
 
 
-def tower(M, at):
+def tower(at):
     x, y, z = at
     shell_ = material('skříň PC', color='#b9b3a2', rough=0.5)
     for size, off in (((0.19, 0.42, 0.006), (0, 0, 0.05)), ((0.19, 0.42, 0.006), (0, 0, 0.44)), ((0.006, 0.42, 0.39), (0.092, 0, 0.245)), ((0.19, 0.006, 0.39), (0, 0.207, 0.245)), ((0.19, 0.02, 0.4), (0, -0.21, 0.245))): box(size, (x + off[0], y + off[1], z + off[2]), shell_, bevel=0.002, name='skříň PC')
@@ -89,8 +88,7 @@ def screen(size, at, euler, img, name, power):
     return o
 
 
-def keyboard(M, at, rot=0.02):
-    x0, y0, z0 = at
+def keyboard(at, rot=0.02):
     grp = bpy.data.objects.new('klávesnice', None); collect('byt').objects.link(grp); grp.location = at; grp.rotation_euler = (0.05, 0, rot)
     parts = [box((0.36, 0.135, 0.016), (0, 0, 0.009), material('klávesnice', color='#1d2125', rough=0.5), bevel=0.005, name='klávesnice'),
              box((0.345, 0.118, 0.001), (0, 0, 0.0176), material('podsvícení', color='#04110d', emit='#5fe8c8', power=2.2), bevel=0, name='podsvícení', bake='none')]
@@ -132,7 +130,7 @@ def chair(M, at, rot):
     return e
 
 
-def backpack(M, F, at):
+def backpack(F, at):
     e = bpy.data.objects.new('batoh', None); collect('byt').objects.link(e); e.location = at; e.rotation_euler = (-0.2, 0.0, 0.35)
     P = [cushion((0.32, 0.17, 0.46), (0, 0, 0.23), F['canvas'], puff=1.1, name='batoh', seed=44), cushion((0.24, 0.08, 0.2), (0, -0.1, 0.14), F['canvas'], puff=1.0, name='kapsa', seed=9), cushion((0.31, 0.19, 0.12), (0, -0.01, 0.43), F['canvas'], puff=1.0, name='víko batohu', seed=21)]
     P.append(tube([(-0.05, 0.05, 0.47), (0, 0.05, 0.53), (0.05, 0.05, 0.47)], 0.008, F['leather'], name='poutko'))
@@ -165,45 +163,16 @@ def couch(M, F, at, rot):
     bpy.data.objects.remove(ground)
 
 
-def plate(M, at):
-    lathe([(0, 0.004), (0.05, 0.004), (0.065, 0.006), (0.098, 0.017), (0.1, 0.019), (0.096, 0.021), (0.064, 0.011), (0, 0.009)], at, material('talíř', color='#d9d5c9', rough=0.25, coat=0.4), name='talíř')
-    x, y, z = at
-    slice_ = label(32, (0.17, 0.17), (x + 0.01, y, z + 0.022), (0, 0, 0.4), name='pizza')
-    bm = bmesh.new(); bm.from_mesh(slice_.data)
-    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0), plane_no=(math.sin(0.4), math.cos(0.4), 0), clear_inner=True); bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0), plane_no=(math.sin(0.4), -math.cos(0.4), 0), clear_inner=True)
-    keep_round(bm, 0.082); bm.to_mesh(slice_.data); bm.free()
-
-
-def keep_round(bm, r, n=28):
-    for i in range(n):
-        a = 2 * math.pi * i / n
-        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(math.cos(a) * r, math.sin(a) * r, 0), plane_no=(math.cos(a), math.sin(a), 0), clear_outer=True)
-
-
-def pizza_box(M, at, rot, open_=False, group='byt', parent=None, size=0.33):
+def pizza_box(at, rot, group='byt', size=0.33):
     card = material('karton', tex='cotton_jersey', tint='#c99c67', normal=0.35, rough=0.9, double=True)
     e = bpy.data.objects.new('krabice od pizzy', None); collect(group).objects.link(e); e.location = at; e.rotation_euler = (0, 0, rot)
     s, h, t = size, 0.038, 0.0022
     P = [box((s, s, t), (0, 0, t / 2), card, bevel=0, uv=0.2, name='krabice', group=group)]
     for sx, sy in ((1, 0), (-1, 0), (0, 1), (0, -1)): P.append(box((t if sx else s, t if sy else s, h), (sx * s / 2, sy * s / 2, h / 2), card, bevel=0, uv=0.2, name='krabice', group=group))
-    lid = bpy.data.objects.new('víko', None); collect(group).objects.link(lid); lid.parent = e; lid.location = (0, s / 2, h); lid.rotation_euler = (math.radians(-108), 0, 0) if open_ else (0, 0, 0)
+    lid = bpy.data.objects.new('víko', None); collect(group).objects.link(lid); lid.parent = e; lid.location = (0, s / 2, h)
     P2 = [box((s, s, t), (0, -s / 2, 0), card, bevel=0, uv=0.2, name='víko', group=group), label(33, (s * 0.94, s * 0.94), (0, -s / 2, t / 2 + 0.0006), (0, 0, 0), name='víko', group=group)]
-    if open_:
-        for sx in (-1, 1): P2.append(box((t, s, 0.03), (sx * s / 2, -s / 2, -0.015), card, bevel=0, uv=0.2, name='víko', group=group))
-        P2.append(box((s, t, 0.03), (0, -s, -0.015), card, bevel=0, uv=0.2, name='víko', group=group))
-        pie = label(32, (0.3, 0.3), (0, 0, 0.014), (0, 0, 0.3), name='pizza', group=group)
-        bm = bmesh.new(); bm.from_mesh(pie.data); keep_round(bm, 0.147)
-        # Tři kousky už někdo snědl.
-        geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
-        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, 0), plane_no=(0, 1, 0)); geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
-        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, 0), plane_no=(1, 0.18, 0))
-        gone = [f for f in bm.faces if f.calc_center_median().y < 0 and f.calc_center_median().dot(Vector((1, 0.18, 0))) > 0]
-        bmesh.ops.delete(bm, geom=gone, context='FACES')
-        bm.to_mesh(pie.data); bm.free(); pie.data.shade_flat(); P.append(pie)
-        so = pie.modifiers.new('t', 'SOLIDIFY'); so.thickness = 0.011; so.offset = -1; apply(pie)
     for o in P: o.parent = e
     for o in P2: o.parent = lid
-    if parent: e.parent = parent
     return e
 
 
@@ -245,13 +214,13 @@ def poster(i, at, rot, k=1.0):
     for dx, dz, r in ((-0.24 * k, 0.365 * k, 0.7), (0.24 * k, 0.365 * k, -0.7), (-0.24 * k, -0.365 * k, -0.6), (0.24 * k, -0.365 * k, 0.8)): box((0.07, 0.0006, 0.022), (at[0] + dx * c + s * 0.002, at[1] + dx * s - c * 0.002, at[2] + dz), tape, bevel=0, name='páska', euler=(0, r, rot))
 
 
-def pot(M, at, model, part, scale, size=1.0, rot=0.0, tint=None):
+def pot(at, model, part, scale, size=1.0, rot=0.0, tint=None):
     place('planter_pot_clay', at, scale=size, rot=rot)
     cyl(0.1 * size, 0.01, (at[0], at[1] + 0.0, at[2] + 0.185 * size), material('hlína', tex='dirty_carpet', tint='#5a4632'), name='hlína', bevel=0)
     place(model, (at[0], at[1], at[2] + 0.185 * size), scale=scale, keep=(part,), center=True, rot=rot, tint=tint)
 
 
-def sneaker(M, F, at, rot, tip=0.0):
+def sneaker(M, at, rot, tip=0.0):
     e = bpy.data.objects.new('teniska', None); collect('byt').objects.link(e); e.location = at; e.rotation_euler = (tip, 0, rot)
     sole = material('podrážka', color='#d9d2c0', rough=0.7); up = material('teniska', tex='denim_fabric', tint='#b0543a')
     bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=18, radius=1)
@@ -291,7 +260,7 @@ def bed(M, F):
     base = (nx - 0.04, ny + 0.08, z)
     lathe([(0, 0), (0.075, 0), (0.078, 0.012), (0.03, 0.03), (0.018, 0.06), (0.022, 0.16), (0.012, 0.18), (0.01, 0.3)], base, M['brass'], name='lampička')
     dome = lathe([(0.168, 0.2), (0.172, 0.215), (0.16, 0.29), (0.125, 0.35), (0.07, 0.385), (0.02, 0.395), (0.018, 0.39), (0.068, 0.378), (0.12, 0.343), (0.154, 0.287), (0.164, 0.213)], base, material('stínítko', color='#ffe2b0', emit='#ffb05a', power=4.5, double=True), name='stínítko', bake='none'); dome['role'] = 'svítí'
-    place('alarm_clock_01', (nx + 0.13, ny - 0.12, z), rot=1.1, scale=0.8); glass(M, (nx + 0.16, ny + 0.12, z), water=True)
+    place('alarm_clock_01', (nx + 0.13, ny - 0.12, z), rot=1.1, scale=0.8); glass((nx + 0.16, ny + 0.12, z))
     for i in range(3): book((nx - 0.1, ny - 0.13, z + 0.002 + i * 0.033), (0.14, 0.2, 0.031), 0.2 - i * 0.24, i * 7 + 2, flat=True)
     # Plakáty nad postelí a světýlka pod pozednicí.
     for i, y, k_ in ((42, 1.32, 0.86), (40, 2.0, 0.86), (44, 2.66, 0.86)): poster(i, (WEST + 0.012, y, 1.36), HALF, k_)
@@ -334,17 +303,17 @@ def workstation(M, F):
     P.append(screen((0.706, 0.397), (0, 0.0022, 0.3435), tilt, 'monitor.png', 'obrazovka', 4.0))
     for i, dx, dz, r in ((0, -0.31, 0.115, 0.05), (4, -0.235, 0.108, -0.08)): P.append(label(i, (0.066, 0.066), (dx, -0.006, dz), (HALF - 0.06, 0, r), curl=0.012))
     for o in P: o.parent = e
-    lap = place('classic_laptop', (cx - 0.83, cy + 0.06, top), rot=0.32, scale=0.62)
+    place('classic_laptop', (cx - 0.83, cy + 0.06, top), rot=0.32, scale=0.62)
     for k in range(3): book((cx - 1.0 + rnd.gauss(0, 0.01), cy - 0.24, top + 0.002 + k * 0.03), (0.15, 0.21, 0.028), 0.5 - k * 0.2, k * 6 + 3, flat=True)
-    keyboard(M, (kx, ky, top + 0.004), kr)
+    keyboard((kx, ky, top + 0.004), kr)
     R = Matrix.Rotation(kr, 3, 'Z')
     at = lambda dx, dy, dz=0.0: Vector((kx, ky, top + dz)) + R @ Vector((dx, dy, 0))
     mouse = lathe([(0, 0), (0.03, 0), (0.0335, 0.008), (0.031, 0.022), (0.02, 0.032), (0, 0.036)], at(0.3, 0.0, 0.004), M['black'], seg=28, name='myš'); mouse.scale = (0.95, 1.75, 1); mouse.rotation_euler = (0, 0, kr)
     cable(at(0.3, 0.055, 0.018), (mx + 0.1, my + 0.1, top + 0.01), M['black'], sag=0, r=0.0022, floor=top + 0.006, wobble=0.03); cable(at(-0.1, 0.07, 0.012), (mx - 0.1, my + 0.1, top + 0.01), M['black'], sag=0, r=0.0026, floor=top + 0.006, wobble=0.03)
     mug((mx + 0.12, my - 0.36, top), '#e2ddd0', rot=-0.5, scale=1.15)
     headphones(M, (cx + 0.66, cy - 0.12, top + 0.018), -0.5)
-    lamp = place('desk_lamp_arm_01', (cx + w / 2 - 0.16, cy + 0.2, top), rot=2.35, scale=0.98)
-    notebook = quad((0.3, 0.212), (cx + 0.42, cy - 0.27, top + 0.012), -0.16, 'sesit.png', 'sešit'); box((0.3, 0.212, 0.01), (cx + 0.42, cy - 0.27, top + 0.0055), material('papír', color='#d8cdb4', rough=0.95), rot=-0.16, bevel=0.002, name='sešit')
+    place('desk_lamp_arm_01', (cx + w / 2 - 0.16, cy + 0.2, top), rot=2.35, scale=0.98)
+    quad((0.3, 0.212), (cx + 0.42, cy - 0.27, top + 0.012), -0.16, 'sesit.png', 'sešit'); box((0.3, 0.212, 0.01), (cx + 0.42, cy - 0.27, top + 0.0055), material('papír', color='#d8cdb4', rough=0.95), rot=-0.16, bevel=0.002, name='sešit')
     cyl(0.0042, 0.14, (cx + 0.46, cy - 0.28, top + 0.0175), material('tužka', color='#d9a21b', rough=0.4), euler=(HALF, 0, 0.9), seg=8, bevel=0, name='tužka')
     # Kelímek s tužkami, telefon, disky, rozbočovač.
     px, py = mx + 0.47, my + 0.0
@@ -365,20 +334,20 @@ def workstation(M, F):
     for k in range(13):
         cable((cx - 0.4 + k * 0.1, cy + 0.33, top - 0.05), (cx + 0.36 + (k % 6) * 0.055, cy + 0.17, 0.05), [M['black'], M['black'], material('síťový kabel', color='#d9b13a'), material('bílý kabel', color='#b9b6ad', rough=0.5)][k % 4], sag=rnd.uniform(0.08, 0.24), r=rnd.uniform(0.0026, 0.0045), wobble=0.09)
     cable((cx + 0.66, cy + 0.17, 0.03), (EAST - 0.05, NORTH - 0.2, 0.28), M['black'], sag=0.2, r=0.004, wobble=0.12)
-    tower(M, (cx + 0.12, cy + 0.08, 0))
+    tower((cx + 0.12, cy + 0.08, 0))
     place('wooden_crate_01', (cx - 0.83, cy + 0.02, 0), rot=0.1, scale=(0.78, 0.9, 1.0), drop=('lid',), tint='#8a6a4c')
     for k in range(4): book((cx - 0.83, cy - 0.02, 0.29 + k * 0.034), (0.16, 0.23, 0.032), rnd.gauss(0, 0.25), k * 9 + 4, flat=True)
     # Parapet: knihy, květiny.
     x = WIN[0] + 0.03
     for k in range(11):
         t = rnd.uniform(0.022, 0.046); book((x, NORTH - 0.17, WIN[2]), (t, 0.15, rnd.uniform(0.2, 0.27)), rnd.gauss(0, 0.02), k * 5 + 2, lean=-0.17 if k == 10 else 0); x += t + 0.002
-    pot(M, (3.0, NORTH - 0.13, WIN[2]), 'anthurium_botany_01', '01_b', 0.62, 0.8, 0.6); place('potted_plant_04', (3.42, NORTH - 0.08, WIN[2]), rot=2.7, scale=0.95, tint='#8a7a4a'); place('potted_plant_04', (4.72, NORTH - 0.08, WIN[2]), rot=0.7, scale=1.0)
+    pot((3.0, NORTH - 0.13, WIN[2]), 'anthurium_botany_01', '01_b', 0.62, 0.8, 0.6); place('potted_plant_04', (3.42, NORTH - 0.08, WIN[2]), rot=2.7, scale=0.95, tint='#8a7a4a'); place('potted_plant_04', (4.72, NORTH - 0.08, WIN[2]), rot=0.7, scale=1.0)
     chair(M, spot('zidle')[:2], spot('zidle')[2])
-    backpack(M, F, (2.44, 3.5, 0))
-    sneaker(M, F, (4.42, 3.5, 0), 0.5); sneaker(M, F, (4.56, 3.46, 0), 0.2)
+    backpack(F, (2.44, 3.5, 0))
+    sneaker(M, (4.42, 3.5, 0), 0.5); sneaker(M, (4.56, 3.46, 0), 0.2)
 
 
-def table(M, F):
+def table():
     """Konferenční stolek se spodní policí plnou desek a knih."""
     x, y, r = spot('stolek')
     e = bpy.data.objects.new('stolek', None); collect('byt').objects.link(e); e.location = (x, y, 0.012); e.rotation_euler = (0, 0, r)
@@ -387,7 +356,6 @@ def table(M, F):
     P.append(box((L - 0.08, W - 0.06, 0.024), (0, 0, 0.1), wood, bevel=0.004, uv=1.2, name='police stolku', bake='lm'))
     for sx in (-1, 1):
         for sy in (-1, 1): P.append(box((0.055, 0.055, h - 0.036), (sx * (L / 2 - 0.04), sy * (W / 2 - 0.04), (h - 0.036) / 2), wood, bevel=0.005, uv=1.2, name='noha stolku', bake='lm'))
-    n = len(P)
     # Předměty na desce. Souřadnice jsou vůči stolku.
     P += [lathe([(0, 0), (0.05, 0), (0.09, 0.02), (0.13, 0.075), (0.135, 0.085), (0.128, 0.084), (0.085, 0.028), (0, 0.012)], (0.02, 0.14, h), material('miska', tex='oak_wood_planks', tint='#d8a468'), name='miska')]
     chip = material('brambůrek', color='#e0a83e', rough=0.7, double=True)
@@ -426,7 +394,7 @@ def living(M, F):
         for k in range(96):
             y = (k / 95 - 0.5) * ly
             t = tube([(sx * lx / 2, y, 0.012), (sx * (lx / 2 + 0.03), y + rnd.gauss(0, 0.004), 0.008), (sx * (lx / 2 + 0.06), y + rnd.gauss(0, 0.012), 0.004)], 0.0026, fringe, seg=4, res=2, name='třáseň'); t.parent = rug
-    couch(M, F, spot('gauc')[:2], spot('gauc')[2]); table(M, F)
+    couch(M, F, spot('gauc')[:2], spot('gauc')[2]); table()
 
 
 def kitchen(M, F):
@@ -478,7 +446,7 @@ def kitchen(M, F):
     place('jug_01', (1.48, NORTH - 0.11, sh + 0.374), rot=2.3, scale=0.8); place('wine_bottles_01', (1.92, NORTH - 0.11, sh + 0.374), rot=HALF, scale=0.8, keep=('burgundy',), center=True)
     lx, ly, _ = spot('lednice'); fridge(M, (lx, ly, 0))
     for x, k in ((lx - 0.18, 0), (lx - 0.06, 1), (lx + 0.05, 2)): lathe([(0, 0), (0.035, 0), (0.037, 0.01), (0.037, 0.15), (0.013, 0.2), (0.012, 0.27), (0.015, 0.272), (0.015, 0.28), (0, 0.28)], (x, ly - 0.02 + 0.04 * k, 1.47), material(f'láhev {k}', color=('#2a3b1c', '#4a2412', '#1d2a2e')[k], rough=0.1, coat=0.5), seg=28, name='láhev')
-    pot(M, (lx + 0.17, ly + 0.02, 1.47), 'calathea_orbifolia_01', '01_a', 0.5, 0.7, 1.1)
+    pot((lx + 0.17, ly + 0.02, 1.47), 'calathea_orbifolia_01', '01_a', 0.5, 0.7, 1.1)
 
 
 def rack(M, F):
@@ -498,7 +466,7 @@ def rack(M, F):
     label(20, (0.34, 0.46), (EAST - 0.012, 4.22, 1.72), (HALF, 0, -HALF), name='mapa')
 
 
-def carton(at, size, rot, i=None, open_=False, seed=0):
+def carton(at, size, rot, i=None, open_=False):
     """Kartonová krabice s klopami, páskou a nápisem fixou."""
     card = material('karton', tex='cotton_jersey', tint='#a87c4e', normal=0.3, rough=0.92, double=True); tape = material('hnědá páska', color='#8a6238', rough=0.35, coat=0.3)
     e = bpy.data.objects.new('krabice', None); collect('byt').objects.link(e); e.location = at; e.rotation_euler = (0, 0, rot)
@@ -526,7 +494,7 @@ def moving(M, F):
     crumple(cushion((0.46, 0.36, 0.09), (1.28, 3.42, 0.04), F['rust'], rot=0.7, puff=0.8, name='tričko', seed=31), 0.04, 7, 5)
 
 
-def ivy(M, anchor, strands, length, spread, seed, leaf=0.066, along=None):
+def ivy(anchor, strands, length, spread, seed, leaf=0.066, along=None):
     """Převislá rostlina: tenké šlahouny a na nich listy."""
     r = random.Random(seed)
     stem = material('šlahoun', color='#3f4a22', rough=0.8); green = material('list břečťanu', vcol=True, rough=0.42, double=True, coat=0.15)
@@ -557,16 +525,16 @@ def ivy(M, anchor, strands, length, spread, seed, leaf=0.066, along=None):
     return o
 
 
-def plants(M):
+def plants():
     y = NORTH - 0.2
-    ivy(M, (WIN[0] - 0.02, y, 2.72), 20, 1.6, 0.34, 4); ivy(M, (WIN[0] + 0.3, y, 2.92), 16, 0.8, 0.5, 9); ivy(M, (WIN[1] + 0.05, y, 2.85), 24, 1.9, 0.36, 21); ivy(M, (WIN[1] - 0.35, y, 2.95), 14, 0.7, 0.5, 5)
-    ivy(M, (0.98, NORTH - 0.42, 1.72), 16, 0.95, 0.26, 33); ivy(M, (V['regal']['x'] - 0.42, V['regal']['y'] + 0.05, 0.62), 8, 0.5, 0.2, 17, leaf=0.045)
+    ivy((WIN[0] - 0.02, y, 2.72), 20, 1.6, 0.34, 4); ivy((WIN[0] + 0.3, y, 2.92), 16, 0.8, 0.5, 9); ivy((WIN[1] + 0.05, y, 2.85), 24, 1.9, 0.36, 21); ivy((WIN[1] - 0.35, y, 2.95), 14, 0.7, 0.5, 5)
+    ivy((0.98, NORTH - 0.42, 1.72), 16, 0.95, 0.26, 33); ivy((V['regal']['x'] - 0.42, V['regal']['y'] + 0.05, 0.62), 8, 0.5, 0.2, 17, leaf=0.045)
     # Popředí: velká květina vedle gauče a převislá na stolku u postele.
-    place('wooden_stool_01', (1.7, 0.3, 0), rot=0.3, scale=0.95); pot(M, (1.7, 0.3, 0.44), 'anthurium_botany_01', '05_e', 0.72, 1.0, 0.8)
-    place('painted_wooden_nightstand', (0.72, 0.62, 0), rot=0.1, scale=(0.95, 0.95, 0.95), tint='#6f5a42'); pot(M, (0.66, 0.66, 0.585), 'calathea_orbifolia_01', '01_c', 0.6, 1.0, 0.8); ivy(M, (0.8, 0.52, 0.86), 16, 0.6, 0.3, 40, leaf=0.06)
+    place('wooden_stool_01', (1.7, 0.3, 0), rot=0.3, scale=0.95); pot((1.7, 0.3, 0.44), 'anthurium_botany_01', '05_e', 0.72, 1.0, 0.8)
+    place('painted_wooden_nightstand', (0.72, 0.62, 0), rot=0.1, scale=(0.95, 0.95, 0.95), tint='#6f5a42'); pot((0.66, 0.66, 0.585), 'calathea_orbifolia_01', '01_c', 0.6, 1.0, 0.8); ivy((0.8, 0.52, 0.86), 16, 0.6, 0.3, 40, leaf=0.06)
 
 
-def fairy(M):
+def fairy():
     """Světýlka natažená podél pozednice nad postelí a po trámech."""
     wire = material('drát světýlek', color='#1d2a1e', rough=0.6); bulb = material('světýlka', color='#3a2410', emit='#ffc06a', power=30)
     path = [(0.2, 0.6, 1.66)] + [(0.2 + 0.05 * (k % 2), 0.95 + k * 0.42, 1.7 if k % 2 else 1.56) for k in range(7)] + [(0.34, 3.9, 1.84), (0.72, 4.3, 2.3), (0.95, NORTH - 0.22, 2.46)]
@@ -588,5 +556,5 @@ def fairy(M):
 def build(M):
     F = fabric()
     for step in (bed, workstation, living, kitchen, rack, moving): step(M, F); print(' ', step.__name__, flush=True)
-    plants(M); fairy(M)
+    plants(); fairy()
     return F

@@ -1,8 +1,8 @@
-"""Postaví scénu a uloží ji. Spuštění: blender -b -P scene.py -- <výstup.blend> [pokoj|postavy]"""
+"""Postaví scénu a uloží ji. Spuštění: blender -b -P scene.py -- <výstup.blend>"""
 import sys, os, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
-import room, things, people
+import room, things
 
 
 def lights():
@@ -29,7 +29,7 @@ def lights():
 
 
 def ceiling():
-    """Strop drží světlo uvnitř. Kamera ho nevidí a do prohlížeče se nevyváží."""
+    """Strop drží světlo uvnitř. Kamera ho nevidí a do hry se nevyváží."""
     R = room
     o = box((R.D1.x - R.WEST - R.RUN + 0.3, R.NORTH - R.SOUTH + 0.2, 0.04), ((R.D1.x + R.WEST + R.RUN + 0.2) / 2, (R.NORTH + R.SOUTH) / 2, R.TOP + 0.33), material('strop', color='#b8ac98', rough=0.9), bevel=0, name='strop', bake='none')
     o['role'] = 'pomocné'; o.visible_camera = False
@@ -63,17 +63,10 @@ def setup(samples=64, size=(1280, 720)):
 
 
 if __name__ == '__main__':
-    # Pokoj a postavy jdou stavět zvlášť: látky v pokoji se počítají minuty a při ladění postav se nemění.
-    A = sys.argv[sys.argv.index('--') + 1:]; out = A[0]; part = A[1] if len(A) > 1 else 'vše'; shell = out.replace('.blend', '-pokoj.blend')
-    t = time.time(); M = {}
-    if part in ('vše', 'pokoj'):
-        reset(); setup()
-        M = room.build(); print('byt', round(time.time() - t, 1), flush=True)
-        things.build(M); print('věci', round(time.time() - t, 1), flush=True)
-        bpy.ops.wm.save_as_mainfile(filepath=shell, compress=False)
-    else: bpy.ops.wm.open_mainfile(filepath=shell)
-    if part in ('vše', 'postavy'):
-        setup(); people.cast(M); print('postavy', round(time.time() - t, 1), flush=True)
-        ceiling(); lights(); camera()
-        bpy.ops.wm.save_as_mainfile(filepath=out, compress=False)
+    out = sys.argv[sys.argv.index('--') + 1]; t = time.time(); os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    reset(); setup()
+    M = room.build(); print('byt', round(time.time() - t, 1), flush=True)
+    things.build(M); print('věci', round(time.time() - t, 1), flush=True)
+    ceiling(); lights(); camera()
+    bpy.ops.wm.save_as_mainfile(filepath=out, compress=False)
     print('hotovo', len(bpy.data.objects), 'objektů', sum(len(o.data.polygons) for o in bpy.data.objects if o.type == 'MESH'), 'ploch', round(time.time() - t, 1))

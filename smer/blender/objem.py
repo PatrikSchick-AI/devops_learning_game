@@ -8,7 +8,6 @@ proto zvlášť jako jedno číslo v průhlednosti prvního činitele vrstvy okn
 Výsledek objem.exr je 3D textura v osách hry, poskládaná takhle: vodorovně x krát devět činitelů,
 svisle z krát tři vrstvy (okno, lampy, chodba), do hloubky y krát dvě strany zdi (byt, chodba).
 Zeď do chodby je tenčí než krok mřížky. Každá strana má proto celou mřížku pro sebe a body za zdí v ní doplní sousedé před zdí."""
-import json
 import numpy as np
 from lib import *
 import room
@@ -68,7 +67,7 @@ def teliska(strana):
 
 def volno():
     """Které body patří bytu a které chodbě. Body uvnitř věcí nepatří nikomu, protože z nich je vidět hlavně rub ploch."""
-    P = body(); x, y, z = P[..., 0], P[..., 1], P[..., 2]
+    P = body(); x, z = P[..., 0], P[..., 2]
     n = (P - np.array(room.D0)) @ np.array(room.DN); u = (P - np.array(room.D0)) @ np.array(room.DU); delka = (room.D1 - room.D0).length
     byt = ((n > 0) | (x < room.D0.x)) & (x < room.D1.x) & (z < room.KNEE + x * math.tan(room.SLOPE) - 0.03)
     chodba = (n < 0) & (x > room.D0.x) & (n > -1.7) & (u > -0.9) & (u < delka + 1.1) & (z < 2.9)

@@ -2,8 +2,7 @@
 
 Póza je slovník: 'pelvis' má místo a natočení v prostoru postavy, ostatní kosti natočení proti nadřazené kosti. Pracuje se v osách Blenderu, postava kouká na -Y.
 Kost Root nese místo, kde postava stojí, sedí nebo leží: na začátku pohybu je v nule, takže sedání začíná tam, kde postava zrovna je."""
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os
 from mathutils import Quaternion
 from people import *
 
@@ -118,7 +117,7 @@ def load(name):
     bpy.data.actions.remove(act); return dict(frames=fr, rest=rest, time=(len(fr) - 1) / sc.render.fps)
 
 
-def aims(at, side_of=lambda b: b[-1]):
+def aims(at):
     """Osy kostí klidové pózy podle kloubů: směr kosti a směr, kam se kloub ohýbá. Podle nich se vyrovná rozdíl mezi klidovými pózami."""
     out = {}
     for s, sx in (('l', 1), ('r', -1)):
@@ -422,7 +421,7 @@ def waving(b, box=None):
 TORSO = ('spine', 'neck', 'head', 'clavicle', 'upperarm', 'lowerarm', 'hand', *FINGERS)
 
 
-def talking(b, base, src, name, phone):
+def talking(b, base, src, phone):
     """Mluví: ruce z převzatého pohybu, trup a hlava zčásti (předloha se dost hrbí), nohy a pánev z našeho postoje. S telefonem drží pravou ruku u ucha."""
     def pose(t):
         p = src.pose(t / src.time)[0]; b.put({k: (v.slerp(p[k], 0.35 if k.startswith('spine') else 0.6 if k.startswith(('neck', 'head')) else 1) if k.startswith(TORSO) else v) for k, v in base(t).items()})
@@ -482,7 +481,7 @@ def moves(rig, who, speed):
     add('ji', gesture(b, 5.6, between(*bites, (5.6, REST)), nod=curve(*nods, (5.6, 0))))
     for name, clip, phone in (('mluvi', 'idle-talking', False), ('telefon', 'idle-talkingphone', True)):
         src = Moves(b, clip); T = round(src.time * FPS) / FPS; src.time = T; cycles = max(1, round(T / 7)); hold = lambda t: (stand(b, t, T / cycles, arms=''), b.pose())[1]
-        add(name, loop(b, T, talking(b, hold, src, name, phone)))
+        add(name, loop(b, T, talking(b, hold, src, phone)))
     return out
 
 
@@ -508,7 +507,3 @@ def bake(rig, all_):
         for bone, ms in (('Root', roots), ('pelvis', pelvis)): write(bone, 'location', [x.to_translation() for x in ms]); spin(bone, [x.to_quaternion() for x in ms])
         for bone in frames[0]:
             if bone != 'pelvis': spin(bone, [p[bone].copy() for p in frames])
-
-
-if __name__ == '__main__':
-    rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE'); bake(rig, moves(rig, rig.name, 1.1)); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(DATA, 'blend', f'pohyb-{rig.name}.blend'))

@@ -4,7 +4,7 @@ Spuštění: blender -b -P ziva.py -- <složka podklady/postavy> [hrac] [karel]
 Ladění pohybů bez nové stavby těl: přidat na konec slovo „pohyby“ (těla se vezmou z .dilna/blend/ziva-*.blend).
 
 Oblečení se skládá do záhybů ve volném postoji, který se pak přesně vrátí do klidové pózy kostry. V tom postoji proto vypadá stejně jako v Blenderu."""
-import sys, os, json, gzip, re, shutil, unicodedata
+import sys, os, json, gzip
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mathutils.interpolate import poly_3d_calc
 from mathutils.bvhtree import BVHTree
@@ -13,10 +13,6 @@ from people import *
 WHO = {'hrac': 'hráč', 'karel': 'Karel'}
 SIDE = 2048                       # nejdelší strana textury
 SPEED = 1.1                       # m/s, stejná hodnota je v godot/postavy/postava.gd
-
-
-def slug(s):
-    return re.sub(r'[^a-z0-9]+', '_', unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode().lower()).strip('_')
 
 
 # ---------------------------------------------------------------- váhy
@@ -73,9 +69,9 @@ def relax(rig):
         reach(rig, (f'upperarm_{side}', f'lowerarm_{side}'), s + Vector((sx * 0.17, -0.075, -0.46)), s + Vector((sx * 0.6, 0.8, -0.3))); orient(rig, side, (-sx * 0.10, -0.22, -1), (-sx, 0.15, 0)); curl(rig, side, (10, 13, 15, 17), thumb=(2, 6))
 
 
-def face(name, body):
+def face(name):
     """Posuny bodů obličeje z cílového tvaru MakeHuman, v metrech a osách Blenderu."""
-    _, TS, _ = services(); d = {}
+    TS = services()[1]; d = {}
     for t in name:
         for line in gzip.open(TS.target_full_path(t), 'rt'):
             if line.strip() and not line.startswith('#'): i, x, y, z = line.split(); d[int(i)] = d.get(int(i), Vector()) + Vector((float(x), -float(z), float(y))) * 0.1
@@ -94,7 +90,7 @@ def build(who):
     name = WHO[who]; rig, parts, shoes = spawn(name)
     if who == 'karel': fit_karel(parts)
     body = parts['tělo']; n = body.data.attributes.new('puvod', 'INT', 'POINT'); n.data.foreach_set('value', range(len(body.data.vertices)))
-    shapes = {k: face(v, body) for k, v in SHAPES.items()}
+    shapes = {k: face(v) for k, v in SHAPES.items()}
     relax(rig); wrists = [rig.pose.bones[f'hand_{s}'].head.copy() for s in 'lr']; rest = frames(rig)
     live = rig.copy(); live.data = rig.data.copy(); collect('postavy').objects.link(live); live.name = live.data.name = who
     for pb in live.pose.bones: pb.matrix_basis = Matrix()
@@ -184,11 +180,10 @@ def held(name, objs, rig, bone):
 def pizza(rig):
     """Krabice od pizzy na prstech levé ruky, posazená v póze ze schváleného obrázku."""
     from things import pizza_box
-    import room
     wrists = carry(rig, [v.co.copy() for v in shoe_points(rig)]); telo = next(o for o in rig.children if o.name == 'telo')
     body = bpy.data.objects.new('t', bpy.data.meshes.new_from_object(telo.evaluated_get(bpy.context.evaluated_depsgraph_get()))); bpy.context.collection.objects.link(body)
     if not body.vertex_groups: [body.vertex_groups.new(name=g.name) for g in telo.vertex_groups]
-    mid, tilt = on_fingers(body, wrists[0]); bpy.data.objects.remove(body); e = pizza_box(room.mats(), mid, tilt, group='postavy'); bpy.context.view_layer.update()
+    mid, tilt = on_fingers(body, wrists[0]); bpy.data.objects.remove(body); e = pizza_box(mid, tilt, group='postavy'); bpy.context.view_layer.update()
     held('pizza', [o for o in e.children_recursive if o.type == 'MESH'], rig, 'hand_l')
     for o in [e, *e.children_recursive]: bpy.data.objects.remove(o)
     for pb in rig.pose.bones: pb.matrix_basis = Matrix()
@@ -234,76 +229,10 @@ def assemble(who):
 
 # ---------------------------------------------------------------- povrchy a vývoz
 
-class Surfaces:
-    """Popis povrchů ve stejném tvaru jako export.py; textury se zmenší na nejvýš SIDE bodů."""
-
-    def __init__(self, out): self.dir = os.path.join(out, 'textury'); self.out, self.used, self.names = out, {}, {}; os.makedirs(self.dir, exist_ok=True)
-
-    def texture(self, img, kind):
-        src = bpy.path.abspath(img.filepath_raw or img.filepath); key = (src or img.name, kind)
-        if key in self.used: return self.used[key]
-        folder = os.path.basename(os.path.dirname(src)); stem = os.path.splitext(os.path.basename(src))[0] if src else img.name; jpg = src.lower().endswith('.jpg')
-        name = slug((folder + ' ' if src and folder != 'textures' else '') + stem)[:60] + f'_{kind}' + ('.jpg' if jpg else '.png'); dst = os.path.join(self.dir, name)
-        if max(img.size) > SIDE:
-            c = img.copy(); k = SIDE / max(c.size); c.scale(round(c.size[0] * k), round(c.size[1] * k)); c.file_format = 'JPEG' if jpg else 'PNG'; c.filepath_raw = dst; c.save(quality=92); bpy.data.images.remove(c)
-        elif img.packed_file: open(dst, 'wb').write(img.packed_file.data)
-        else: shutil.copyfile(src, dst)
-        open(dst + '.import', 'w').write(f'''[remap]
-
-importer="texture"
-type="CompressedTexture2D"
-
-[deps]
-
-source_file="res://podklady/postavy/textury/{name}"
-
-[params]
-
-compress/mode=2
-compress/high_quality={"true" if kind == "barva" else "false"}
-compress/normal_map={1 if kind == "normala" else 2}
-mipmaps/generate=true
-detect_3d/compress_to=0
-''')
-        self.used[key] = name; return name
-
-    def follow(self, sock, d):
-        """Projde uzly před vstupem: obrázek, kanál, násobek barvy a barva vrcholů."""
-        if not sock.is_linked: return d
-        link = sock.links[0]; n, out = link.from_node, link.from_socket.name
-        if n.type == 'TEX_IMAGE': d['img'] = n.image
-        elif n.type == 'VERTEX_COLOR': d['vrcholy'] = True
-        elif n.type == 'SEPARATE_COLOR': d['kanal'] = 'RGB'.index(out[0]); self.follow(n.inputs[0], d)
-        elif n.type == 'NORMAL_MAP': d['sila'] = n.inputs['Strength'].default_value; self.follow(n.inputs['Color'], d)
-        elif n.type == 'MIX' and n.blend_type == 'MULTIPLY':
-            for i in (n.inputs[6], n.inputs[7]):
-                if i.is_linked: self.follow(i, d)
-                else: d['odstin'] = list(i.default_value[:3])
-        else: raise ValueError(f'neznámý uzel {n.type}')
-        return d
-
-    def surface(self, m):
-        I = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs; d = self.follow(I['Base Color'], {}); r = {'nazev': m.name}
-        if 'img' in d: r['t_barva'] = self.texture(d['img'], 'barva')
-        r['barva'] = [round(x, 4) for x in (d.get('odstin', (1, 1, 1)) if I['Base Color'].is_linked else I['Base Color'].default_value[:3])]
-        if 'vrcholy' in d: r['vrcholy'] = True
-        d = self.follow(I['Normal'], {})
-        if 'img' in d: r['t_normala'] = self.texture(d['img'], 'normala'); r['sila_normaly'] = round(d['sila'], 3)
-        d = self.follow(I['Roughness'], {}); r['kov'] = round(I['Metallic'].default_value, 4)
-        if 'img' in d: r['t_arm'] = self.texture(d['img'], 'arm'); r['drsnost_kanal'] = d['kanal']; r['drsnost'] = 1
-        else: r['drsnost'] = round(I['Roughness'].default_value, 4)
-        d = self.follow(I['Alpha'], {})
-        if 'img' in d: r['vyrez'] = True; r['t_alfa'] = self.texture(d['img'], 'barva')
-        for key, name in (('chmyri', 'Sheen Weight'), ('kuze', 'Subsurface Weight')):
-            if I[name].default_value > 0: r[key] = round(I[name].default_value, 3)
-        if not m.use_backface_culling: r['dvojite'] = True
-        r['vlastni_stin'] = True
-        return r
-
-    def rename(self, objs):
-        """Zapíše povrchy a materiály přejmenuje na klíče."""
-        for m in {m for o in objs for m in o.data.materials}:
-            key = slug(m.name); r = self.surface(m); assert self.names.setdefault(key, r) == r, key; m.node_tree.nodes.clear(); m.name = key
+def rename(S, names, objs):
+    """Zapíše povrchy a materiály přejmenuje na klíče."""
+    for m in {m for o in objs for m in o.data.materials}:
+        key = slug(m.name); r = {**S.surface(m), 'vlastni_stin': True}; assert names.setdefault(key, r) == r, key; m.node_tree.nodes.clear(); m.name = key
 
 
 def export(rig, path):
@@ -342,11 +271,12 @@ _subresources={{"nodes": {{"PATH:AnimationPlayer": {{"optimizer/enabled": false}
 
 if __name__ == '__main__':
     from pohyby import FPS, bake, moves
-    args = sys.argv[sys.argv.index('--') + 1:]; OUT = args[0]; table = os.path.join(OUT, 'povrchy.json')
+    args = sys.argv[sys.argv.index('--') + 1:]; OUT = args[0]; table = os.path.join(OUT, 'povrchy.json'); names = {}
     for who in [w for w in WHO if w in args[1:]] or WHO:
         blend = os.path.join(DATA, 'blend', f'ziva-{who}.blend')
         if 'pohyby' in args: bpy.ops.wm.open_mainfile(filepath=blend); rig = bpy.data.objects[who]
         else: reset(); rig = assemble(who); bpy.ops.wm.save_as_mainfile(filepath=blend)
-        bake(rig, moves(rig, who, SPEED)); S = Surfaces(OUT); S.names = json.load(open(table))['povrchy'] if os.path.exists(table) else {}
-        S.rename(rig.children); json.dump({'povrchy': dict(sorted(S.names.items()))}, open(table, 'w'), ensure_ascii=False, indent=1); export(rig, os.path.join(OUT, who + '.glb'))
+        bake(rig, moves(rig, who, SPEED)); rename(Surfaces(OUT, 'res://podklady/postavy', SIDE), names, rig.children)
+        # Vyváží-li se jen jedna postava, povrchy druhé zůstanou z dřívějška.
+        old = json.load(open(table))['povrchy'] if os.path.exists(table) else {}; json.dump({'povrchy': dict(sorted({**old, **names}.items()))}, open(table, 'w'), ensure_ascii=False, indent=1); export(rig, os.path.join(OUT, who + '.glb'))
         print(who, 'vyvezeno', sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 2 ** 20, 'MB celkem')

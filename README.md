@@ -95,18 +95,38 @@ Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.js
 | `most`, `godot/most` | spojení se simulací v `src/engine`, která běží vedle v Node |
 | `smer/scena.json`, `smer/blender` | rozmístění věcí a skripty, které z něj postaví byt, postavy a světlo |
 
-Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je Blender 5.2, pečení světla trvá na RX 9070 desítky minut:
+Modely, textury a spočítané světlo (`godot/podklady`) v Gitu nejsou, mají stovky megabajtů. Vyrobí je Blender 5.2 s doplňkem MPFB (zkoušeno s 2.0.18), pečení světla trvá na RX 9070 desítky minut. Stažené podklady patří do `.dilna` (jinou složku nastavíš v `SMER_DATA`):
+
+- `ph/models`, `ph/textures`: Poly Haven
+- `mh`: balíčky doplňků MakeHuman
+- `m2m`: pohyby Mesh2Motion
+- `gen`: obrazovka, hřbety knih, koberec, štítky, deka a sešit; vyfotí je z `smer/blender/tisk.html` Chromium z testů (viz níže):
+
+```
+C=$(node -p "require('@playwright/test').chromium.executablePath()"); mkdir -p .dilna/gen
+for b in monitor:1920,1080 spines:2560,1024 rug:1536,1024 labels:2048,2048 kostka:512,512 sesit:1024,724; do
+  "$C" --headless --user-data-dir=.dilna/prohlizec --hide-scrollbars --default-background-color=00000000 --virtual-time-budget=10000 \
+    --window-size=${b#*:} --screenshot=.dilna/gen/${b%:*}.png "file://$PWD/smer/blender/tisk.html#${b%:*}"
+done
+```
+
+Když Blender hlásí, že jeho `config.ocio` je verze 2.5 a knihovna ji neumí (Nobara 44), chybí v něm převod barev AgX a stavba spadne. Pomůže kopie nastavení se starším číslem verze:
+
+```
+cp -r /usr/share/blender/5.2/datafiles/colormanagement .dilna/ocio
+sed -i 's/^ocio_profile_version: 2.5/ocio_profile_version: 2.4/' .dilna/ocio/config.ocio; export OCIO=$PWD/.dilna/ocio/config.ocio
+```
+
+Pak v kořeni repozitáře jedno po druhém:
 
 ```
 blender -b -P smer/blender/scene.py -- .dilna/blend/byt.blend                          # scéna
-blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- .dilna/godot 192 4096     # světlo do atlasů a objemu
+blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- 192 4096                  # světlo do atlasů a objemu (.dilna/svetlo)
 blender -b .dilna/blend/byt-lm.blend -P smer/blender/export.py -- godot/podklady       # byt pro Godot
 blender -b -P smer/blender/ziva.py -- godot/podklady/postavy                           # postavy s pohyby
 godot --headless --path godot --import
 godot --headless --path godot -s res://nastroje/prekazky.gd                            # kudy se dá chodit
 ```
-
-Skripty čekají stažené podklady v `.dilna` (jinou složku nastavíš v `SMER_DATA`).
 
 ## Testy
 

@@ -126,7 +126,7 @@ export class Most {
         return { vraceno: Boolean(zpet) };
       }
       case 'nova_hra':
-        if (this.naDisku !== null) copyFileSync(this.soubor, `${this.soubor}.predchozi`);
+        if (this.#precti() !== null) copyFileSync(this.soubor, `${this.soubor}.predchozi`);
         this.S = game.newGame(this.seminko += 1);
         this.zacatek = null;
         this.#cas(cas);

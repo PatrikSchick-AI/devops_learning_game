@@ -66,6 +66,11 @@ func po_rozhovoru() -> bool:
 	return rezie.rezim != R.ROZHOVOR
 
 
+## Rychlejší odpověď na smazání postupu hra bere jako druhou půlku dvojkliku.
+func rozmysli_se() -> void:
+	await create_timer(0.7, true, false, true).timeout
+
+
 ## Dohraje rozehranou misi podle pátého stupně nápovědy, tedy podle toho, co vidí i hráč. Vrátí, jestli je hotová.
 func dohraj_misi() -> bool:
 	for i in 60:

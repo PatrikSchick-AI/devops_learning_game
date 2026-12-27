@@ -165,7 +165,7 @@ func dvojklik_na_novou_hru() -> void:
 	await cekej(5)
 	over("a dvakrát dvojka taky", current_scene == h and &"opravdu" in _nabidka(), _nabidka())
 	var stara := h.get_instance_id()
-	await create_timer(0.7, true, false, true).timeout
+	await rozmysli_se()
 	await klavesa(KEY_2)
 	over("rozmyšlená odpověď novou hru založí", await az(func() -> bool: return current_scene != null and current_scene.get_instance_id() != stara))
 	h = current_scene
@@ -439,5 +439,5 @@ func _otevri_pauzu() -> void:
 func _zacni_znovu() -> void:
 	await _otevri_pauzu()
 	await klavesa(KEY_2)
-	await create_timer(0.7, true, false, true).timeout  # rychlejší odpověď hra bere jako dvojklik
+	await rozmysli_se()
 	await klavesa(KEY_2)

@@ -116,7 +116,7 @@ npm install
 npx playwright install chromium
 npm run e2e                       # celá hra v prohlížeči
 
-godot/nastroje/vsechny.sh                   # všechny zkoušky bytu, asi deset minut
+godot/nastroje/vsechny.sh                   # všechny zkoušky bytu, asi čtvrt hodiny
 godot/nastroje/zkus.sh nastroje/zkouska_hry # jen první večer a noc skutečnými kliky
 ```
 

@@ -64,6 +64,7 @@ func _nova_hra() -> void:
 	await klavesa(KEY_2)
 	await cekej(10)
 	over("nová hra se ještě jednou zeptá", hra.penize == 1 and hud.get("_nabidka").otevreno)
+	await rozmysli_se()
 	var puvodni := h.get_instance_id()  # po klávese už tu stará scéna být nemusí
 	await klavesa(KEY_2)
 	over("nová hra se rozjede", await az(func() -> bool: return current_scene and current_scene.get_instance_id() != puvodni))

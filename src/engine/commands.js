@@ -461,13 +461,13 @@ const patterned = (name, code, run) => (ctx, args) => {
   }
 };
 
-/** Práce se soubory, která se povede celá, nebo je nechá přesně tak, jak byly. Vzor se totiž může odmítnout až na druhém z nich. */
-function wholly(fs, work) {
-  const before = new Map(Object.entries(fs).map(([path, node]) => [path, [node, { ...node }]]));
+/** Práce se soubory, která se povede celá, nebo je nechá přesně tak, jak byly. Vzor se totiž může odmítnout až na druhém z nich. `touched` jsou cesty, kterých se týká. */
+function wholly(fs, work, touched = null) {
+  const before = new Map((touched ?? Object.keys(fs)).filter((path) => fs[path]).map((path) => [path, [fs[path], { ...fs[path] }]]));
   try {
     return work();
   } catch (error) {
-    for (const path of Object.keys(fs)) if (!before.has(path)) delete fs[path];
+    for (const path of touched ?? Object.keys(fs)) if (!before.has(path)) delete fs[path];
     for (const [node, was] of before.values()) {
       for (const key of Object.keys(node)) if (!Object.hasOwn(was, key)) delete node[key];
       Object.assign(node, was);
@@ -510,8 +510,11 @@ function sed(ctx, args) {
   return wholly(ctx.fs, () => (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
     const after = change(before);
-    if (inPlace) ctx.write(file + inPlace, before);
-    ctx.write(file, after);
+    // Když nejde zapsat soubor, vrátí se i záloha, kterou by nová přepsala.
+    wholly(ctx.fs, () => {
+      if (inPlace) ctx.write(file + inPlace, before);
+      ctx.write(file, after);
+    }, [file, file + inPlace].map((name) => ctx.path(name)));
   }));
 }
 
@@ -694,7 +697,7 @@ export const COMMANDS = {
           const inside = vfs.walk(ctx.fs, root, ctx.user);
           for (const path of inside.denied) calm.err(`grep: ${shown(path)}: Permission denied\n`);
           shut ||= inside.denied.length > 0;
-          return inside.found.filter((path) => ctx.fs[path].t === 'f').map(shown);
+          return inside.found.filter((path) => ctx.fs[path].t === 'f').map((path) => shown(path).replace(/^-$/, './-')); // samotná pomlčka by znamenala rouru
         })
         : words;
       const read = folders && !files.length ? { list: [], code: 0 } : inputs(calm, 'grep', files); // prázdná složka není vstup z roury
@@ -705,7 +708,7 @@ export const COMMANDS = {
       let found = 0;
       let printed = false;
       for (const { name: file, text: content } of read.list) {
-        const name = file === '' || file === '-' ? '(standard input)' : file;
+        const name = file === '' || file === '-' ? '(standard input)' : file === './-' && !words.length ? '-' : file;
         const all = linesOf(content);
         const hits = [];
         for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if (fits(all[i]) !== flags.has('v')) hits.push(i);

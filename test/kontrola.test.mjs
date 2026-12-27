@@ -1103,7 +1103,7 @@ test('sed -i se povede celý, nebo nezmění nic, ani když odmítne vzor až na
   assert.equal(run(S, 'sed -i.bak s/a/x/ a a.bak', 'cat a a.bak a.bak.bak'), 'xab\nxab\naab\n');
 });
 
-test('nápověda otevře jen složku s mezerou na konci a mezera za zpětným lomítkem na konci řádku zůstane', () => {
+test('nápověda otevře jen složku, kterou hráč zavřel, i když má mezeru na konci', () => {
   for (const folder of ['moje hra ', "a' ' ", 'a\\ ', ' b']) {
     const S = startOf('m1');
     solve(S);
@@ -1115,8 +1115,54 @@ test('nápověda otevře jen složku s mezerou na konci a mezera za zpětným lo
     assert.equal(fs[`/home/deploy/apps/${folder}`].m & 0o700, 0o700, folder);
     for (const name of others) assert.equal(fs[`/home/deploy/apps/${name}`].m, 0, `${folder}: ${name}`);
   }
+});
+
+test('mezera za zpětným lomítkem na konci řádku patří ke slovu', () => {
   const S = startOf('m1');
   assert.equal(run(S, 'mkdir d', 'cd d', 'touch a\\ ', 'touch b\\\\   ', 'ls -Q 2>/dev/null; for f in *; do echo "[$f]"; done').split('\n').filter((line) => line.startsWith('[')).join(), '[a ],[b\\]');
+});
+
+test('sed -i s příponou při odmítnutém zápisu nepřepíše starší zálohu', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, 'echo A > a', 'echo STARA > a.bak', 'chmod 444 a', 'sed -i.bak s/A/B/ a; echo $?', 'cat a a.bak'), 'sed: a: Permission denied\n2\nA\nSTARA\n');
+  assert.equal(run(S, 'chmod 644 a', 'chmod 444 a.bak', 'sed -i.bak s/A/B/ a; echo $?', 'cat a a.bak'), 'sed: a: Permission denied\n2\nA\nSTARA\n');
+  // Ostatní soubory z příkazu se upraví a nezapsaná záloha po sobě nic nenechá.
+  assert.equal(run(S, 'rm -f a.bak', 'chmod 444 a', 'echo A > c', 'sed -i.bak s/A/B/ a c', 'cat a c c.bak; ls a.bak'), "sed: a: Permission denied\nA\nB\nA\nls: cannot access 'a.bak': No such file or directory\n");
+});
+
+test('grep -r bez složky čte i soubor pojmenovaný pomlčkou, a pomlčka od hráče je pořád roura', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir d', 'cd d', 'echo foo > ./-');
+  assert.equal(run(S, 'grep -r foo; echo $?', 'grep -rl foo', 'grep -r foo .', 'echo foo | grep -r foo -'), '-:foo\n0\n-\n./-:foo\nfoo\n');
+});
+
+test('git status o souborech v zavřené složce neřekne nic', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'mkdir d', 'echo a > d/x', 'echo b > d/y', 'git add .', 'git commit -m a', 'echo c > d/x', 'rm d/y', 'chmod 000 d', 'echo z >> CHANGELOG.md');
+  assert.equal(run(S, 'git status -s'), "d/x: Permission denied\nd/y: Permission denied\nwarning: could not open directory 'd/': Permission denied\n M CHANGELOG.md\n");
+  assert.equal(run(S, 'chmod 755 d', 'git status -s'), ' M CHANGELOG.md\n M d/x\n D d/y\n');
+});
+
+test('služba podle nápovědy se rozběhne i ve složce s mezerou na konci jména', () => {
+  for (const folder of ['moje hra ', 'a\\ ']) {
+    const S = startOf('m1');
+    solve(S);
+    run(S, 'mkdir apps', 'cd apps', `git clone https://git.example.com/krypta/server.git '${folder.replaceAll("'", "'\\''")}'`);
+    finish(S, 'm2');
+    assert.equal(S.stage, 'done', folder);
+  }
+});
+
+test('prázdné řádky a komentáře na začátku ~/.ssh/config nápovědu nezdrží', () => {
+  for (const [top, loose] of [['Host neco\n', false], ['User nekdo\n', true]]) {
+    const S = at('m4', 'manual');
+    run(S, 'mkdir -p ~/.ssh', 'touch ~/.ssh/config');
+    S.hosts.notebook.fs['/home/dev/.ssh/config'].c = `${'\n'.repeat(3000)}${'  # poznámka\n'.repeat(3000)}${top}`;
+    const start = performance.now();
+    const { text } = game.currentStep(S).solution(S).find(({ edit }) => edit?.endsWith('.ssh/config'));
+    assert.ok(performance.now() - start < 1000);
+    assert.equal(/^Host \*$/m.test(text), loose);
+  }
 });
 
 test('git nehlásí úspěch, když nic neudělal', () => {

@@ -1,4 +1,4 @@
-extends SceneTree
+extends "res://nastroje/zaklad.gd"
 ## Kontrola pohybů bez obrazu: godot --headless --path <projekt> -s res://postavy/zkouska_kostry.gd
 ## Podrážky se počítají z kostry a vah stejně jako ve hře a uzel se po bytě posouvá tak, jak to dělá Ovladani.
 
@@ -18,7 +18,6 @@ const KROK := 1.0 / 60.0
 ## Bod podrážky níž než tohle stojí na zemi.
 const NA_ZEMI := 0.002
 
-var chyb := 0
 var _p: Postava
 var _podrazky: Array[Dictionary] = []
 
@@ -50,8 +49,7 @@ func _initialize() -> void:
 			_prechod(&"lehni", &"postel", false)
 			_prechod(&"vstan_z_postele", &"postel", true)
 		_p.free()
-	print("KOSTRA chyb: %d" % chyb)
-	quit(mini(chyb, 1))
+	konec()
 
 
 ## Co jde poznat jen za běhu: řazení pohybů, signál o konci, věci v ruce a koule pro stín.
@@ -182,6 +180,5 @@ func _prechod(pohyb: StringName, misto: StringName, zpet: bool) -> void:
 		return Transform3D(Basis(Vector3.UP, stoj.uhel if k.has("tocna") else lerp_angle(stoj.uhel, k.uhel, posun)), (stoj.stoj as Vector3).lerp(k.bod, posun)))
 
 
-func _over(co: String, plati: bool, hodnota: Variant = "") -> void:
-	if not plati: chyb += 1
-	print("KOSTRA %s %s: %s %s" % ["OK   " if plati else "CHYBA", _p.kdo, co, hodnota])
+func _over(co: String, plati: bool, hodnota: Variant = null) -> void:
+	over("%s: %s" % [_p.kdo, co], plati, hodnota)

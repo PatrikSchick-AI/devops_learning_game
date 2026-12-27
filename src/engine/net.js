@@ -19,7 +19,7 @@ export function sshConfig(S, name) {
 }
 
 /** Najde cíl ssh a ověří, že se na něj dá přihlásit. Vrací { host, user } nebo { error }. */
-export function sshTarget(ctx, target, explicitUser) {
+function sshTarget(ctx, target, explicitUser) {
   const { S } = ctx;
   const at = target.lastIndexOf('@');
   const name = target.slice(at + 1);

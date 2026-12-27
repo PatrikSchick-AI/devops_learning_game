@@ -1,7 +1,7 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
-import { APP, GB, LOG_ROTATE, NGINX_CONF, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, rehearsal, serves, stamp } from './world.js';
+import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
@@ -864,7 +864,7 @@ const keeps = ({ options }) => (Number(options.rotate ?? 0) < 0 ? Infinity : Num
 const small = (entry) => Boolean(entry.options.compress) || !keeps(entry);
 
 /** Pravidla logrotate, která systém přijme: patří rootovi a nikdo jiný do nich nesmí psát. */
-export const rotateRules = (host) => vfs.children(host.fs, LOG_ROTATE).flatMap((name) => {
+const rotateRules = (host) => vfs.children(host.fs, LOG_ROTATE).flatMap((name) => {
   const node = host.fs[`${LOG_ROTATE}/${name}`];
   if (node.t !== 'f' || node.o !== 'root' || node.m & 0o022) return [];
   return (parseLogrotate(node.c).entries ?? []).map((entry) => ({ name, entry }));

@@ -3,7 +3,7 @@ extends "res://nastroje/vstupy.gd"
 
 func zkouska() -> void:
 	await spust()
-	h.call("na_fotku")
+	h.rezie.rychlost = 0
 	var e: Environment = h.get_node("Prostredi").environment
 	var vp := root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp, true)

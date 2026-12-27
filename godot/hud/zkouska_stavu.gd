@@ -1,37 +1,27 @@
-extends SceneTree
+extends "res://nastroje/zaklad.gd"
 ## Projde stavy zkušební scény, každý vyfotí a změří, že se texty neořezávají a karty nepřekrývají:
-## godot --path <projekt> --resolution 1920x1080 -s res://hud/zkouska_stavu.gd [-- <složka na snímky> [stav …]]
+## nastroje/zkus.sh hud/zkouska_stavu [složka na snímky]
 
 const Styl := preload("res://hud/styl.gd")
 const KARTY: Array[String] = ["KartaPostavy", "HorniLista", "Ukol", "Lokace", "ListaAkci", "Rozhovor", "Napoveda", "Prubeh", "Panel", "Nabidka", "Popisek", "Znacky/Vyzva"]
 const VRSTVY: Array[String] = ["Budik", "Report", "Tma"]
 
-var chyby := 0
-
 
 func _initialize() -> void:
-	var a := OS.get_cmdline_user_args()
 	var scena := load("res://hud/zkouska_hud.tscn") as PackedScene
-	var stavy: Array = Array(a.slice(1)) if a.size() > 1 else (load("res://hud/zkouska_hud.gd") as GDScript).get_script_constant_map()["STAVY"]
-	for stav: String in stavy:
+	for stav: String in (load("res://hud/zkouska_hud.gd") as GDScript).get_script_constant_map()["STAVY"]:
 		var s: Node = scena.instantiate()
 		root.add_child(s)
-		await _cekej(3)
+		await cekej(3)
+		var pred := chyby
 		s.call(stav)
-		await _cekej(50)
+		await cekej(50)
 		_zmer(stav, s.hud.get_node("Koren"))
-		if a:
-			await RenderingServer.frame_post_draw
-			root.get_texture().get_image().save_png(a[0].path_join(stav + ".png"))
+		if chyby == pred: over(stav, true)
+		await snimek(stav)
 		s.free()
-		await _cekej(2)
-	print("STAVY %d stavů, okno %s, chyb: %d" % [stavy.size(), root.size, chyby])
-	quit(1 if chyby else 0)
-
-
-func _cekej(n: int) -> void:
-	for i in n:
-		await process_frame
+		await cekej(2)
+	konec()
 
 
 func _vidi(c: CanvasItem) -> bool:
@@ -44,8 +34,7 @@ func _vidi(c: CanvasItem) -> bool:
 
 
 func _chyba(stav: String, text: String) -> void:
-	print("STAVY CHYBA %s: %s" % [stav, text])
-	chyby += 1
+	over("%s: %s" % [stav, text], false)
 
 
 func _zmer(stav: String, koren: Control) -> void:

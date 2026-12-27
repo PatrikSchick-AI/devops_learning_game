@@ -3,9 +3,7 @@ shader_type canvas_item;
 
 uniform vec2 velikost = vec2(1860.0, 1028.0);
 
-float nahoda(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
+#include "res://mesto/nahoda.gdshaderinc"
 
 void fragment() {
 	vec2 p = UV * vec2(velikost.x / velikost.y, 1.0);

@@ -12,7 +12,7 @@ const ULICE := 26.0
 const MEZERA := 12.0
 const HRACI_S := 196.0
 const LB_S := 190.0
-const BARVY := {"ok": Styl.MATA, "bad": Vzhled.CHYBA, "down": Vzhled.CHYBA}
+const BARVY := {"ok": Styl.MATA, "bad": Styl.CHYBA, "down": Styl.CHYBA}
 
 
 ## Drát s pakety. Lomená čára, po které jedou čtverečky.
@@ -141,13 +141,13 @@ func _draw() -> void:
 	if _sit.is_empty(): return
 	for d in _draty: draw_polyline(d.body, Color(Styl.MATA, 0.42) if d.sila > 0.0 else Color(0.82, 0.88, 0.95, 0.2), 3.0, true)
 	var spatne: bool = _sit.ceka > 0
-	Styl.pilulka(self, _hraci, 11, Color(Styl.CERVENA, 0.12) if spatne else Color(0.05, 0.065, 0.085, 0.95), Color(Vzhled.CHYBA, 0.8) if spatne else Color(Styl.MATA, 0.45), 2)
+	Styl.pilulka(self, _hraci, 11, Color(Styl.CERVENA, 0.12) if spatne else Color(0.05, 0.065, 0.085, 0.95), Color(Styl.CHYBA, 0.8) if spatne else Color(Styl.MATA, 0.45), 2)
 	var x := _hraci.position.x + 16.0
 	var y := _hraci.position.y
 	Styl.napis(self, Vector2(x, y + 21), "Hráči", Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY)
-	Styl.napis(self, Vector2(x, y + 51), Vzhled.cislo(_sit.hraci), Styl.tucne(), 34, Styl.TEXT)
-	var vzkaz := "%s se nedostane" % Vzhled.cislo(_sit.ceka) if spatne else "všichni hrají" if _sit.poptavka else "zatím nikdo"
-	Styl.napis(self, Vector2(x, y + 83), vzkaz, Styl.pismo(), Vzhled.DROBNE, Vzhled.CHYBA if spatne else Styl.TLUMENY)
+	Styl.napis(self, Vector2(x, y + 51), Styl.cislo(_sit.hraci), Styl.tucne(), 34, Styl.TEXT)
+	var vzkaz := "%s se nedostane" % Styl.cislo(_sit.ceka) if spatne else "všichni hrají" if _sit.poptavka else "zatím nikdo"
+	Styl.napis(self, Vector2(x, y + 83), vzkaz, Styl.pismo(), Vzhled.DROBNE, Styl.CHYBA if spatne else Styl.TLUMENY)
 
 
 func _kresli_server(u: Button, jmeno: String) -> void:
@@ -165,9 +165,9 @@ func _kresli_server(u: Button, jmeno: String) -> void:
 	u.draw_circle(Vector2(r.size.x - 17.0, 19), 5.0, barva, true, -1.0, true)
 	if s.druh == "lb":
 		Styl.napis(u, Vector2(x, 48), "load balancer", Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY)
-		Styl.napis(u, Vector2(x, 76), s.popis, Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY if s.popis == "rozděluje" else Vzhled.CHYBA)
+		Styl.napis(u, Vector2(x, 76), s.popis, Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY if s.popis == "rozděluje" else Styl.CHYBA)
 		return
-	Styl.napis(u, Vector2(x, 43), s.popis, Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY if s.stav == "ok" else Vzhled.CHYBA)
+	Styl.napis(u, Vector2(x, 43), s.popis, Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY if s.stav == "ok" else Styl.CHYBA)
 	_ukazatel(u, 67.0, "CPU", s.cpu, s.cpu > 0.95)
 	_ukazatel(u, 88.0, "disk", s.disk / 100.0, s.disk > 85.0)
 
@@ -177,7 +177,7 @@ static func _ukazatel(u: Button, y: float, nazev: String, podil: float, horke: b
 	var r := Rect2(52, y - 4.0, u.size.x - 65.0, 8)
 	Styl.pilulka(u, r, 4, Color(0.82, 0.88, 0.95, 0.14))
 	var sirka := r.size.x * clampf(podil, 0.0, 1.0)
-	if sirka >= 1.0: Styl.pilulka(u, Rect2(r.position, Vector2(maxf(sirka, 8.0), 8)), 4, Vzhled.CHYBA if horke else Styl.MATA)
+	if sirka >= 1.0: Styl.pilulka(u, Rect2(r.position, Vector2(maxf(sirka, 8.0), 8)), 4, Styl.CHYBA if horke else Styl.MATA)
 
 
 func _kresli_pakety() -> void:
@@ -187,4 +187,4 @@ func _kresli_pakety() -> void:
 		var trva := 1.4 + (1.0 - minf(1.0, d.sila)) * 2.2
 		for i in kolik:
 			var p := d.misto(fposmod(_cas / trva + float(i) / kolik, 1.0))
-			_pakety.draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), Vzhled.CHYBA if d.sila > 1.0 else Styl.MATA)
+			_pakety.draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), Styl.CHYBA if d.sila > 1.0 else Styl.MATA)

@@ -29,7 +29,7 @@ const TVAR := {
 	"cas": 0.0, "energie": 0.0, "hlad": 0.0, "nalada": 0.0, "stres": 0.0,
 	"penize": 0, "reputace": 0, "zkusenosti": 0, "vztah": 0,
 	"zasoby": 0, "pizza": 0, "kafe": 0, "kav": 0, "kofein_do": 0.0, "okno_do": 0.0, "sviti": true, "usina": false,
-	"volba": "", "posledni_noc": "", "ceka_noc": {}, "kolikrat": {},
+	"volba": "", "posledni_noc": "", "kolikrat": {},
 	"navsteva": {"rozhovor": "", "do": 0.0, "klepe": true},
 	"hovor": {"uzel": "", "veta": 0},
 	"zakazka": {"id": "", "hotovo": 0, "termin": 0.0, "odmena": 0, "zaloha": 0, "po_dodani": "", "po_terminu": ""},
@@ -65,7 +65,6 @@ var usina := false
 ## Jak hráč poprvé odpověděl Karlovi: penize, pizza, odmitnout.
 var volba := ""
 var posledni_noc := ""
-var ceka_noc := {}
 var kolikrat := {}
 ## Karel u dveří. `klepe` znamená, že jsou ještě zavřené.
 var navsteva := {"rozhovor": "karel_prvni", "do": 21 * 60 + 30.0, "klepe": false}
@@ -474,20 +473,16 @@ func _zkus(kolik: int) -> void:
 
 ## Uspí postavu a vrátí `kroky`, které scéna přehraje. Stav hry je po návratu už ranní, proto každý krok nese
 ## čas a hodnoty pro rozhraní ze svého začátku a `minut`, jak dlouho trvá do dalšího kroku.
-## `zprava_z_noci` je report z terminálové hry, nebo {}.
+## `report` je noční report z terminálové hry, nebo {}.
 ## Večer a po půlnoci se spí do rána, vyčerpaná postava ve dne odpadne na pět hodin.
-func spat(zprava_z_noci: Dictionary = {}) -> Dictionary:
-	var report: Dictionary = ceka_noc if zprava_z_noci.is_empty() else zprava_z_noci
+func spat(report: Dictionary = {}) -> Dictionary:
 	var otisk := Noc.otisk(report)
 	if not hovor.is_empty(): return {"ok": false, "duvod": "Nejdřív to dořekni s Karlem.", "kroky": []}
 	if otisk and otisk == posledni_noc: return {"ok": false, "duvod": "Tuhle noc už máš za sebou.", "kroky": []}
-	# Hráč šel spát přímo v terminálu a tam noc začíná v deset večer.
-	if otisk and not je_noc(): _posun(22 * 60 - minuty(), Jak.UCI_SE)
 	if not je_noc() and not usina: return {"ok": false, "duvod": "Ve dne se nespí. Ve dne se nanejvýš zdřímne.", "kroky": []}
 	if not navsteva.is_empty(): _navsteva_vzdala()
 	var odpadl := usina
 	usina = false
-	ceka_noc = {}
 	if otisk: posledni_noc = otisk
 
 	var noc := je_noc()
@@ -522,7 +517,7 @@ func spat(zprava_z_noci: Dictionary = {}) -> Dictionary:
 	for i in kroky.size() - 1: kroky[i].minut = roundi(kroky[i + 1].kdy - kroky[i].kdy)
 	_zmeneno = true
 	_vypust()
-	return {"ok": true, "duvod": "", "kroky": kroky, "vzbuzen": not spatne.is_empty(), "vypadky": spatne, "report": report}
+	return {"ok": true, "duvod": "", "kroky": kroky, "vzbuzen": not spatne.is_empty()}
 
 
 ## Osm hodin, ale nikdy nevstává před půl sedmou ani po desáté.
@@ -548,7 +543,7 @@ func _krok(jmeno: StringName, misto: StringName, pohyb: StringName, text: String
 
 func _ranni_text(noc: bool, odpadl: bool, vzbuzen: bool, s_kafem: bool) -> String:
 	if not noc:
-		var tma := fposmod(cas, 1440.0) >= 18 * 60
+		var tma := fposmod(cas, DEN) >= 18 * 60
 		return "Probudil ses s otiskem podlahy na tváři. " + ("Venku je tma, ale ráno to není." if tma else "Venku je pořád den.")
 	if vzbuzen: return "Budík. Cítíš se jak server po tvrdým restartu."
 	if odpadl: return "Ráno. Krk nejde otočit doleva. Doprava taky ne."
@@ -559,7 +554,7 @@ func _ranni_text(noc: bool, odpadl: bool, vzbuzen: bool, s_kafem: bool) -> Strin
 
 # ---------------------------------------------------------------- terminálová hra
 
-## Události z progress(): step, mission, star, skill a night. Dolary firmy se sem nepřenášejí.
+## Události z progress(): step, mission, star a skill. Noc si přebírá režie sama. Dolary firmy se sem nepřenášejí.
 ## Učení bere čas i síly, ale nikdy postavu nesloží: na YAML má mít hráč klid.
 func prijmi_udalosti(udalosti: Array) -> void:
 	for u: Variant in udalosti:
@@ -589,11 +584,6 @@ func prijmi_udalosti(udalosti: Array) -> void:
 			"skill":
 				_ohlas("oznameni", "Nová dovednost: %s" % nazev)
 				_zkus(15)
-			"night":
-				var report: Variant = u.get("report")
-				if report is Dictionary and Noc.otisk(report) != posledni_noc:
-					ceka_noc = report.duplicate(true)
-					_ohlas("noc", "V terminálu jsi dal „Jdu spát“, tak jdi.")
 	_pockej()
 	_zmeneno = true
 	_vypust()

@@ -98,7 +98,7 @@ func vezmi_fokus() -> void:
 
 func _rekni(text: String, spatne := false) -> void:
 	_stav.text = text
-	_stav.add_theme_color_override("font_color", Vzhled.CHYBA if spatne else Styl.MATA)
+	_stav.add_theme_color_override("font_color", Styl.CHYBA if spatne else Styl.MATA)
 
 
 func _zmeneno() -> bool:

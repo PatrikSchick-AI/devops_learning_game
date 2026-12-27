@@ -3,19 +3,18 @@ extends RefCounted
 ## Barvy a písma drží HUD, tady je jen to, co HUD nemá.
 
 const Styl := preload("res://hud/styl.gd")
+const Sklo := preload("res://hud/sklo.gd")
 
 const TMA := Color("0b0f14")
 const MODRA := Color("8ccbf2")
 const FIALOVA := Color("cba9f2")
-## Červená z HUD je na dlouhý text moc tmavá.
-const CHYBA := Color("ff8a80")
 const VLOZKA := Color(0.82, 0.88, 0.95, 0.065)
 ## Nejmenší písmo. Při 1280×720 se plocha zmenší na dvě třetiny, takže 17 vyjde na 11 bodů.
 const DROBNE := 17
 const BEZNE := 19
 
 ## Barva řádku terminálu podle `ton`, prázdný tón je obyčejný výstup.
-const TONY := {"bad": CHYBA, "good": Styl.MATA, "changed": Styl.JANTAR, "head": MODRA, "": Color("cdd6df")}
+const TONY := {"bad": Styl.CHYBA, "good": Styl.MATA, "changed": Styl.JANTAR, "head": MODRA, "": Color("cdd6df")}
 
 ## Texty, které jde označit myší. Ctrl+C je hledá podle téhle skupiny.
 const OZNACITELNE := &"pocitac_oznacitelne"
@@ -57,7 +56,7 @@ static func tema() -> Theme:
 	_tlacitko(t, "Hlavni", Styl.MATA, Styl.MATA, TMA, Vector2(20, 9))
 	t.set_stylebox("hover", "Hlavni", ramecek(Color("a9f7d6"), Color("a9f7d6"), 9, Vector2(20, 9)))
 	t.set_stylebox("focus", "Hlavni", _obrys(Styl.TEXT))
-	_tlacitko(t, "Nebezpecne", Color(Styl.CERVENA, 0.10), Color(Styl.CERVENA, 0.75), CHYBA, Vector2(16, 8))
+	_tlacitko(t, "Nebezpecne", Color(Styl.CERVENA, 0.10), Color(Styl.CERVENA, 0.75), Styl.CHYBA, Vector2(16, 8))
 	_tlacitko(t, "Male", VLOZKA, Color(0.82, 0.88, 0.95, 0.26), Styl.MATA, Vector2(12, 3))
 	t.set_font_size("font_size", "Male", DROBNE)
 	# Zbytek jsou tlačítka, která si obsah kreslí nebo skládají samy.
@@ -251,6 +250,12 @@ static func karta(druh := "Karta") -> PanelContainer:
 	return p
 
 
+static func v_karte(druh: String, obsah: Control) -> PanelContainer:
+	var k := karta(druh)
+	k.add_child(obsah)
+	return k
+
+
 ## Posuvná oblast, která s klávesnicí jede za vybraným prvkem.
 static func posuvnik(obsah: Control) -> ScrollContainer:
 	var s := ScrollContainer.new()
@@ -307,14 +312,12 @@ static func seznam_hvezd(seznam: Array) -> VBoxContainer:
 	return v
 
 
-## Celé číslo s mezerou po tisících.
-static func cislo(hodnota: float) -> String:
-	var s := str(absi(roundi(hodnota)))
-	var ven := ""
-	while s.length() > 3:
-		ven = "\u00a0" + s.right(3) + ven
-		s = s.left(-3)
-	return ("−" if roundi(hodnota) < 0 else "") + s + ven
+## Sklo pod oknem na ploše počítače.
+static func sklo() -> Sklo:
+	var s := Sklo.new(14.0)
+	s.nastav_parametr("nadech", Color(0.055, 0.071, 0.09, 0.88))
+	s.set_anchors_preset(Control.PRESET_FULL_RECT)
+	return s
 
 
 ## Text, který se na jeden řádek nevejde, skončí třemi tečkami.
@@ -322,9 +325,3 @@ static func zkrat(text: String, font: Font, velikost: int, sirka: float) -> Stri
 	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, velikost).x <= sirka: return text
 	while text and font.get_string_size(text + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, velikost).x > sirka: text = text.left(-1)
 	return text.strip_edges() + "…"
-
-
-static func smaz_deti(uzel: Node) -> void:
-	for dite in uzel.get_children():
-		uzel.remove_child(dite)
-		dite.queue_free()

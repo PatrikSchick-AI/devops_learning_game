@@ -1,9 +1,7 @@
 extends Node
-## Zkušební scéna rozhraní. Každá metoda ze STAVY nastaví jeden stav; fotí je zkouska_stavu.gd
-## a umí je i foto.gd jako čtvrtý parametr. Pozadí res://pozadi.png leží jen ve zkušebním projektu.
+## Zkušební scéna rozhraní. Každá metoda ze STAVY nastaví jeden stav, prochází je zkouska_stavu.gd.
 
-const POZADI := "res://pozadi.png"
-## Body na pozadí 1920×1080.
+## Body na obrazovce 1920×1080.
 const HRAC := Vector2(1107, 308)
 const KAREL := Vector2(1657, 278)
 const POCITAC := Vector2(1205, 300)
@@ -14,7 +12,6 @@ const STAVY: Array[String] = ["vychozi", "dlouha_replika", "hrac_mluvi", "volby_
 const DLOUHY := "Potřeboval bych, aby se zákazníci mohli objednat sami, aby jim den předem přišla zpráva a aby mi to neplivlo dva lidi na jednu hodinu, protože to se mi teď v sešitu stává obden a Libuška z toho má nervy."
 
 @onready var hud: CanvasLayer = $Hud
-@onready var _pozadi: TextureRect = $Pozadi
 
 ## Co propadlo rozhraním až do světa: kliknutí a klávesy.
 var svet: Array[String] = []
@@ -23,13 +20,10 @@ var signaly: Array[String] = []
 
 
 func _ready() -> void:
-	if ResourceLoader.exists(POZADI):
-		_pozadi.texture = load(POZADI)
 	for s: String in ["promluvit", "dal", "report_zavren", "budik_vypnut"]:
 		hud.connect(s, func() -> void: signaly.append(s))
 	for s: String in ["akce", "rychlost_zmenena", "zvoleno", "panel_zavren", "akce_mista"]:
 		hud.connect(s, func(hodnota: Variant) -> void: signaly.append("%s %s" % [s, hodnota]))
-	hud.connect("panel_akce", func(panel: int, polozka: Variant, akce: Variant) -> void: signaly.append("panel_akce %s %s %s" % [panel, polozka, akce]))
 	vychozi()
 
 
@@ -116,40 +110,32 @@ func ukol_dlouhy() -> void:
 
 
 func _zprava(i: int) -> Dictionary:
-	return {"id": "zprava%d" % i, "nadpis": "Výpis z účtu číslo %d" % i, "podnadpis": "Banka, před %d dny" % i, "ikona": "mail", "stav": "", "text": "Zůstatek se za tohle období nezměnil.",
-		"akce": [{"id": "smazat", "popisek": "Smazat", "jde": true, "duvod": ""}]}
+	return {"id": "zprava%d" % i, "nadpis": "Výpis z účtu číslo %d" % i, "podnadpis": "Banka, před %d dny" % i, "ikona": "mail", "stav": "", "text": "Zůstatek se za tohle období nezměnil."}
 
 
 func posta() -> void:
 	hud.panel(3, {"titul": "Pošta", "popis": "Dvě nepřečtené zprávy", "prazdno": "Schránka je prázdná.", "polozky": [
 		{"id": "karel1", "nadpis": "Ty rezervace", "podnadpis": "Karel, dnes 19:58", "ikona": "karel", "stav": "nove",
-			"text": "Čau, posílám fotku sešitu. Je to ta mokrá skvrna uprostřed.\n\nJinak kdyby to šlo do pátku, máš u mě pivo. A pizzu. A kdyby to šlo do čtvrtka, tak dvě piva.\n\nKarel",
-			"akce": [{"id": "prijmout", "popisek": "Přijmout zakázku", "jde": true, "duvod": ""}, {"id": "odepsat", "popisek": "Odepsat, že to nestíháš", "jde": true, "duvod": ""},
-				{"id": "faktura", "popisek": "Poslat fakturu", "jde": false, "duvod": "Nejdřív musí systém aspoň jeden den běžet."}]},
-		{"id": "najem", "nadpis": "Připomínka nájmu", "podnadpis": "Paní Nováková, včera", "ikona": "wallet", "stav": "spatne", "text": "Dobrý den, nájem 9 500 Kč čekám nejpozději v pátek.",
-			"akce": [{"id": "zaplatit", "popisek": "Zaplatit 9 500 Kč", "jde": false, "duvod": "Na účtu máš jen 4 850 Kč."}]},
-		{"id": "vitej", "nadpis": "Vítej na serveru vps-01", "podnadpis": "Hosting, 1. den", "ikona": "terminal", "stav": "hotovo", "text": "Server běží. Heslo sis zvolil sám, tak si ho pamatuj.", "akce": []}]})
+			"text": "Čau, posílám fotku sešitu. Je to ta mokrá skvrna uprostřed.\n\nJinak kdyby to šlo do pátku, máš u mě pivo. A pizzu. A kdyby to šlo do čtvrtka, tak dvě piva.\n\nKarel"},
+		{"id": "najem", "nadpis": "Připomínka nájmu", "podnadpis": "Paní Nováková, včera", "ikona": "wallet", "stav": "spatne", "text": "Dobrý den, nájem 9 500 Kč čekám nejpozději v pátek."},
+		{"id": "vitej", "nadpis": "Vítej na serveru vps-01", "podnadpis": "Hosting, 1. den", "ikona": "terminal", "stav": "hotovo", "text": "Server běží. Heslo sis zvolil sám, tak si ho pamatuj."}]})
 
 
 func lide() -> void:
 	hud.panel(8, {"titul": "Lidé", "polozky": [
-		{"id": "karel", "nadpis": "Karel", "podnadpis": "Barber shop U Karla", "ikona": "karel", "stav": "kamarád", "text": "Zná tě ze střední. Věří, že všechno s kabelem opravíš za odpoledne.\n\nVztah: 40 ze 100",
-			"akce": [{"id": "zavolat", "popisek": "Zavolat", "jde": true, "duvod": ""}, {"id": "pozvat", "popisek": "Pozvat na pivo", "jde": false, "duvod": "Je po půlnoci, Karel spí."}]},
-		{"id": "novakova", "nadpis": "Paní Nováková", "podnadpis": "Domácí", "ikona": "users", "stav": "čeká na nájem", "text": "Nájem chce v pátek. Vždycky.", "akce": []}]})
+		{"id": "karel", "nadpis": "Karel", "podnadpis": "Barber shop U Karla", "ikona": "karel", "stav": "kamarád", "text": "Zná tě ze střední. Věří, že všechno s kabelem opravíš za odpoledne.\n\nVztah: 40 ze 100"},
+		{"id": "novakova", "nadpis": "Paní Nováková", "podnadpis": "Domácí", "ikona": "users", "stav": "čeká na nájem", "text": "Nájem chce v pátek. Vždycky."}]})
 
 
 func penezenka() -> void:
 	hud.panel(7, {"titul": "Peněženka", "popis": "Zůstatek 4 850 Kč", "polozky": [
-		{"id": "najem", "nadpis": "Nájem", "podnadpis": "v pátek", "ikona": "wallet", "stav": "−9 500 Kč", "text": "Garsonka v podkroví, 32 metrů, teče sem jen při západním větru.", "akce": []},
-		{"id": "vps", "nadpis": "Server vps-01", "podnadpis": "každý měsíc", "ikona": "network", "stav": "−120 Kč", "text": "Nejlevnější stroj v nabídce.", "akce": []}]})
+		{"id": "najem", "nadpis": "Nájem", "podnadpis": "v pátek", "ikona": "wallet", "stav": "−9 500 Kč", "text": "Garsonka v podkroví, 32 metrů, teče sem jen při západním větru."},
+		{"id": "vps", "nadpis": "Server vps-01", "podnadpis": "každý měsíc", "ikona": "network", "stav": "−120 Kč", "text": "Nejlevnější stroj v nabídce."}]})
 
 
 func dlouhy_seznam() -> void:
 	var p: Array[Dictionary] = [{"id": "dlouha", "nadpis": "Nejneobhospodařovávatelnější rezervační systém na světě a přilehlém okolí", "podnadpis": "Karel, Libuška a ještě tři další lidé, které vůbec neznáš, dnes 19:58", "ikona": "mail", "stav": "čeká na vyjádření klienta",
-		"text": "%s\n\n%s\n\n%s\n\n%s" % [DLOUHY, DLOUHY, DLOUHY, DLOUHY], "akce": [
-			{"id": "a", "popisek": "Odepsat Karlovi, že to nejdřív chce rozmyslet, spočítat a pak teprve slíbit termín", "jde": true, "duvod": ""},
-			{"id": "b", "popisek": "Přeposlat paní Novákové", "jde": false, "duvod": "Paní Nováková s tím nemá vůbec nic společného a navíc ti ještě neodpustila ten mokrý strop."},
-			{"id": "c", "popisek": "Vytisknout", "jde": false, "duvod": "Tiskárnu nemáš."}, {"id": "d", "popisek": "Smazat", "jde": true, "duvod": ""}]}]
+		"text": "%s\n\n%s\n\n%s\n\n%s" % [DLOUHY, DLOUHY, DLOUHY, DLOUHY]}]
 	for i in range(1, 24):
 		p.append(_zprava(i))
 	hud.panel(3, {"titul": "Pošta, která se za poslední tři týdny nikomu nechtěla číst ani třídit", "popis": "Dvacet čtyři zpráv, z toho jedna důležitá. Která to je, na to si musíš přijít sám, předmět zprávy ti s tím určitě nepomůže.", "polozky": p})
@@ -271,7 +257,6 @@ func vsechno() -> void:
 
 ## Bílé pozadí: nejhorší případ pro čitelnost.
 func svetle() -> void:
-	_pozadi.texture = null
 	$Bila.visible = true
 	volby_tri()
 	oznameni()

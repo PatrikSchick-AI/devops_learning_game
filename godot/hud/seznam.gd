@@ -1,6 +1,7 @@
 extends VBoxContainer
 ## Sloupec řádků ovládaný myší i klávesami. Vybrat jde jen řádek, který něco udělá.
 
+const Styl := preload("res://hud/styl.gd")
 const Radek := preload("res://hud/radek.gd")
 
 signal vybrano(index: int)
@@ -17,9 +18,7 @@ func _init() -> void:
 
 
 func napln(data: Array[Dictionary], sirka: float) -> void:
-	for r in radky():
-		remove_child(r)
-		r.queue_free()
+	Styl.smaz_deti(self)
 	vybrany = -1
 	for i in data.size():
 		var r := Radek.new(data[i], sirka)

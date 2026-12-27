@@ -9,15 +9,13 @@ import { newer } from '../src/engine/git.js';
 import { parent } from '../src/engine/fs.js';
 import { growLogs } from '../src/engine/night.js';
 import { logProtected, unitFile } from '../src/engine/services.js';
-import { act, at, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, at, finish, output, reach, run, solve, startOf, step } from './helpers.mjs';
 
 const UNIT = '/etc/systemd/system/krypta.service';
 const LOGS = '/home/deploy/apps/server/logs';
 /** Soubory, které visí ve složce, která není. */
 const orphans = ({ fs }) => Object.keys(fs).filter((path) => path !== '/' && fs[parent(path)]?.t !== 'd');
-const step = (S) => game.currentStep(S)?.id ?? S.stage;
 const nudge = (S) => game.currentStep(S).nudge(S);
-const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
 const rule = (S, options, file = 'test') => run(S, `printf '${LOGS}/*.log {\\n${options.join('\\n')}\\n}\\n' | sudo tee /etc/logrotate.d/${file}`);
 const release = (S, version) => run(S, `cd ~/krypta-server; echo ${version} > VERSION; git add .; git commit -m x; git push; cd`);
 /** Dohraje misi 03, na load balanceru pustí `setup` a začne misi 04. */

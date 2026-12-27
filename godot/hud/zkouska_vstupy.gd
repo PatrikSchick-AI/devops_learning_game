@@ -1,15 +1,7 @@
-extends SceneTree
+extends "res://nastroje/zaklad.gd"
 ## Projde rozhraní skutečnými vstupy a ohlásí, co nesedí:
-## godot --path <projekt> --resolution 1920x1080 -s res://hud/zkouska_vstupy.gd [-- xdotool]
-## S parametrem xdotool jdou vstupy přes okenní systém (jen uvnitř gamescope, jinak by hýbaly skutečnou myší).
+## nastroje/zkus.sh hud/zkouska_vstupy
 
-## Čísla jsou kódy kláves: podle jména by xdotool přidal Ctrl nebo NumLock.
-const KLAVESY: Dictionary[Key, String] = {KEY_SPACE: "space", KEY_ESCAPE: "Escape", KEY_ENTER: "Return", KEY_UP: "Up", KEY_DOWN: "Down", KEY_LEFT: "Left", KEY_RIGHT: "Right",
-	KEY_PAGEDOWN: "Next", KEY_F1: "67", KEY_E: "e", KEY_H: "h", KEY_L: "l", KEY_W: "w", KEY_KP_2: "88"}
-
-var chyby := 0
-var pocet := 0
-var pres_okno := "xdotool" in OS.get_cmdline_user_args()
 var s: Node
 var hud: CanvasLayer
 
@@ -18,14 +10,13 @@ func _initialize() -> void:
 	for cast: Callable in [_propadnuti, _spodni_lista, _odpovedi, _dalsi_replika, _panel, _panel_kolecko, _nabidka, _report, _budik, _tma, _oznameni, _popisek, _napoveda, _znacky_a_h]:
 		s = (load("res://hud/zkouska_hud.tscn") as PackedScene).instantiate()
 		root.add_child(s)
-		await _cekej(4)  # uzly jsou připravené až s prvním snímkem
+		await cekej(4)  # uzly jsou připravené až s prvním snímkem
 		hud = s.hud
-		print("VSTUPY — ", cast.get_method())
+		print("HRA — ", cast.get_method())
 		await cast.call()
 		s.free()
-		await _cekej(2)
-	print("VSTUPY okno %s, vstupy %s, kontrol %d, chyb %d" % [root.size, "přes xdotool" if pres_okno else "přes Input", pocet, chyby])
-	quit(1 if chyby else 0)
+		await cekej(2)
+	konec()
 
 
 # --- části ---
@@ -33,7 +24,7 @@ func _initialize() -> void:
 func _propadnuti() -> void:
 	hud.oznam("Karel ti poslal 4 000 Kč", "dobre")
 	hud.prubeh("Vaříš večeři", 0.4)
-	await _cekej(20)
+	await cekej(20)
 	for bod: Vector2 in [Vector2(960, 540), Vector2(30, 220), Vector2(1300, 38 + 60), Vector2(1200, 700)]:
 		await _klik(bod)
 		_ceka("klik do bytu %s propadne" % bod, [], ["mys 1"])
@@ -69,14 +60,14 @@ func _spodni_lista() -> void:
 
 func _odpovedi() -> void:
 	s.volby_tri()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_2)
 	_ceka("dvojka vybere odpověď, ne telefon", ["zvoleno 1"], [])
-	_over("odpovědi po volbě zmizí", not _u("Rozhovor").ma_volby())
+	over("odpovědi po volbě zmizí", not _u("Rozhovor").ma_volby())
 	await _klavesa(KEY_2)
 	_ceka("po volbě patří dvojka zase liště", ["akce 2"], [])
 	s.volby_tri()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_4)
 	_ceka("čtyřka u tří odpovědí neudělá nic", [], [])
 	await _klavesa(KEY_5)
@@ -88,13 +79,13 @@ func _odpovedi() -> void:
 	await _klavesa(KEY_ENTER)
 	_ceka("šipky a Enter", ["zvoleno 1"], [])
 	s.volby_napovedy()
-	await _cekej(3)
+	await cekej(3)
 	var popisky: Array = _u("Rozhovor")._odpovedi.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)
-	_over("pod odpovědí je nápověda", popisky.size() == 6 and "Záloha" in popisky[1])
+	over("pod odpovědí je nápověda", popisky.size() == 6 and "Záloha" in popisky[1])
 	await _klavesa(KEY_3)
 	_ceka("s nápovědami vybírá číslo stejně", ["zvoleno 2"], [])
 	s.volby_ctyri()
-	await _cekej(3)
+	await cekej(3)
 	await _klik(_stred_uzlu(_u("Rozhovor")._odpovedi.get_child(2)))
 	_ceka("klik na třetí odpověď", ["zvoleno 2"], [])
 	s.posta()
@@ -104,7 +95,7 @@ func _odpovedi() -> void:
 	_ceka("jednička pak platí odpovědi", ["zvoleno 0"], [])
 	s.volby_tri()
 	s.posta()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_3)
 	_ceka("nad otevřeným panelem trojka zavře panel", ["panel_zavren 3"], [])
 	await _klavesa(KEY_3)
@@ -114,16 +105,16 @@ func _odpovedi() -> void:
 func _dalsi_replika() -> void:
 	var text: Label = _u("Rozhovor")._text
 	hud.rekni("Karel", s.DLOUHY)
-	await _cekej(5)
-	_over("replika se vypisuje", text.visible_characters >= 0 and text.visible_characters < 60)
+	await cekej(5)
+	over("replika se vypisuje", text.visible_characters >= 0 and text.visible_characters < 60)
 	await _klavesa(KEY_SPACE)
 	_ceka("první mezerník jen dopíše", [], [])
-	_over("text je celý", text.visible_characters == -1)
+	over("text je celý", text.visible_characters == -1)
 	await _klavesa(KEY_SPACE)
 	_ceka("druhý mezerník jde dál", ["dal"], [])
 	hud.rekni("hrac", s.DLOUHY)
-	await _cekej(5)
-	_over("hráč mluví pod svým jménem", _u("Rozhovor").mluvci == "Patrik")
+	await cekej(5)
+	over("hráč mluví pod svým jménem", _u("Rozhovor").mluvci == "Patrik")
 	await _klik(_stred("Rozhovor"))
 	_ceka("první klik jen dopíše", [], [])
 	await _klik(_stred("Rozhovor"))
@@ -132,115 +123,106 @@ func _dalsi_replika() -> void:
 
 func _panel() -> void:
 	s.posta()
-	await _cekej(15)
+	await cekej(15)
 	var p := _u("Panel")
-	_over("tlačítko panelu svítí", _u("ListaAkci/Akce3").aktivni and not _u("ListaAkci/Akce2").aktivni)
-	_over("rozhraní si bere klávesy", hud.bere_klavesy())
+	over("tlačítko panelu svítí", _u("ListaAkci/Akce3").aktivni and not _u("ListaAkci/Akce2").aktivni)
+	over("rozhraní si bere klávesy", hud.bere_klavesy())
 	await _klavesa(KEY_ESCAPE)
 	_ceka("Esc panel zavře a hru neukončí", ["panel_zavren 3"], [])
-	_over("tlačítko zhasne", not _u("ListaAkci/Akce3").aktivni)
+	over("tlačítko zhasne", not _u("ListaAkci/Akce3").aktivni)
 	await _klavesa(KEY_ESCAPE)
 	_ceka("další Esc propadne hlavní scéně", [], ["klavesa Escape"])
 	s.posta()
 	await _klavesa(KEY_3)
 	_ceka("stejné číslo zavře", ["panel_zavren 3"], [])
 	s.posta()
-	await _cekej(2)
+	await cekej(2)
 	await _klik(_stred("ListaAkci/Akce3"))
 	_ceka("stejné tlačítko zavře", ["panel_zavren 3"], [])
 	s.posta()
-	await _cekej(2)
+	await cekej(2)
 	await _klik(_stred_uzlu(p.find_child("Zavrit", true, false)))
 	_ceka("křížek zavře", ["panel_zavren 3"], [])
 	s.posta()
 	await _klavesa(KEY_4)
 	_ceka("jiné číslo panel vymění", ["panel_zavren 3", "akce 4"], [])
 	s.posta()
-	await _cekej(3)
-	await _klavesa(KEY_ENTER)
-	_ceka("Enter udělá první činnost", ["panel_akce 3 karel1 prijmout"], [])
-	await _klavesa(KEY_RIGHT)
-	await _klavesa(KEY_ENTER)
-	_ceka("šipka vpravo a Enter druhou", ["panel_akce 3 karel1 odepsat"], [])
-	await _klik(_stred_uzlu(p._akce.get_child(2)))
-	_ceka("nedostupná činnost jen spolkne klik", [], [])
-	await _klik(_stred_uzlu(p._akce.get_child(0)))
-	_ceka("klik na činnost", ["panel_akce 3 karel1 prijmout"], [])
+	await cekej(3)
 	await _klavesa(KEY_DOWN)
-	_over("šipka dolů vybere druhou položku", p._seznam.vybrany == 1)
+	over("šipka dolů vybere druhou položku", p._seznam.vybrany == 1)
 	await _klavesa(KEY_ENTER)
-	_ceka("bez dostupné činnosti Enter nic neudělá", [], [])
+	_ceka("Enter v panelu nic neudělá a do bytu nepropadne", [], [])
 	await _klik(_stred_uzlu(p._seznam.get_child(2)))
-	_over("klik vybere třetí položku", p._seznam.vybrany == 2)
+	over("klik vybere třetí položku", p._seznam.vybrany == 2)
 	s.posta()
-	_over("nová data nechají výběr", p._seznam.vybrany == 2)
+	over("nová data nechají výběr", p._seznam.vybrany == 2)
 	await _klik(Vector2(960, 780))
 	_ceka("klik do prázdna panelu nepropadne", [], [])
 	await _klik(Vector2(700, 870))
 	_ceka("klik vedle panelu propadne", [], ["mys 1"])
-	_over("panel zůstal otevřený", p.cislo == 3)
+	over("panel zůstal otevřený", p.cislo == 3)
 
 
 func _panel_kolecko() -> void:
 	s.dlouhy_seznam()
-	await _cekej(15)
+	await cekej(15)
 	var posun: ScrollContainer = _u("Panel")._posun_seznamu
 	var nad := posun.get_global_rect().get_center()
 	await _klik(nad, MOUSE_BUTTON_WHEEL_DOWN)
-	_over("kolečko posune seznam", posun.scroll_vertical > 0)
+	over("kolečko posune seznam", posun.scroll_vertical > 0)
 	for i in 60:
-		await _klik(nad, MOUSE_BUTTON_WHEEL_DOWN, 1)
+		await _klik(nad, MOUSE_BUTTON_WHEEL_DOWN)
 	var bar := posun.get_v_scroll_bar()
-	_over("seznam dojel na konec", posun.scroll_vertical >= int(bar.max_value - bar.page) - 1)
+	over("seznam dojel na konec", posun.scroll_vertical >= int(bar.max_value - bar.page) - 1)
 	_ceka("kolečko z konce seznamu nepropadne", [], [])
 	for i in 23:
 		await _klavesa(KEY_DOWN, 1)
-	_over("šipky dojdou na poslední položku", _u("Panel")._seznam.vybrany == 23)
-	await _cekej(3)
-	_over("a ta je vidět", posun.get_global_rect().grow(2).encloses((_u("Panel")._seznam.get_child(23) as Control).get_global_rect()))
+	over("šipky dojdou na poslední položku", _u("Panel")._seznam.vybrany == 23)
+	await cekej(3)
+	over("a ta je vidět", posun.get_global_rect().grow(2).encloses((_u("Panel")._seznam.get_child(23) as Control).get_global_rect()))
 	await _klik(Vector2(960, 220), MOUSE_BUTTON_WHEEL_DOWN)
 	_ceka("kolečko nad nadpisem panelu nepropadne", [], [])
 
 
 func _nabidka() -> void:
 	s.nabidka()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_2)
 	_ceka("nedostupná činnost neudělá nic", [], [])
-	_over("nabídka zůstala otevřená", _u("Nabidka").otevreno)
+	over("nabídka zůstala otevřená", _u("Nabidka").otevreno)
 	await _klavesa(KEY_3)
 	_ceka("číslo vybere činnost, ne panel", ["akce_mista kafe"], [])
-	_over("po výběru se zavře", not _u("Nabidka").otevreno)
+	over("po výběru se zavře", not _u("Nabidka").otevreno)
 	s.nabidka()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_DOWN)
 	await _klavesa(KEY_E)
 	_ceka("šipka přeskočí nedostupnou, E potvrdí", ["akce_mista kafe"], [])
 	s.nabidka()
-	await _cekej(3)
+	await cekej(3)
 	await _klik(_stred_uzlu(_u("Nabidka")._seznam.get_child(0)))
 	_ceka("klik na činnost", ["akce_mista pizza"], [])
 	s.nabidka()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_ESCAPE)
 	_ceka("Esc nabídku zavře", [], [])
-	_over("je zavřená", not _u("Nabidka").otevreno)
+	over("je zavřená", not _u("Nabidka").otevreno)
 	s.nabidka()
-	await _cekej(3)
+	await cekej(3)
 	var r := _u("Nabidka").get_global_rect()
 	await _klik(r.position + Vector2(6, 6))
 	_ceka("klik do okraje nabídky nepropadne", [], [])
 	await _klik(Vector2(960, 640))
 	_ceka("klik vedle propadne", [], ["mys 1"])
-	_over("a nabídku zavře", not _u("Nabidka").otevreno)
+	over("a nabídku zavře", not _u("Nabidka").otevreno)
 	s.nabidka()
 	s.posta()
-	_over("panel nabídku zavře", not _u("Nabidka").otevreno)
+	over("panel nabídku zavře", not _u("Nabidka").otevreno)
 
 
 func _report() -> void:
 	s.report()
-	await _cekej(30)
+	await cekej(30)
 	await _klik(Vector2(60, 600))
 	await _klavesa(KEY_2)
 	await _klavesa(KEY_H)
@@ -248,18 +230,18 @@ func _report() -> void:
 	await _klavesa(KEY_E)
 	_ceka("E report zavře", ["report_zavren"], [])
 	s.report()
-	await _cekej(3)
+	await cekej(3)
 	await _klavesa(KEY_ESCAPE)
 	_ceka("Esc také a hru neukončí", ["report_zavren"], [])
 	s.report()
-	await _cekej(30)
+	await cekej(30)
 	await _klik(_stred_uzlu(_u("Report").find_child("ZacitDen", true, false)))
 	_ceka("tlačítko Začít den", ["report_zavren"], [])
 
 
 func _budik() -> void:
 	s.budik()
-	await _cekej(12)
+	await cekej(12)
 	await _klavesa(KEY_2)
 	await _klavesa(KEY_L)
 	_ceka("budík drží ostatní klávesy", [], [])
@@ -268,21 +250,21 @@ func _budik() -> void:
 	await _klavesa(KEY_E)
 	_ceka("podruhé už ne, E platí výzvě", ["promluvit"], [])
 	s.budik()
-	await _cekej(12)
+	await cekej(12)
 	await _klik(Vector2(960, 540))
 	_ceka("klik telefon vezme a nepropadne", ["budik_vypnut"], [])
 
 
 func _tma() -> void:
 	hud.ztmav(1.0, 0.2)
-	await _cekej(25)
+	await cekej(25)
 	await _klik(Vector2(960, 540))
 	await _klik(Vector2(960, 540), MOUSE_BUTTON_WHEEL_DOWN)
 	await _klavesa(KEY_2)
 	_ceka("ve tmě nejde klikat ani otevírat", [], [])
 	hud.ztmav(0.0, 0.2)
-	await _cekej(25)
-	_over("tma zmizela", not _u("Tma").visible)
+	await cekej(25)
+	over("tma zmizela", not _u("Tma").visible)
 	await _klik(Vector2(960, 540))
 	_ceka("po probuzení jde klikat do bytu", [], ["mys 1"])
 	hud.ztmav(0.3, 0.0)
@@ -293,15 +275,15 @@ func _tma() -> void:
 func _oznameni() -> void:
 	for i in 6:
 		hud.oznam("Zpráva %d" % i, "info")
-	_over("ve frontě jsou nejvýš čtyři a zůstaly nejnovější", _hlasky() == ["Zpráva 2", "Zpráva 3", "Zpráva 4", "Zpráva 5"])
+	over("ve frontě jsou nejvýš čtyři a zůstaly nejnovější", _hlasky() == ["Zpráva 2", "Zpráva 3", "Zpráva 4", "Zpráva 5"])
 	hud.oznam("Zpráva 5", "info")
-	_over("stejná hláška se neopakuje", _hlasky().size() == 4)
+	over("stejná hláška se neopakuje", _hlasky().size() == 4)
 	hud.ztmav(1.0, 0.0)
 	await create_timer(5.0).timeout
-	_over("pod tmou oznámení počkají", _hlasky().size() == 4)
+	over("pod tmou oznámení počkají", _hlasky().size() == 4)
 	hud.ztmav(0.0, 0.0)
 	await create_timer(5.0).timeout
-	_over("a na světle sama zmizí", _hlasky().is_empty())
+	over("a na světle sama zmizí", _hlasky().is_empty())
 
 
 func _hlasky() -> Array:
@@ -311,36 +293,36 @@ func _hlasky() -> Array:
 func _popisek() -> void:
 	await _najed(Vector2(600, 600))
 	hud.popisek("Postel", Vector2(600, 600))
-	await _cekej(3)
-	_over("popisek je vidět", _u("Popisek").visible)
+	await cekej(3)
+	over("popisek je vidět", _u("Popisek").visible)
 	await _klik(Vector2(600, 600))
 	_ceka("popisek nebrání kliknutí", [], ["mys 1"])
 	await _najed(Vector2(300, 150))
-	_over("nad kartou se schová", not _u("Popisek").visible)
+	over("nad kartou se schová", not _u("Popisek").visible)
 	await _najed(Vector2(600, 600))
-	_over("a vrátí se", _u("Popisek").visible)
+	over("a vrátí se", _u("Popisek").visible)
 	hud.popisek("", Vector2.ZERO)
-	await _cekej(2)
-	_over("prázdný text ho schová", not _u("Popisek").visible)
+	await cekej(2)
+	over("prázdný text ho schová", not _u("Popisek").visible)
 
 
 func _napoveda() -> void:
 	var n := _u("Napoveda")
 	hud.napoveda_ovladani(true)
 	await create_timer(4.6).timeout
-	_over("nápověda čeká na první krok", n.otevreno)
+	over("nápověda čeká na první krok", n.otevreno)
 	await _klik(Vector2(960, 540))
 	await create_timer(4.6).timeout
-	_over("po prvním kroku zmizí", not n.otevreno)
+	over("po prvním kroku zmizí", not n.otevreno)
 	s.svet.clear()
 	await _klavesa(KEY_F1)
-	_over("F1 ji vrátí", n.otevreno)
+	over("F1 ji vrátí", n.otevreno)
 	await _klavesa(KEY_W)
 	await create_timer(4.6).timeout
-	_over("vyvolaná nápověda sama nemizí", n.otevreno)
+	over("vyvolaná nápověda sama nemizí", n.otevreno)
 	_ceka("W propadne do bytu", [], ["klavesa W"])
 	await _klavesa(KEY_F1)
-	_over("F1 ji zavře", not n.otevreno)
+	over("F1 ji zavře", not n.otevreno)
 
 
 func _znacky_a_h() -> void:
@@ -353,17 +335,17 @@ func _znacky_a_h() -> void:
 	await _klavesa(KEY_E)
 	_ceka("E bez výzvy propadne", [], ["klavesa E"])
 	hud.vyzva("Otevřít dveře", Vector2(900, 500))
-	await _cekej(2)
-	_over("výzva stojí, kde má", _stred("Znacky/Vyzva").distance_to(Vector2(900, 500)) < 2.0)
+	await cekej(2)
+	over("výzva stojí, kde má", _stred("Znacky/Vyzva").distance_to(Vector2(900, 500)) < 2.0)
 	hud.vyzva("Otevřít dveře", Vector2(1700, 120))
-	await _cekej(2)
-	_over("výzva uhne kartě úkolu", not _u("Znacky/Vyzva").get_global_rect().intersects(_u("Ukol").get_global_rect()))
+	await cekej(2)
+	over("výzva uhne kartě úkolu", not _u("Znacky/Vyzva").get_global_rect().intersects(_u("Ukol").get_global_rect()))
 	await _klavesa(KEY_H)
-	_over("H rozhraní schová", not hud.visible)
+	over("H rozhraní schová", not hud.visible)
 	await _klik(Vector2(300, 150))
 	_ceka("skryté rozhraní nic nezachytí", [], ["mys 1"])
 	s.volby_tri()
-	_over("volba rozhraní vrátí", hud.visible)
+	over("volba rozhraní vrátí", hud.visible)
 
 
 # --- pomůcky ---
@@ -380,68 +362,23 @@ func _stred_uzlu(c: Control) -> Vector2:
 	return c.get_global_rect().get_center()
 
 
-func _over(co: String, ok: bool) -> void:
-	pocet += 1
-	if not ok:
-		chyby += 1
-	print("VSTUPY %s %s" % ["OK   " if ok else "CHYBA", co])
-
-
 ## Porovná, co od posledka přišlo jako signál a co propadlo do světa.
 func _ceka(co: String, signaly: Array, svet: Array) -> void:
 	var ok: bool = Array(s.signaly) == signaly and Array(s.svet) == svet
-	_over(co if ok else "%s | čekáno %s %s, přišlo %s %s" % [co, signaly, svet, s.signaly, s.svet], ok)
+	over(co if ok else "%s | čekáno %s %s, přišlo %s %s" % [co, signaly, svet, s.signaly, s.svet], ok)
 	s.signaly.clear()
 	s.svet.clear()
 
 
-func _cekej(n: int) -> void:
-	for i in n:
-		await process_frame
-
-
-func _xdotool(a: Array) -> void:
-	OS.execute("xdotool", PackedStringArray(a.map(func(x: Variant) -> String: return str(x))))
-
-
-func _klavesa(k: Key, snimku: int = 3) -> void:
-	if pres_okno:
-		_xdotool(["key", KLAVESY.get(k, OS.get_keycode_string(k))])
-	else:
-		for dolu: bool in [true, false]:
-			var e := InputEventKey.new()
-			e.keycode = k
-			e.physical_keycode = k
-			e.pressed = dolu
-			Input.parse_input_event(e)
-	await _cekej(snimku + (3 if pres_okno else 0))
+func _klavesa(k: Key, snimku := 2) -> void:
+	await klavesa(k)
+	await cekej(snimku)
 
 
 ## Bod je v souřadnicích rozhraní (1920×1080), okno může mít jinou velikost.
 func _najed(bod: Vector2) -> void:
-	var v_okne := root.get_screen_transform() * bod
-	if pres_okno:
-		_xdotool(["mousemove", roundi(v_okne.x), roundi(v_okne.y)])
-	else:
-		var e := InputEventMouseMotion.new()
-		e.position = v_okne
-		e.global_position = v_okne
-		Input.parse_input_event(e)
-	await _cekej(6 if pres_okno else 3)
+	await mys(root.get_final_transform() * bod)
 
 
-func _klik(bod: Vector2, tlacitko: MouseButton = MOUSE_BUTTON_LEFT, snimku: int = 3) -> void:
-	await _najed(bod)
-	var v_okne := root.get_screen_transform() * bod
-	if pres_okno:
-		# X11 čísluje prostřední a pravé tlačítko obráceně než Godot.
-		_xdotool(["click", {MOUSE_BUTTON_RIGHT: 3}.get(tlacitko, tlacitko)])
-	else:
-		for dolu: bool in [true, false]:
-			var e := InputEventMouseButton.new()
-			e.button_index = tlacitko
-			e.pressed = dolu
-			e.position = v_okne
-			e.global_position = v_okne
-			Input.parse_input_event(e)
-	await _cekej(snimku + (3 if pres_okno else 0))
+func _klik(bod: Vector2, b := MOUSE_BUTTON_LEFT) -> void:
+	await klik(root.get_final_transform() * bod, b)

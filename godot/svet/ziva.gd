@@ -38,7 +38,6 @@ static func povrch(p: Dictionary, textury: String) -> ShaderMaterial:
 
 ## Popis povrchu z povrchy.json přepsaný do shaderu. Stejně ho používá byt i postavy.
 static func vlastnosti(m: ShaderMaterial, p: Dictionary, textury: String) -> void:
-	Zastin.zaloz()
 	m.resource_name = p.get("nazev", "")
 	if _objem.is_empty(): _objem = JSON.parse_string(FileAccess.get_file_as_string(PODKLADY + "objem.json"))
 	m.set_shader_parameter("objem", load(PODKLADY + "objem.exr"))

@@ -1,14 +1,14 @@
 extends "res://nastroje/vstupy.gd"
-## Kamera, rozhraní a pauza skutečnými vstupy. Spuštění: nastroje/zkus.sh zkouska_ovladani [složka na snímky]
+## Kamera, rozhraní a pauza skutečnými vstupy. Spuštění: nastroje/zkus.sh nastroje/zkouska_ovladani [složka na snímky]
 
 
 func zkouska() -> void:
 	await spust()
 	var kam: Camera3D = h.get("kamera")
-	var hud: Node = h.get("hud")
 	await cekej(60)
 	var t := kam.global_position
-	await _tah(Vector2(12, 0), 20)
+	await tah(Vector2(960, 540), Vector2(12, 0), 20)
+	await cekej(60)
 	over("tažení otočí kameru", kam.global_position.distance_to(t) > 0.2)
 	await snimek("otoceno")
 	for i in 5: await klik(Vector2(960, 540), MOUSE_BUTTON_WHEEL_UP)
@@ -30,13 +30,13 @@ func zkouska() -> void:
 	await klavesa(KEY_ESCAPE)
 	await cekej(20)
 	over("další Esc nabídne pauzu", hud.get("_nabidka").otevreno)
-	var stoji: float = h.get("hra").cas
+	var stoji: float = hra.cas
 	await cekej(30)
-	over("v pauze čas stojí", is_equal_approx(h.get("hra").cas, stoji))
+	over("v pauze čas stojí", is_equal_approx(hra.cas, stoji))
 	await snimek("pauza")
 	await klavesa(KEY_1)
 	await cekej(10)
-	over("hrát dál pauzu zavře", not hud.get("_nabidka").otevreno and h.get("rezie").rezim == Rezie.Rezim.BYT)
+	over("hrát dál pauzu zavře", not hud.get("_nabidka").otevreno and v_byte())
 	await klavesa(KEY_H)
 	await cekej(20)
 	over("H schová rozhraní", not hud.visible)
@@ -50,42 +50,27 @@ func zkouska() -> void:
 	konec()
 
 
-func _tah(o: Vector2, kolikrat: int) -> void:
-	for dolu: bool in [true, false]:
-		var e := InputEventMouseButton.new()
-		e.button_index = MOUSE_BUTTON_RIGHT; e.pressed = dolu; e.position = Vector2(960, 540)
-		Input.parse_input_event(e)
-		if dolu:
-			for i in kolikrat:
-				var m := InputEventMouseMotion.new()
-				m.position = Vector2(960, 540) + o * i; m.relative = o; m.button_mask = MOUSE_BUTTON_MASK_RIGHT
-				Input.parse_input_event(m)
-				await process_frame
-	await cekej(60)
-
-
 ## Nová hra se ptá dvakrát a smaže obojí: život v bytě i servery.
 func _nova_hra() -> void:
-	var most: Most = h.get("most")
 	await az(func() -> bool: return most.bezi)
 	await most.zeptej_se({"co": "start"})
 	await most.zeptej_se({"co": "radek", "text": "mkdir zbytek"})
 	var pred := await most.zeptej_se({"co": "radek", "text": "ls"})
 	over("v terminálu je co mazat", "zbytek" in JSON.stringify(pred), pred)
-	(h.get("hra") as Hra).penize = 1
+	hra.penize = 1
 	h.call("uloz")
 	await klavesa(KEY_ESCAPE)
 	await cekej(10)
 	await klavesa(KEY_2)
 	await cekej(10)
-	over("nová hra se ještě jednou zeptá", h.get("hra").penize == 1 and h.get("hud").get("_nabidka").otevreno)
+	over("nová hra se ještě jednou zeptá", hra.penize == 1 and hud.get("_nabidka").otevreno)
+	var puvodni := h.get_instance_id()  # po klávese už tu stará scéna být nemusí
 	await klavesa(KEY_2)
-	var puvodni := h.get_instance_id()
 	over("nová hra se rozjede", await az(func() -> bool: return current_scene and current_scene.get_instance_id() != puvodni))
 	h = current_scene
+	zname()
 	await cekej(40)
-	over("peníze jsou zase na začátku", h.get("hra").penize > 1, h.get("hra").penize)
-	most = h.get("most")
+	over("peníze jsou zase na začátku", hra.penize > 1, hra.penize)
 	over("servery taky naběhnou", await az(func() -> bool: return most.bezi))
 	await most.zeptej_se({"co": "start"})
 	var o := await most.zeptej_se({"co": "radek", "text": "ls"})

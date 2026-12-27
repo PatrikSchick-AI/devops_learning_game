@@ -5,11 +5,9 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as game from '../src/engine/game.js';
 import * as world from '../src/engine/world.js';
-import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, finish, output, reach, run, solve, startOf, step } from './helpers.mjs';
 
-const step = (S) => game.currentStep(S)?.id;
 const editOf = (S) => game.currentStep(S).solution(S).find((action) => action.edit);
-const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
 const last = (S) => S.shell[0].last;
 
 // ---------------------------------------------------------------- ovládání z terminálu

@@ -245,22 +245,24 @@ function parseArgs(verb, args) {
   return found;
 }
 
+/** Co se se souborem stalo, písmenem z git status -s. */
+const change = (old, now) => (old === undefined ? 'A' : now === undefined ? 'D' : 'M');
+const LONG = { A: 'new file:  ', D: 'deleted:   ', M: 'modified:  ' };
+
 const VERBS = {
   status(ctx, { repo, state }, { flags }) {
     const { committed, next, disk } = state;
     if (['-s', '--short', '--porcelain'].some((flag) => flags.has(flag))) {
-      const letter = (old, now) => (old === undefined ? 'A' : now === undefined ? 'D' : 'M');
       for (const n of [...new Set([...state.staged, ...state.modified])].sort()) {
-        const staged = state.staged.includes(n) ? letter(get(committed, n), get(next, n)) : ' ';
-        ctx.out(`${staged}${state.modified.includes(n) ? letter(get(next, n), get(disk, n)) : ' '} ${n}\n`);
+        const staged = state.staged.includes(n) ? change(get(committed, n), get(next, n)) : ' ';
+        ctx.out(`${staged}${state.modified.includes(n) ? change(get(next, n), get(disk, n)) : ' '} ${n}\n`);
       }
       for (const n of state.untracked) ctx.out(`?? ${n}\n`);
       return 0;
     }
-    const kind = (old, now) => (old === undefined ? 'new file:  ' : now === undefined ? 'deleted:   ' : 'modified:  ');
     ctx.out(`On branch main\nYour branch is ${repo.ahead.length ? `ahead of 'origin/main' by ${repo.ahead.length} commit(s).` : "up to date with 'origin/main'."}\n`);
-    if (state.staged.length) ctx.out(`\nChanges to be committed:\n${state.staged.map((n) => `\t${kind(get(committed, n), get(next, n))} ${n}\n`).join('')}`);
-    if (state.modified.length) ctx.out(`\nChanges not staged for commit:\n${state.modified.map((n) => `\t${kind(next[n], get(disk, n))} ${n}\n`).join('')}`);
+    if (state.staged.length) ctx.out(`\nChanges to be committed:\n${state.staged.map((n) => `\t${LONG[change(get(committed, n), get(next, n))]} ${n}\n`).join('')}`);
+    if (state.modified.length) ctx.out(`\nChanges not staged for commit:\n${state.modified.map((n) => `\t${LONG[change(get(next, n), get(disk, n))]} ${n}\n`).join('')}`);
     if (state.untracked.length) ctx.out(`\nUntracked files:\n${state.untracked.map((n) => `\t${n}\n`).join('')}`);
     if (!state.staged.length) ctx.out(state.modified.length || state.untracked.length ? '\nno changes added to commit\n' : 'nothing to commit, working tree clean\n');
     return 0;

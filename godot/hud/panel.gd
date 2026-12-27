@@ -1,11 +1,10 @@
 extends Control
-## Okno pro tlačítka 2 až 8: vlevo seznam, vpravo detail vybrané položky a co se s ní dá dělat.
+## Okno pro tlačítka 2 až 8: vlevo seznam, vpravo detail vybrané položky.
 
 const Styl := preload("res://hud/styl.gd")
 const Ram := preload("res://hud/ram.gd")
 const Seznam := preload("res://hud/seznam.gd")
 
-signal akce(polozka: Variant, akce: Variant)
 signal zavreno
 
 const SIRKA_SEZNAMU := 372.0
@@ -13,7 +12,7 @@ const SIRKA_DETAILU := 456.0
 ## Známé stavy mají vlastní barvu, jiný text se ukáže tak, jak přišel.
 const STAVY := {
 	"nove": ["nové", Styl.MATA], "aktivni": ["probíhá", Styl.JANTAR], "hotovo": ["hotovo", Styl.TLUMENY],
-	"zamceno": ["zamčeno", Styl.TLUMENY], "spatne": ["problém", Color("ff8a80")],
+	"zamceno": ["zamčeno", Styl.TLUMENY], "spatne": ["problém", Styl.CHYBA],
 }
 
 var cislo := 0
@@ -23,7 +22,6 @@ var _posun_seznamu := ScrollContainer.new()
 var _seznam := Seznam.new()
 var _detail := VBoxContainer.new()
 var _posun_textu: ScrollContainer
-var _akce: Seznam
 var _polozky: Array = []
 
 
@@ -85,15 +83,11 @@ func klavesa(kod: Key) -> bool:
 			_seznam.posun(-1 if kod == KEY_UP else 1)
 			if _seznam.vybrany >= 0:
 				_posun_seznamu.ensure_control_visible(_seznam.radky()[_seznam.vybrany])
-		KEY_LEFT, KEY_RIGHT:
-			if _akce:
-				_akce.posun(-1 if kod == KEY_LEFT else 1)
 		KEY_PAGEUP, KEY_PAGEDOWN:
 			if _posun_textu:
 				_posun_textu.scroll_vertical += int(_posun_textu.size.y * 0.8) * (-1 if kod == KEY_PAGEUP else 1)
-		KEY_ENTER, KEY_KP_ENTER, KEY_E:
-			if _akce:
-				_akce.potvrd()
+		# Otevřené okno si je nechá, aby za ním Karel nezačal mluvit.
+		KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_KP_ENTER, KEY_E: pass
 		_:
 			return false
 	return true
@@ -110,11 +104,8 @@ func _stav(p: Dictionary) -> Array:
 
 
 func _uklid_detail() -> void:
-	_akce = null
 	_posun_textu = null
-	for d in _detail.get_children():
-		_detail.remove_child(d)
-		d.queue_free()
+	Styl.smaz_deti(_detail)
 
 
 func _ukaz_detail(index: int) -> void:
@@ -131,19 +122,3 @@ func _ukaz_detail(index: int) -> void:
 	_posun_textu.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_posun_textu.add_child(clanek)
 	_detail.add_child(_posun_textu)
-	var radky: Array[Dictionary] = []
-	for a: Dictionary in p.get("akce", []):
-		radky.append({"nadpis": a.get("popisek", ""), "podnadpis": "" if a.get("jde", true) else a.get("duvod", ""), "jde": a.get("jde", true), "tucne": true})
-	if radky.is_empty():
-		return
-	_akce = Seznam.new()
-	_akce.napln(radky, SIRKA_DETAILU - 16.0)
-	_akce.potvrzeno.connect(func(i: int) -> void: akce.emit(_id(index), p["akce"][i].get("id")))
-	_akce.posun(1)
-	# Víc činností se posouvá zvlášť, aby na text vždy zbylo místo.
-	var posun_akci := ScrollContainer.new()
-	Styl.posuvnik(posun_akci)
-	posun_akci.add_child(_akce)
-	_detail.add_child(posun_akci)
-	# Až ve stromu, mimo něj výška nepočítá mezery mezi řádky.
-	posun_akci.custom_minimum_size.y = minf(_akce.get_combined_minimum_size().y, 236.0)

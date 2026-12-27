@@ -21,8 +21,6 @@ var pocitac: Pocitac
 var hud: Node
 var mesto: Node
 var lampy_sviti := 1.0
-## Pro focení: zastaví čas a přebije hodinu.
-var foto_hodina := -1.0
 var _posledni_minuta := -1
 var _ulozit_za := UKLADAT_PO
 var _zmeneno := false
@@ -102,7 +100,7 @@ func _process(delta: float) -> void:
 
 ## Světlo z okna podle hodiny: ve dne šedé a silné, večer modré, v noci skoro žádné.
 func _svetlo(cas: float) -> void:
-	var h := foto_hodina if foto_hodina >= 0.0 else fmod(cas, Hra.DEN) / 60.0
+	var h := fmod(cas, Hra.DEN) / 60.0
 	var d := clampf(sin((h - 6.0) / 13.0 * PI) * 1.6, 0.0, 1.0) if h > 6.0 and h < 19.0 else 0.0
 	var soumrak := clampf(1.0 - absf(h - 19.2) / 3.0, 0.0, 1.0)
 	var okno := Vector3(0.22, 0.24, 0.30) + Vector3(0.82, 0.80, 0.74) * soumrak + Vector3(21.0, 14.5, 9.0) * d
@@ -199,20 +197,3 @@ func _nabidka_pauzy(id: Variant) -> void:
 			_varovan = false  # tady se hráč nerozhodl skončit za každou cenu
 			_skonci()
 		&"bez_ulozeni": get_tree().quit()
-
-
-# ---------------------------------------------------------------- focení
-
-func na_fotku() -> void:
-	rezie.rychlost = 0
-
-
-func foto_zhasnuto() -> void:
-	rezie.rychlost = 0
-	hra.sviti = false
-
-
-func foto_den() -> void:
-	rezie.rychlost = 0
-	foto_hodina = 12.5
-	hra.sviti = false

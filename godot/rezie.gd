@@ -160,10 +160,7 @@ func _dohlas() -> void:
 func _tlacitko(cislo: int) -> void:
 	if rezim != Rezim.BYT: return
 	if cislo == 1: return ovladani.jdi_k(&"pocitac")
-	var data := hra.panel(cislo)
-	data.erase("titul")  # okno se jmenuje jako tlačítko, které ho otevřelo
-	if cislo == 5: data = await _dovednosti()
-	hud.panel(cislo, data)
+	hud.panel(cislo, await _dovednosti() if cislo == 5 else hra.panel(cislo))
 	hra.precti(cislo)
 
 

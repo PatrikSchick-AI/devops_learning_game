@@ -8,9 +8,7 @@ uniform float hustota : hint_range(0.0, 1.0) = 0.30;
 uniform float rychlost = 0.32;
 uniform float faze = 0.0;
 
-float nahoda(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
+#include "res://mesto/nahoda.gdshaderinc"
 
 float sum_hodnot(vec2 p) {
 	vec2 i = floor(p);

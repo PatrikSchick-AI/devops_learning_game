@@ -95,7 +95,7 @@ export class Most {
         // Kdo jde spát po půlnoci, prospí ještě noc po předchozím dni.
         if (game.canSleep(S)) S.day = denPodle(S.clock - MORNING);
         const noc = game.goToSleep(S);
-        return noc ? { udalosti: noc.events, rada: rada(S, noc.report) } : { udalosti: [], beze_zpravy: true };
+        return noc ? { udalosti: noc.events, rada: rada(S, noc.report) } : { udalosti: [] };
       }
       case 'pohled': if (!Object.hasOwn(zalozky, jaky)) throw new Error(`neznámá záložka ${jaky}`); return { zalozka: zalozky[jaky](S) };
       case 'od_zacatku_mise': {

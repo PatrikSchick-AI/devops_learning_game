@@ -15,12 +15,12 @@ const FLEET = NUMBERS.map((n) => `vps-${n}`);
 
 const vps1 = (S) => S.hosts['vps-01'];
 /** Kde má hráč hru. Složku si volí sám, takže s ní řešení musí počítat. */
-export const gameDir = (S, name = 'vps-01') => {
+const gameDir = (S, name = 'vps-01') => {
   const host = S.hosts[name];
   return appOf(host)?.cwd ?? Object.keys(host.git)[0] ?? APP;
 };
 /** Služba hry. Cizí, která do složky hry nemíří, hráči žádné řešení nepřepíše. */
-export const unitOf = (S, name = 'vps-01') => {
+const unitOf = (S, name = 'vps-01') => {
   const units = Object.entries(S.hosts[name].units);
   const own = units.find(([, { gone, def }]) => !gone && `${def.exec} ${def.cwd}`.includes(gameDir(S, name)));
   return appOf(S.hosts[name])?.svc ?? (own ?? units.find(([, { def }]) => !def.exec))?.[0] ?? 'krypta.service';

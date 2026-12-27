@@ -9,8 +9,6 @@ uniform float radkovani : hint_range(0.0, 0.2) = 0.035;
 uniform float zivost : hint_range(0.0, 1.0) = 1.0; // 0 = nehybný obrázek
 uniform float lesk : hint_range(0.0, 1.0) = 0.12; // drsnost skla
 
-uniform float posun_casu = 0.0; // vteřiny; rozfázuje víc obrazovek a pomáhá při zkoušení
-
 const vec2 ROZMER = vec2(1920.0, 1080.0);
 const float VLEVO = 1284.0;      // levý okraj terminálu
 const float VPRAVO = 1918.0;
@@ -59,7 +57,7 @@ void fragment() {
 	vec2 dy = dFdy(UV);
 	vec2 p = UV * ROZMER;
 	vec3 barva = textureGrad(obraz, UV, dx, dy).rgb;
-	float t = TIME + posun_casu;
+	float t = TIME;
 
 	if (zivost > 0.5 && p.x > VLEVO && p.y > NAHORE && p.y < NAHORE + RADEK * MIST) {
 		// Terminál opakuje dvanáct řádků předlohy: příkaz se vypíše, naskočí výstup, chvíli klid.

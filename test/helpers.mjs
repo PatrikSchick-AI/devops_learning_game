@@ -15,6 +15,9 @@ export function act(S, action) {
   return game.run(S, action.cmd);
 }
 
+/** Id rozdělaného kroku, mimo rozehranou misi její fáze. */
+export const step = (S) => game.currentStep(S)?.id ?? S.stage;
+
 export const tail = (S, count = 6) => S.term.slice(-count).map((row) => row.s).join('');
 
 /** Projde krok řešením z pátého stupně nápovědy. */
@@ -60,6 +63,9 @@ export function output(S, command) {
   game.run(S, command);
   return S.term.filter((row) => row.k !== 'cmd').map((row) => row.s).join('');
 }
+
+/** Pošle řádky za sebou a vrátí všechno, co vypsaly. */
+export const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
 
 /** Dojde na krok `stepId` v aktuální misi. */
 export function reach(S, stepId) {

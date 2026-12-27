@@ -1,17 +1,16 @@
-extends SceneTree
+extends "res://nastroje/zaklad.gd"
 ## Zkouška chůze bez obrazovky: godot --headless --path <projekt> -s res://pohyb/zkouska_pohybu.gd
 ## Projde všechna místa ze všech míst a příkazy v každé chvíli mění. Čas posouvá sama, takže nezávisí na rychlosti počítače.
 
 const KROK := 1.0 / 60.0
 const Postava_ := preload("res://pohyb/zkouska_postava.gd")
+const Prekazky := preload("res://nastroje/prekazky.gd")
 const O := preload("res://pohyb/ovladani.gd")
 ## Bližší střed buňky s nábytkem než tohle znamená, že postava jde skrz něj: poloměr 22 cm bez půlky úhlopříčky vlastní buňky.
 const NEJBLIZ := 0.185
 ## V uličce mezi postelí a gaučem se vejdou jen nohy (důvod je v nastroje/prekazky.gd). Skutečná peřina a gauč jsou od cesty 12 cm a víc.
-const ULICKA := Rect2(1.0, -1.2, 1.45, 0.25)
 const NEJBLIZ_V_ULICCE := 0.075
 
-var chyby := 0
 var o: Ovladani
 var postava: Node3D
 var karel := Node3D.new()
@@ -50,13 +49,7 @@ func _initialize() -> void:
 	_karel()
 	_sipky()
 	_nahodne_cesty()
-	print("POHYB chyb: %d" % chyby)
-	quit(1 if chyby else 0)
-
-
-func _over(co: String, ok: bool, k_tomu: Variant = "") -> void:
-	if ok: print("POHYB OK    ", co)
-	else: print("POHYB CHYBA ", co, "  ", k_tomu); chyby += 1
+	konec()
 
 
 ## Jeden snímek. Hlídá, že postava neskáče a mimo sedání a vstávání není v nábytku.
@@ -71,7 +64,7 @@ func _snimek() -> void:
 
 func _v_nabytku(bod: Vector3) -> bool:
 	var b := Vector2(bod.x, bod.z)
-	var smi := NEJBLIZ_V_ULICCE if ULICKA.has_point(b) else NEJBLIZ
+	var smi := NEJBLIZ_V_ULICCE if Prekazky.ULICKA.has_point(b) else NEJBLIZ
 	for n in nabytek:
 		if n.distance_squared_to(b) < smi * smi: return true
 	return false
@@ -107,20 +100,20 @@ func _nahodne_cesty() -> void:
 		var cil: Vector3 = bod.call()
 		var cesta := o.navigace.cesta(bod.call(), cil)
 		if cesta.is_empty() or cesta[-1].distance_to(cil) > 0.01: spatne += 1
-	_over("1500 náhodných cest vede do cíle", spatne == 0, spatne)
+	over("1500 náhodných cest vede do cíle", spatne == 0, spatne)
 
 
 func _rozmisteni() -> void:
 	var s: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://../smer/scena.json"))
 	var h: Dictionary = s.postavy.hrac
 	var zidle: Dictionary = Mista.SEZNAM[&"pocitac"].kotva
-	_over("židle sedí na scena.json", zidle.bod.is_equal_approx(Vector3(h.x, 0, -h.y)) and is_equal_approx(zidle.uhel, deg_to_rad(180.0 + h.otoceni)))
-	_over("postel sedí na scena.json", Mista.SEZNAM[&"postel"].kotva.bod.is_equal_approx(Vector3(s.veci.postel.x, 0, -s.veci.postel.y)))
+	over("židle sedí na scena.json", zidle.bod.is_equal_approx(Vector3(h.x, 0, -h.y)) and is_equal_approx(zidle.uhel, deg_to_rad(180.0 + h.otoceni)))
+	over("postel sedí na scena.json", Mista.SEZNAM[&"postel"].kotva.bod.is_equal_approx(Vector3(s.veci.postel.x, 0, -s.veci.postel.y)))
 	for id in Mista.SEZNAM:
 		var p := Mista.postaveni(id, karel, o.navigace)
 		if Mista.SEZNAM[id].get("kotva", {}).get("tam", &"") == &"sedni":
-			_over("k místu %s se sedá z 0,60 m" % id, absf(Vector2(p.stoj.x, p.stoj.z).distance_to(Vector2(Mista.SEZNAM[id].kotva.bod.x, Mista.SEZNAM[id].kotva.bod.z)) - 0.6) < 0.005)
-		_over("u místa %s se dá stát" % id, o.navigace.volno(p.stoj) and not _v_nabytku(p.stoj), p.stoj)
+			over("k místu %s se sedá z 0,60 m" % id, absf(Vector2(p.stoj.x, p.stoj.z).distance_to(Vector2(Mista.SEZNAM[id].kotva.bod.x, Mista.SEZNAM[id].kotva.bod.z)) - 0.6) < 0.005)
+		over("u místa %s se dá stát" % id, o.navigace.volno(p.stoj) and not _v_nabytku(p.stoj), p.stoj)
 
 
 func _vsude_odevsad() -> void:
@@ -138,28 +131,28 @@ func _vsude_odevsad() -> void:
 			for i in range(1, c.size()):
 				delka += c[i].distance_to(c[i - 1])
 				for k in 5:
-					if _v_nabytku(c[i - 1].lerp(c[i], k / 4.0)): _over("cesta %s → %s vede volnem" % [odkud, kam], false, c[i])
+					if _v_nabytku(c[i - 1].lerp(c[i], k / 4.0)): over("cesta %s → %s vede volnem" % [odkud, kam], false, c[i])
 				if i > 1: nejhorsi = maxf(nejhorsi, (c[i] - c[i - 1]).angle_to(c[i - 1] - c[i - 2]))
 			# Nejkratší cesta po buňkách mřížky, bez narovnání a hlazení.
 			var po_bunkach := 0.0
 			var b_ := o.navigace._mrizka.get_point_path(o.navigace._na_bunku(a), o.navigace._na_bunku(b))
 			for i in range(1, b_.size()): po_bunkach += b_[i].distance_to(b_[i - 1]) * o.navigace._bunka
 			delsi = maxf(delsi, delka / maxf(po_bunkach, 0.5))
-			if c[0].distance_to(a) > 0.001 or c[-1].distance_to(b) > 0.001: _over("cesta %s → %s má správné konce" % [odkud, kam], false)
+			if c[0].distance_to(a) > 0.001 or c[-1].distance_to(b) > 0.001: over("cesta %s → %s má správné konce" % [odkud, kam], false)
 			doslo.clear()
 			o.jdi_k(kam)
 			var cas := _dokonci()
 			var problem := _stoji_u(kam)
-			if cas < 0.0 or problem or doslo != [kam]: _over("%s → %s" % [odkud, kam], false, [cas, problem, doslo])
+			if cas < 0.0 or problem or doslo != [kam]: over("%s → %s" % [odkud, kam], false, [cas, problem, doslo])
 			elif kam == &"postel" or odkud == &"postel": postel_ok += 1
-	_over("do postele a z postele se dojde ze všech míst", postel_ok == 2 * (Mista.SEZNAM.size() - 1), postel_ok)
-	_over("ze všech míst se dojde ke všem", chyby == 0)
-	_over("cesta nemá zuby, největší zlom %.0f°" % rad_to_deg(nejhorsi), nejhorsi < deg_to_rad(35))
-	_over("cesta nedělá okliky, nejvíc %.2f násobek nejkratší po mřížce" % delsi, delsi < 1.08)
-	_over("postava neprošla nábytkem", v_nabytku == 0, v_nabytku)
-	_over("chodí rychlostí, na kterou je spočítaná chůze", is_equal_approx(nejrychleji, Postava_.RYCHLOST_CHUZE), nejrychleji)
+	over("do postele a z postele se dojde ze všech míst", postel_ok == 2 * (Mista.SEZNAM.size() - 1), postel_ok)
+	over("ze všech míst se dojde ke všem", chyby == 0)
+	over("cesta nemá zuby, největší zlom %.0f°" % rad_to_deg(nejhorsi), nejhorsi < deg_to_rad(35))
+	over("cesta nedělá okliky, nejvíc %.2f násobek nejkratší po mřížce" % delsi, delsi < 1.08)
+	over("postava neprošla nábytkem", v_nabytku == 0, v_nabytku)
+	over("chodí rychlostí, na kterou je spočítaná chůze", is_equal_approx(nejrychleji, Postava_.RYCHLOST_CHUZE), nejrychleji)
 	# Nejrychlejší dovolený posun je přesun ze stání do lehu, 1,15 m za 2,4 s.
-	_over("postava neskočila, nejdelší krok %.1f cm" % (nejvetsi_skok * 100), nejvetsi_skok < 0.03)
+	over("postava neskočila, nejdelší krok %.1f cm" % (nejvetsi_skok * 100), nejvetsi_skok < 0.03)
 
 
 ## Náhodné příkazy v náhodných chvílích (pokaždé stejných). Po každé desítce počká a zkontroluje, že platí ten poslední.
@@ -194,10 +187,10 @@ func _zmeny_prikazu() -> void:
 		elif posledni not in [&"", &"vstan"]: problem = _stoji_u(posledni)
 		if not problem and doslo.size() != 1 and posledni != &"vstan": problem = "konec ohlásil %d krát" % doslo.size()
 		if not problem: problem = _poradi_pohybu()
-		if problem: _over("série %d, naposled '%s'" % [serie, posledni], false, problem)
-	_over("1500 náhodných příkazů postavu nerozbilo", chyby == pred)
-	_over("příkazy přišly i během chůze, otáčení, sedání, sezení a vstávání", [1, 3, 4, 5, 6].all(func(st: int) -> bool: return kdy.get(st, 0) >= 20), kdy)
-	_over("ani při změnách neprošel nábytkem a neskočil, nejdelší krok %.1f cm" % (nejvetsi_skok * 100), v_nabytku == 0 and nejvetsi_skok < 0.03, v_nabytku)
+		if problem: over("série %d, naposled '%s'" % [serie, posledni], false, problem)
+	over("1500 náhodných příkazů postavu nerozbilo", chyby == pred)
+	over("příkazy přišly i během chůze, otáčení, sedání, sezení a vstávání", [1, 3, 4, 5, 6].all(func(st: int) -> bool: return kdy.get(st, 0) >= 20), kdy)
+	over("ani při změnách neprošel nábytkem a neskočil, nejdelší krok %.1f cm" % (nejvetsi_skok * 100), v_nabytku == 0 and nejvetsi_skok < 0.03, v_nabytku)
 
 
 ## Kdo si sedl, musí před chůzí vstát, a pohyb sednutí se dohraje.
@@ -220,11 +213,11 @@ func _vypnute_ovladani() -> void:
 	e.position = o.kamera.unproject_position(Vector3(4.6, 0, -1.6))
 	root.push_input(e, true)
 	_dokonci()
-	_over("vypnuté ovládání nebere klik a dokončí cestu do postele", _stoji_u(&"postel") == "", _stoji_u(&"postel"))
+	over("vypnuté ovládání nebere klik a dokončí cestu do postele", _stoji_u(&"postel") == "", _stoji_u(&"postel"))
 	o.povoleno = true
 	root.push_input(e, true)
 	_dokonci()
-	_over("zapnuté klik vezme, vstane z postele a dojde na podlahu", postava.global_position.distance_to(Vector3(4.6, 0, -1.6)) < 0.02, postava.global_position)
+	over("zapnuté klik vezme, vstane z postele a dojde na podlahu", postava.global_position.distance_to(Vector3(4.6, 0, -1.6)) < 0.02, postava.global_position)
 
 
 func _karel() -> void:
@@ -237,16 +230,16 @@ func _karel() -> void:
 		_snimek()
 	_dokonci()
 	var k := karel.position - postava.global_position
-	_over("ke Karlovi dojde na metr a otočí se", absf(k.length() - 1.0) < 0.06 and postava.global_basis.z.angle_to(k) < 0.03, k)
+	over("ke Karlovi dojde na metr a otočí se", absf(k.length() - 1.0) < 0.06 and postava.global_basis.z.angle_to(k) < 0.03, k)
 	# Karel stojí v cestě mezi dveřmi a gaučem.
 	karel.position = Vector3(4.6, 0, -1.9)
 	var nejbliz := INF
 	for b in o.navigace.cesta(Mista.SEZNAM[&"dvere"].stoj, Mista.SEZNAM[&"gauc"].stoj): nejbliz = minf(nejbliz, b.distance_to(karel.position))
-	_over("cesta Karla obejde, nejblíž %.2f m" % nejbliz, nejbliz > 0.4)
+	over("cesta Karla obejde, nejblíž %.2f m" % nejbliz, nejbliz > 0.4)
 	karel.hide()
 	o.umisti(&"lednice")
 	o.jdi_k(&"karel")
-	_over("ke schovanému Karlovi se nejde", o._stav == O.Stav.STOJI)
+	over("ke schovanému Karlovi se nejde", o._stav == O.Stav.STOJI)
 
 
 func _sipky() -> void:
@@ -254,11 +247,11 @@ func _sipky() -> void:
 	v_nabytku = 0
 	_klavesa(KEY_D, true)
 	for i in 60 * 3: _snimek()
-	_over("šipka nejdřív zvedne ze židle", postava.pohyb == &"stoji" or postava.pohyb == &"jde", postava.pohyb)
+	over("šipka nejdřív zvedne ze židle", postava.pohyb == &"stoji" or postava.pohyb == &"jde", postava.pohyb)
 	for i in 60 * 3: _snimek()
 	_klavesa(KEY_D, false)
 	for i in 60: _snimek()
-	_over("vpravo zastaví o nábytek", o._stav == O.Stav.STOJI and postava.pohyb == &"stoji" and postava.global_position.x > 4.7, postava.global_position)
+	over("vpravo zastaví o nábytek", o._stav == O.Stav.STOJI and postava.pohyb == &"stoji" and postava.global_position.x > 4.7, postava.global_position)
 	# Šikmo proti konferenčnímu stolku a dál podél něj.
 	postava.global_position = Vector3(4.3, 0, -2.5)
 	_klavesa(KEY_A, true)
@@ -267,8 +260,8 @@ func _sipky() -> void:
 	_klavesa(KEY_A, false)
 	_klavesa(KEY_S, false)
 	for i in 60: _snimek()
-	_over("šikmo klouže podél překážky", postava.global_position.distance_to(Vector3(4.3, 0, -2.5)) > 1.4, postava.global_position)
-	_over("ani šipkami neprojde nábytkem", v_nabytku == 0, v_nabytku)
+	over("šikmo klouže podél překážky", postava.global_position.distance_to(Vector3(4.3, 0, -2.5)) > 1.4, postava.global_position)
+	over("ani šipkami neprojde nábytkem", v_nabytku == 0, v_nabytku)
 
 
 func _klavesa(k: Key, dolu: bool) -> void:

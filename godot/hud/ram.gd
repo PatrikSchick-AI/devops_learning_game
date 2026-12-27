@@ -61,8 +61,7 @@ func nadepis(titul: String, popis: String, ikona: String, barva: Color) -> void:
 func _kresli_krizek(k: BaseButton) -> void:
 	if k.is_hovered():
 		Styl.pilulka(k, Rect2(Vector2.ZERO, k.size), 9, Color(1, 1, 1, 0.08))
-	Styl.pilulka(k, Rect2(8, 5, 42, 24), 7, Color(0.06, 0.08, 0.1, 0.96), Color(0.82, 0.88, 0.95, 0.42), 1)
-	Styl.napis(k, Vector2(29, 17), "Esc", Styl.tucne(), 15, Styl.TEXT, 0)
+	Styl.stitek(k, Rect2(8, 5, 42, 24), "Esc", 15)
 	var s := Vector2(71, 17)
 	for d: Vector2 in [Vector2(6, 6), Vector2(6, -6)]:
 		k.draw_line(s - d, s + d, Styl.TEXT, 2.2, true)

@@ -75,9 +75,7 @@ func _draw() -> void:
 	else:
 		Styl.ikona(self, ikona, stred, 47.0, barva)
 
-	var stitek := Rect2(size.x * 0.5 - 15, size.y - 18 + y, 30, 25)
-	Styl.pilulka(self, stitek, 7, Color(0.06, 0.08, 0.1, 0.96), Color(0.82, 0.88, 0.95, 0.42), 1)
-	Styl.napis(self, stitek.get_center(), str(cislo), Styl.tucne(), 16, Styl.TEXT, 0)
+	Styl.stitek(self, Rect2(size.x * 0.5 - 15, size.y - 18 + y, 30, 25), str(cislo), 16)
 
 	if odznak > 0:
 		var s := Vector2(size.x - 13, 12 + y)

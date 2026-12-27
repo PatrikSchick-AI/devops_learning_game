@@ -152,32 +152,4 @@ func _otoc_hlavu() -> void:
 
 func _oblec() -> void:
 	var povrchy: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PODKLADY + "povrchy.json")).povrchy
-	if ResourceLoader.exists("res://svet/ziva.gd"):
-		load("res://svet/ziva.gd").oblec(_model, povrchy, PODKLADY + "textury/")
-		return
-	# Bez světla z bytu (zkušební projekt) stačí obyčejné materiály.
-	for cast: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
-		for i in cast.mesh.get_surface_count():
-			cast.set_surface_override_material(i, _obycejny(povrchy.get(cast.mesh.surface_get_material(i).resource_name, {})))
-
-
-func _obycejny(p: Dictionary) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	var b: Array = p.get("barva", [1, 1, 1])
-	m.albedo_color = Color(b[0], b[1], b[2]).linear_to_srgb()
-	m.vertex_color_use_as_albedo = p.get("vrcholy", false)
-	m.roughness = p.get("drsnost", 0.7)
-	m.metallic = p.get("kov", 0.0)
-	if p.has("t_barva"): m.albedo_texture = load(PODKLADY + "textury/" + String(p.t_barva))
-	if p.has("t_normala"):
-		m.normal_enabled = true
-		m.normal_texture = load(PODKLADY + "textury/" + String(p.t_normala))
-		m.normal_scale = p.sila_normaly
-	if p.has("t_arm"):
-		m.roughness_texture = load(PODKLADY + "textury/" + String(p.t_arm))
-		m.roughness_texture_channel = int(p.drsnost_kanal) as BaseMaterial3D.TextureChannel
-	if p.get("vyrez", false):
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		m.alpha_scissor_threshold = 0.45
-	if p.get("dvojite", false): m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return m
+	Ziva.oblec(_model, povrchy, PODKLADY + "textury/")

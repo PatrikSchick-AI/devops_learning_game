@@ -131,5 +131,3 @@ export const SKILLS = [
   { id: 'iam', branch: 'security', name: 'IAM', what: 'Kdo smí co a na čem. Správná odpověď je skoro vždycky „co nejmíň“.', sources: [link('AWS IAM: doporučení', 'https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html')] },
   { id: 'cloud-security', branch: 'security', name: 'Bezpečnost cloudu', what: 'Za hardware ručí poskytovatel, za nastavení ty. A nejčastěji ho otevře do světa právě špatné nastavení.', sources: [link('Sdílená odpovědnost', 'https://aws.amazon.com/compliance/shared-responsibility-model/')] },
 ];
-
-export const CHAPTER_ONE = SKILLS.filter((skill) => skill.unlock).length;

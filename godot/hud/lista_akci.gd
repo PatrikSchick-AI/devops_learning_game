@@ -28,7 +28,6 @@ func _ready() -> void:
 		t.nazev = AKCE[i][0]
 		t.ikona = AKCE[i][1]
 		t.barva = Color(AKCE[i][2] as String)
-		t.odznak = 1 if i == 2 else 0
 		t.position = Vector2(i * 101.0, 0)
 		t.size = Vector2(89, 87)
 		add_child(t)

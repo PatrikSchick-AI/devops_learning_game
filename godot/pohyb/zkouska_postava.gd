@@ -2,7 +2,7 @@ extends Node3D
 ## Zástupná postava pro zkoušky pohybu: kapsle s nosem, stejné metody a signály jako Postava.
 
 signal dohrano(pohyb: StringName)
-const RYCHLOST_CHUZE := 1.3
+const RYCHLOST_CHUZE := Postava.RYCHLOST_CHUZE
 const DELKY: Dictionary[StringName, float] = {&"sedni": 1.6, &"vstan": 1.4, &"lehni": 2.6, &"vstan_z_postele": 2.4, &"bere": 1.5}
 ## Výška těla a sklon na konci pohybu, aby na fotkách bylo poznat, co postava dělá.
 const POZY: Dictionary[StringName, Vector2] = {&"sedni": Vector2(1.35, 0), &"sedi": Vector2(1.35, 0), &"pise": Vector2(1.35, 0), &"lehni": Vector2(1.75, -90), &"lezi": Vector2(1.75, -90)}

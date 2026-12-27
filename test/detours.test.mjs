@@ -4,14 +4,12 @@ import assert from 'node:assert/strict';
 import * as game from '../src/engine/game.js';
 import { logProtected } from '../src/engine/services.js';
 import { trouble } from '../src/content/missions.js';
-import { act, at, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, at, finish, output, run, solve, step } from './helpers.mjs';
 
 const UNIT = '/etc/systemd/system/krypta.service';
 const CONF = '/etc/nginx/conf.d/krypta.conf';
 const CODE = '/home/deploy/apps/server';
-const step = (S) => game.currentStep(S)?.id ?? S.stage;
 const nudge = (S) => game.currentStep(S).nudge?.(S) ?? trouble(S);
-const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
 const write = (S, path, text) => act(S, { edit: path, text, cmd: `sudo nano ${path}` });
 
 function login(S, host) {

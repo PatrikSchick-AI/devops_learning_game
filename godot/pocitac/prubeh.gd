@@ -3,7 +3,6 @@ extends Control
 ## Oznámení má vlastní místo, takže nikdy nezakryje text, který hráč zrovna čte.
 
 const Styl := preload("res://hud/styl.gd")
-const Sklo := preload("res://hud/sklo.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
 
 const UKAZ := 4.0
@@ -19,10 +18,7 @@ var _zablesk := 0.0
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
-	var sklo := Sklo.new(14.0)
-	sklo.nastav_parametr("nadech", Color(0.055, 0.071, 0.09, 0.88))
-	sklo.set_anchors_preset(PRESET_FULL_RECT)
-	add_child(sklo)
+	add_child(Vzhled.sklo())
 	set_process(false)
 
 
@@ -64,7 +60,7 @@ func _draw() -> void:
 
 
 func _kresli_oznameni() -> void:
-	var barva := Vzhled.CHYBA if _ted.spatne else Styl.MATA
+	var barva := Styl.CHYBA if _ted.spatne else Styl.MATA
 	Styl.pilulka(self, Rect2(Vector2.ZERO, size), 14, Color(barva, 0.12 + 0.3 * _zablesk), Color(barva, 0.85), 2)
 	Styl.napis(self, Vector2(18, 21), _ted.nadpis, Vzhled.mono(700), Vzhled.DROBNE, barva)
 	if _fronta: Styl.napis(self, Vector2(size.x - 18, 21), "a další %d" % _fronta.size(), Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY, 1)

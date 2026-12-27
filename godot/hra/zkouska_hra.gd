@@ -21,7 +21,7 @@ func _initialize() -> void:
 	noci = JSON.parse_string(FileAccess.get_file_as_string("res://hra/zkouska_noci.json"))
 	for zkouska: Callable in [_obsah_drzi_pohromade, _zacatek, _prvni_hodina, _zanedbani, _nabidka_akci, _jidlo_a_kafe, _pozvolny_cas,
 			_za_penize_vcas, _za_penize_pozde, _za_pizzu, _odmitnuti, _ignorovany_karel, _klepani_a_prace,
-			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_po_pulnoci, _noc_z_terminalu, _vycerpani, _usnuti_u_prace,
+			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
 			_terminal, _ulozeni, _poskozeny_stav, _bez_jidla_a_penez, _nahodne_hrani, _panely, _delka_hrani]:
 		var pred := chyby
 		zkouska.call()
@@ -451,20 +451,19 @@ func _noc_po_pulnoci() -> void:
 	_over("kdo jde spát v sedm večer, vstává ráno, ne ve tři", brzo.den() == 2 and brzo.minuty() >= 390.0)
 
 
-func _noc_z_terminalu() -> void:
+func _noc_podruhe() -> void:
 	var h := _nova("odmitnout")
 	h.spat()
 	_den(h, 2, 15.0)
 	_over("ve dne se do postele na noc nechodí", not h.spat().ok and not h.je_noc())
-	var ohlasy := []
-	h.udalost.connect(func(u: Dictionary) -> void: ohlasy.append(String(u.typ)))
-	h.prijmi_udalosti([{"type": "night", "report": noci.po_prvni_misi}])
-	_over("„Jdu spát“ v terminálu se ohlásí", "noc" in ohlasy)
-	var v := h.spat()
-	_over("a večer dojede do desíti", v.ok and v.vzbuzen and v.kroky[0].cas == "22:00" and h.den() == 3)
+	_over("ani s reportem ze serverů", not h.spat(noci.po_prvni_misi).ok and h.den() == 2)
+	_den(h, 2, 22.0)
+	var v := h.spat(noci.po_prvni_misi)
+	_over("večer už jo", v.ok and v.vzbuzen and h.den() == 3)
+	h.energie = 100.0  # ať do večera nepadne dřív
+	_den(h, 3, 22.0)
 	var cas := h.cas
-	h.prijmi_udalosti([{"type": "night", "report": noci.po_prvni_misi}])
-	_over("stejná noc podruhé neplatí", not h.spat(noci.po_prvni_misi).ok and h.cas == cas and ohlasy.count("noc") == 1)
+	_over("stejná noc podruhé neplatí", not h.spat(noci.po_prvni_misi).ok and h.cas == cas)
 
 
 func _vycerpani() -> void:
@@ -680,18 +679,19 @@ func _nahodne_hrani() -> void:
 
 func _panely() -> void:
 	for h: H in [H.new(), _nova("penize"), _nova("pizza")]:
-		for i in range(2, 9):
+		for i: int in [2, 3, 4, 6, 7, 8]:
 			var p := h.panel(i)
-			_over("panel %d má obsah, nebo větu" % i, p.titul != "" and (p.polozky.size() > 0) != (p.prazdno != ""))
+			_over("panel %d má obsah, nebo větu" % i, p.polozky.is_empty() != p.prazdno.is_empty())
 			for r: Dictionary in p.polozky: _over("panel %d: řádek má nadpis" % i, r.nadpis != "" and r.text != "" and r.has_all(["id", "podnadpis", "ikona", "stav"]))
+	_over("miliony mají mezery všude", H.Panely.koruny(-1234567) == "−1\u00a0234\u00a0567\u00a0Kč")
 	var h := H.new()
 	_over("první úkol je Karel", h.ukol().nazev == "První zakázka" and h.ukol().kroky[0].text == "Promluv s Karlem" and h.ukol().odmena == "???")
 	_over("jeden nepřečtený e-mail", h.neprectene(3) == 1 and h.neprectene(2) == 0 and h.panel(3).polozky[0].stav == "nove" and "1" in h.panel(3).popis)
 	h.precti(3)
 	_over("přečtený nesvítí", h.neprectene(3) == 0 and h.panel(3).polozky[0].stav == "" and h.panel(3).popis == "")
 	_odpovez(h, "penize")
-	_over("úkol má kroky, odměnu a termín", h.ukol().kroky.size() == 4 and h.ukol().odmena == "1 500 Kč" and h.ukol().termin == "Út 19:00")
-	_over("výpis má zálohu", h.panel(7).polozky[0].stav == "+1 500 Kč" and h.panel(7).popis == "Zůstatek 6 350 Kč")
+	_over("úkol má kroky, odměnu a termín", h.ukol().kroky.size() == 4 and h.ukol().odmena == "1\u00a0500\u00a0Kč" and h.ukol().termin == "Út 19:00")
+	_over("výpis má zálohu", h.panel(7).polozky[0].stav == "+1\u00a0500\u00a0Kč" and h.panel(7).popis == "Zůstatek 6\u00a0350\u00a0Kč")
 	_over("Karel si pamatuje dohodu", "3 000" in h.panel(8).polozky[0].text)
 
 

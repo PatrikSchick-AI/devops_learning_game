@@ -6,7 +6,7 @@ set -uo pipefail
 p=$(dirname "$(dirname "$(readlink -f "$0")")"); chyb=0
 domov=$(mktemp -d) || exit 1
 trap 'rm -rf "$domov"' EXIT
-[ $# -gt 0 ] || set -- $(cd "$p" && grep -l 'hlavni.tscn\|await spust()\|a\[0\]' nastroje/*.gd | grep -v vstupy.gd)
+[ $# -gt 0 ] || set -- $(cd "$p" && grep -rl --include="*.gd" "hlavni.tscn\|extends .res://nastroje/vstupy.gd" . | sed "s,^./,,")
 for z; do
 	for data in "" "$domov/.local/share" "$domov/.local/share/"; do
 		HOME=$domov XDG_DATA_HOME=$data timeout 20 godot --headless --path "$p" -s "res://$z" >/dev/null 2>&1 </dev/null; kod=$?

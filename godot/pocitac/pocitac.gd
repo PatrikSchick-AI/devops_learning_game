@@ -198,7 +198,7 @@ func _udalosti(seznam: Array) -> void:
 
 
 func _ukaz_pad(duvod: String) -> void:
-	_otevri_dialog("Počítač se zasekl", "%s Postup je uložený, stačí ji pustit znovu." % duvod, [["Zkusit znovu", _zkus_znovu, "Hlavni"], ["Vstát od počítače", zavri, ""]], 0)
+	_otevri_dialog("Počítač se zasekl", "%s Postup je uložený, stačí ji pustit znovu." % duvod, [["Zkusit znovu", _zkus_znovu, "Hlavni"], ["Vstát od počítače", zavri, ""]])
 
 
 func _zkus_znovu() -> void:
@@ -342,17 +342,17 @@ func _prekresli() -> void:
 
 func _prepis_cisla() -> void:
 	var sit: Dictionary = _stav.sit
-	_cislo("Hráči", "%s / %s" % [Vzhled.cislo(sit.hraci), Vzhled.cislo(sit.poptavka)] if sit.poptavka else "0", sit.ceka > 0)
+	_cislo("Hráči", "%s / %s" % [Styl.cislo(sit.hraci), Styl.cislo(sit.poptavka)] if sit.poptavka else "0", sit.ceka > 0)
 	_cislo("Spokojenost", "–" if _stav.spokojenost == null else "%d %%" % _stav.spokojenost, _stav.spokojenost != null and _stav.spokojenost < 60)
-	_cislo("Odezva", "–" if _stav.odezva == null else "%s ms" % Vzhled.cislo(_stav.odezva), _stav.odezva != null and _stav.odezva > 500)
-	_cislo("Peníze firmy", ("−$" if _stav.penize < 0 else "$") + Vzhled.cislo(absf(_stav.penize)), _stav.penize < 0)
-	_cislo("Ruční práce", "%s×" % Vzhled.cislo(_stav.prace), false)
-	_cislo("Den", Vzhled.cislo(_stav.den), false)
+	_cislo("Odezva", "–" if _stav.odezva == null else "%s ms" % Styl.cislo(_stav.odezva), _stav.odezva != null and _stav.odezva > 500)
+	_cislo("Peníze firmy", ("−$" if _stav.penize < 0 else "$") + Styl.cislo(absf(_stav.penize)), _stav.penize < 0)
+	_cislo("Ruční práce", "%s×" % Styl.cislo(_stav.prace), false)
+	_cislo("Den", Styl.cislo(_stav.den), false)
 
 
 func _cislo(nazev: String, text: String, spatne: bool) -> void:
 	_cisla[nazev].text = text
-	_cisla[nazev].add_theme_color_override("font_color", Vzhled.CHYBA if spatne else Styl.TEXT)
+	_cisla[nazev].add_theme_color_override("font_color", Styl.CHYBA if spatne else Styl.TEXT)
 
 
 func _prihlas_na(jmeno: String) -> void:
@@ -377,7 +377,7 @@ func _otevri_zalozku(id: String) -> void:
 	_posli({"co": "pohled", "jaky": id}, func(o: Dictionary) -> void:
 		if not o.ok or _zalozka != id: return
 		var okno := _okna["zalozka"]
-		Vzhled.smaz_deti(okno.obsah)
+		Styl.smaz_deti(okno.obsah)
 		okno.titulek.text = ZALOZKY.filter(func(z: Array) -> bool: return z[0] == id)[0][1].to_lower()
 		match id:
 			"strom":
@@ -404,7 +404,7 @@ func _zeptej_se_na_zacatek() -> void:
 	var volby: Array = [["Nic, hraju dál", _zavri_dialog, ""]]
 	if _stav.get("jde_vratit", false): volby.append(["Tuhle misi od začátku", _zacni.bind("od_zacatku_mise"), ""])
 	volby.append(["Smazat a začít od nuly", _zacni.bind("nova_hra"), "Nebezpecne"])
-	_otevri_dialog("Začít znovu?", "Můžeš se vrátit na začátek téhle mise, nebo smazat celý postup i s inventářem a hvězdami. Byt a peněženka zůstanou, jak jsou.", volby, 0)
+	_otevri_dialog("Začít znovu?", "Můžeš se vrátit na začátek téhle mise, nebo smazat celý postup i s inventářem a hvězdami. Byt a peněženka zůstanou, jak jsou.", volby)
 
 
 func _zacni(co: String) -> void:
@@ -414,8 +414,8 @@ func _zacni(co: String) -> void:
 	_posli({"co": co})
 
 
-func _otevri_dialog(nadpis: String, text: String, volby: Array, fokus: int) -> void:
-	Vzhled.smaz_deti(_dialog)
+func _otevri_dialog(nadpis: String, text: String, volby: Array) -> void:
+	Styl.smaz_deti(_dialog)
 	var stmivac := ColorRect.new()
 	stmivac.color = Color(0.02, 0.03, 0.045, 0.72)
 	_vloz(_dialog, stmivac)
@@ -433,7 +433,7 @@ func _otevri_dialog(nadpis: String, text: String, volby: Array, fokus: int) -> v
 	v.add_child(r)
 	for volba: Array in volby: r.add_child(Vzhled.tlacitko(volba[0], volba[1], volba[2]))
 	_dialog.visible = true
-	(r.get_child(fokus) as Button).grab_focus()
+	(r.get_child(0) as Button).grab_focus()
 
 
 func _zavri_dialog() -> void:

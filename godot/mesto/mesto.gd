@@ -6,6 +6,7 @@ extends Node3D
 ## čím dál od okna, tím níž, svislice přitom zůstávají svislé jako rám okna.
 
 const Stavitel := preload("res://mesto/stavitel.gd")
+## Lampy a jejich rozestup zná i spolecne.gdshaderinc, odlesky v dlažbě musí sedět.
 const LAMP_VYSKA := 5.6
 const LAMP_ROZESTUP := 26.0
 
@@ -99,6 +100,19 @@ func _pridej(jmeno: String, uzel: GeometryInstance3D, m: Material) -> void:
 	uzel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	uzel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_krajina.add_child(uzel)
+
+
+## Jedna síť vykreslená mnohokrát. Polohy a data kusů doplní, kdo si o ni řekl.
+func _mnozstvi(jmeno: String, sit: Mesh, kusu: int, m: Material) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = sit
+	mm.instance_count = kusu
+	var u := MultiMeshInstance3D.new()
+	u.multimesh = mm
+	_pridej(jmeno, u, m)
+	return mm
 
 
 func _sit(jmeno: String, sit: Mesh, m: Material, kde := Transform3D.IDENTITY) -> void:
@@ -244,7 +258,7 @@ func _postav_dum(v: Dictionary, kde: Vector2, celo: Vector3, usporne := false) -
 		_drobnost(komin[_nahoda.randi() % 3], t, Vector3(x, float(v.hreben) - absf(zz) * stoupani * 0.6, zz), data)
 	if usporne:
 		# V dálce stačí pár světel ve střeše, aby bylo znát, že se tam bydlí.
-		if v.tvar != 2 and _nahoda.randf() < 0.45:
+		if _nahoda.randf() < 0.45:
 			var fu := 0.24
 			_drobnost(&"vikyr2", t, Vector3(_nahoda.randf_range(-2.5, 2.5), float(v.okap) + (float(v.hreben) - float(v.okap)) * fu, pul * (1.0 - fu) + 0.1), data)
 		return
@@ -385,17 +399,10 @@ func _vysyp_davky() -> void:
 	for sit: ArrayMesh in _davky:
 		var polohy: Array = _davky[sit][0]
 		var data: Array = _davky[sit][1]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.mesh = sit
-		mm.instance_count = polohy.size()
+		var mm := _mnozstvi("Davka%d" % domy, sit, polohy.size(), material_domu)
 		for i in polohy.size():
 			mm.set_instance_transform(i, polohy[i])
 			mm.set_instance_custom_data(i, data[i])
-		var u := MultiMeshInstance3D.new()
-		u.multimesh = mm
-		_pridej("Davka%d" % domy, u, material_domu)
 		domy += 1
 	_davky.clear()
 
@@ -403,33 +410,19 @@ func _vysyp_davky() -> void:
 func _postav_lampy_a_auta() -> void:
 	var s := Stavitel.new()
 	s.lampa(LAMP_VYSKA)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_custom_data = true
-	mm.mesh = s.hotovo()
 	var od := int(128.0 / LAMP_ROZESTUP)
 	var do := int(1000.0 / LAMP_ROZESTUP)
-	mm.instance_count = (do - od) * 2
+	var mm := _mnozstvi("Lampy", s.hotovo(), (do - od) * 2, material_lamp)
 	for i in (do - od) * 2:
 		var strana := 1.0 if i % 2 == 0 else -1.0
 		var d := (od + floorf(i / 2.0) + 0.5) * LAMP_ROZESTUP
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(_ulice.x + _ulice.y * d + strana * (_ulice.z - 1.4), _zem, -d)))
-	var u := MultiMeshInstance3D.new()
-	u.multimesh = mm
-	_pridej("Lampy", u, material_lamp)
 
 	var a := Stavitel.new()
 	a.auto()
-	var ma := MultiMesh.new()
-	ma.transform_format = MultiMesh.TRANSFORM_3D
-	ma.use_custom_data = true
-	ma.mesh = a.hotovo()
-	ma.instance_count = 24
+	var ma := _mnozstvi("Auta", a.hotovo(), 24, material_aut)
 	for i in 24:
 		ma.set_instance_transform(i, Transform3D.IDENTITY)
 		ma.set_instance_custom_data(i, Color(float(i % 12), 1.0 if i < 12 else -1.0, 0, 0))
 	# Auta posouvá shader, obal pro ořezávání proto musí zahrnout celou ulici.
 	ma.custom_aabb = AABB(Vector3(-20, -30, -1100), Vector3(160, 20, 1100))
-	var ua := MultiMeshInstance3D.new()
-	ua.multimesh = ma
-	_pridej("Auta", ua, material_aut)

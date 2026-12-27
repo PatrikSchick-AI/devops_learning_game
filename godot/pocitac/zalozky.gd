@@ -2,6 +2,7 @@ extends RefCounted
 ## Inventář a noční reporty. Data přijdou až na otevření záložky, proto se vždycky staví celé znovu.
 
 const Styl := preload("res://hud/styl.gd")
+const Report := preload("res://hud/report.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
 
 
@@ -98,7 +99,7 @@ static func _noc(n: Dictionary, otevrena: bool) -> Control:
 	nazev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hlava.add_child(nazev)
 	var vysledek := Vzhled.napis("ruční zásahy: %d" % n.manual if n.manual else "bez zásahu", "", false)
-	vysledek.add_theme_color_override("font_color", Vzhled.CHYBA if n.manual else Styl.MATA)
+	vysledek.add_theme_color_override("font_color", Styl.CHYBA if n.manual else Styl.MATA)
 	hlava.add_child(vysledek)
 	v.add_child(Vzhled.velke_tlacitko(hlava, func() -> void: telo.visible = not telo.visible, "Radek", Vector2(8, 5)))
 	v.add_child(telo)
@@ -108,7 +109,7 @@ static func _noc(n: Dictionary, otevrena: bool) -> Control:
 		var cas := Vzhled.napis(u.time, "Titulek", false)
 		cas.custom_minimum_size.x = 60
 		cas.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		cas.add_theme_color_override("font_color", Styl.MATA if u.ok else Vzhled.CHYBA)
+		cas.add_theme_color_override("font_color", Styl.MATA if u.ok else Styl.CHYBA)
 		r.add_child(cas)
 		var text := Vzhled.sloupec(0)
 		text.add_child(Vzhled.napis(u.title, "Podnadpis"))
@@ -116,10 +117,7 @@ static func _noc(n: Dictionary, otevrena: bool) -> Control:
 		r.add_child(text)
 		telo.add_child(r)
 
-	var dostupnost := ("%.3f" % n.availability).rstrip("0").rstrip(".") if n.availability > 99.0 else ("%.1f" % n.availability).trim_suffix(".0")
-	for jeden: Array in [["Zpracované požadavky", Vzhled.cislo(n.requests)], ["Výpadky", Vzhled.cislo(n.outages)], ["Vyřešilo se samo", Vzhled.cislo(n.auto)],
-			["Ztracená data", Vzhled.cislo(n.lost) + " MB" if n.lost else "0"], ["Dostupnost", dostupnost.replace(".", ",") + " %"],
-			["Nutné ruční zásahy", Vzhled.cislo(n.manual)], ["Ztráta" if n.profit < 0 else "Zisk", "$" + Vzhled.cislo(absf(n.profit))]]:
+	for jeden in Report.cisla(n):
 		var r := Vzhled.radek()
 		var nazev_cisla := Vzhled.napis(jeden[0], "Tlumeny")
 		nazev_cisla.size_flags_horizontal = Control.SIZE_EXPAND_FILL

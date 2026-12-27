@@ -57,7 +57,7 @@ func _posun_na(cil: Control) -> void:
 
 
 func _prekresli() -> void:
-	Vzhled.smaz_deti(_telo)
+	Styl.smaz_deti(_telo)
 	_ukaz = null
 	match _mise.faze:
 		"intro": _uvod()
@@ -122,7 +122,7 @@ func _uvod() -> void:
 	_pridej(_hlavni_tlacitko("Začít" if prvni else "Jdu na to", {"co": "start"}, "Nebo napiš do terminálu `start`."))
 	_pridej(Vzhled.napis("Za co jsou hvězdy", "Titulek"))
 	_pridej(Vzhled.seznam_hvezd(_mise.hvezdy))
-	if _penize != 300: _pridej(Vzhled.napis("Na účtu máš $%s." % Vzhled.cislo(_penize), "Tlumeny"))
+	if _penize != 300: _pridej(Vzhled.napis("Na účtu máš $%s." % Styl.cislo(_penize), "Tlumeny"))
 
 
 func _hlavni_tlacitko(text: String, dotaz: Dictionary, poznamka: String) -> Control:
@@ -139,7 +139,7 @@ func _hlavni_tlacitko(text: String, dotaz: Dictionary, poznamka: String) -> Cont
 func _kroky() -> void:
 	_telo.add_theme_constant_override("separation", 14)
 	_hlava()
-	if _mise.naposledy: _pridej(_v_karte("Hotovo", Vzhled.bohaty(_mise.naposledy, Styl.TEXT, "Hotovo:")))
+	if _mise.naposledy: _pridej(Vzhled.v_karte("Hotovo", Vzhled.bohaty(_mise.naposledy, Styl.TEXT, "Hotovo:")))
 	var kroky := Vzhled.sloupec(8)
 	for i in _mise.kroky.size():
 		var krok: Dictionary = _mise.kroky[i]
@@ -148,12 +148,6 @@ func _kroky() -> void:
 			"hotovo": kroky.add_child(_krok_hotovy(krok))
 			_: kroky.add_child(_radek_kroku(str(i + 1), krok.nazev, Color(Styl.TLUMENY, 0.75)))
 	_pridej(kroky)
-
-
-static func _v_karte(druh: String, obsah: Control) -> PanelContainer:
-	var k := Vzhled.karta(druh)
-	k.add_child(obsah)
-	return k
 
 
 static func _radek_kroku(znak: String, nazev: String, barva: Color, ikona := "") -> HBoxContainer:
@@ -204,7 +198,7 @@ func _krok_ted(poradi: int, ted: Dictionary) -> Control:
 	v.add_child(hlava)
 	v.add_child(Vzhled.bohaty(ted.cil))
 	for i in ted.moznosti.size(): v.add_child(_volba(i + 1, ted.moznosti[i]))
-	if ted.postrceni: v.add_child(_v_karte("Rada", Vzhled.bohaty(ted.postrceni)))
+	if ted.postrceni: v.add_child(Vzhled.v_karte("Rada", Vzhled.bohaty(ted.postrceni)))
 	for napoveda: Dictionary in ted.napovedy:
 		var n := Vzhled.sloupec(2)
 		n.add_child(Vzhled.napis(napoveda.nazev, "Znacka"))
@@ -222,7 +216,7 @@ func _krok_ted(poradi: int, ted: Dictionary) -> Control:
 		b.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		v.add_child(b)
 		if ted.stupen: _ukaz = b
-	var karta := _v_karte("Ted", v)
+	var karta := Vzhled.v_karte("Ted", v)
 	if _ukaz == null: _ukaz = karta
 	return karta
 
@@ -234,12 +228,12 @@ func _volba(poradi: int, m: Dictionary) -> Control:
 	nazev.add_theme_font_override("font", Styl.tucne())
 	nazev.size_flags_horizontal = SIZE_EXPAND_FILL
 	hlava.add_child(nazev)
-	var cena := Vzhled.napis("$%s" % Vzhled.cislo(m.cena) if m.cena else "zadarmo", "Znacka", false)
+	var cena := Vzhled.napis("$%s" % Styl.cislo(m.cena) if m.cena else "zadarmo", "Znacka", false)
 	cena.size_flags_vertical = SIZE_SHRINK_BEGIN
 	hlava.add_child(cena)
 	obsah.add_child(hlava)
 	obsah.add_child(Vzhled.napis(m.text, "Tlumeny"))
-	if m.ma: obsah.add_child(_v_karte("Hotovo", Vzhled.napis(m.vysledek)))
+	if m.ma: obsah.add_child(Vzhled.v_karte("Hotovo", Vzhled.napis(m.vysledek)))
 	elif not m.jde: obsah.add_child(Vzhled.napis("Na tohle teď nemáš peníze.", "Drobny"))
 	var b := Vzhled.velke_tlacitko(obsah, prikaz.emit.bind({"co": "vyber", "id": m.id}))
 	b.disabled = not m.jde
@@ -261,7 +255,7 @@ func _akce(klic: String, a: Dictionary) -> Control:
 		var popis := Vzhled.napis("Obsah souboru (v editoru ho vložíš tlačítkem)", "Drobny")
 		popis.add_theme_color_override("font_color", Vzhled.MODRA)
 		v.add_child(_sbalene("obsah-" + klic, popis, Vzhled.kod(a.obsah, Color("cdd6df"), 16)))
-	var k := _v_karte("Karta", v)
+	var k := Vzhled.v_karte("Karta", v)
 	if a.hotovo: k.modulate.a = 0.55
 	return k
 
@@ -277,7 +271,7 @@ func _zaver() -> void:
 	r.add_child(Vzhled.tlacitko("Nejdřív spát", spat.emit))
 	_pridej(r)
 	_pridej(Vzhled.bohaty("V terminálu totéž udělá `dalsi` a `spat`.", Styl.TLUMENY))
-	if _mise.naposledy: _pridej(_v_karte("Hotovo", Vzhled.bohaty(_mise.naposledy, Styl.TEXT, "Naposledy:")))
+	if _mise.naposledy: _pridej(Vzhled.v_karte("Hotovo", Vzhled.bohaty(_mise.naposledy, Styl.TEXT, "Naposledy:")))
 	_pridej(Vzhled.seznam_hvezd(_mise.hvezdy))
 	if _mise.pribylo: _pridej(Vzhled.napis("Do stromu přibylo: %s." % ", ".join(_mise.pribylo), "Tlumeny"))
 

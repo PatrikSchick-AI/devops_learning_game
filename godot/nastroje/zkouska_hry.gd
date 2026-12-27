@@ -1,18 +1,11 @@
 extends "res://nastroje/vstupy.gd"
 ## Projde první večer a noc skutečnými vstupy: Karel, lednice, počítač, výpadek, ráno, uložení.
-## Spuštění: nastroje/zkus.sh zkouska_hry [složka na snímky]
-
-const R := Rezie.Rezim
-
-var hra: Hra
-var rezie: Rezie
-var hud: Node
+## Spuštění: nastroje/zkus.sh nastroje/zkouska_hry [složka na snímky]
 
 
 func zkouska() -> void:
 	do_prvni_chyby = true
 	await spust()
-	_zname()
 	await _zacatek()
 	await _karel()
 	await _lednice()
@@ -22,19 +15,9 @@ func zkouska() -> void:
 	konec()
 
 
-func _zname() -> void:
-	hra = h.get("hra")
-	rezie = h.get("rezie")
-	hud = h.get("hud")
-
-
-func _v_byte() -> bool:
-	return rezie.rezim == R.BYT
-
-
 func _zacatek() -> void:
-	over("postava sedí u počítače", h.get("ovladani").kde == &"pocitac")
-	over("Karel stojí v otevřených dveřích", h.get("karel").visible and hra.kde_je_karel() == &"dvere")
+	over("postava sedí u počítače", ovladani.kde == &"pocitac")
+	over("Karel stojí v otevřených dveřích", karel.visible and hra.kde_je_karel() == &"dvere")
 	await cekej(60)
 	await snimek("01-zacatek")
 	var pred := hra.cas
@@ -50,48 +33,39 @@ func _zacatek() -> void:
 func _karel() -> void:
 	await klavesa(KEY_E)
 	over("E začne rozhovor", rezie.rezim == R.ROZHOVOR)
-	over("Karel nabízí tři odpovědi", await az(_dalsi_veta.bind(3)), rezie._volby.size())
+	over("Karel nabízí tři odpovědi", await odklepej(je_voleb.bind(3)), rezie._volby.size())
 	await snimek("02-volby")
 	var pred := hra.penize
 	await klavesa(KEY_1)
 	over("odpověď za peníze přinese zálohu", hra.penize == pred + 1500 and hra.volba == "penize", hra.penize)
-	over("rozhovor skončí", await az(_dalsi_veta.bind(-1)))
-	over("Karel odejde a zavře", await az(func() -> bool: return not h.get("karel").visible and is_zero_approx(rezie._dvere)))
+	over("rozhovor skončí", await odklepej(po_rozhovoru))
+	over("Karel odejde a zavře", await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere)))
 	await snimek("03-po-karlovi")
-
-
-## Odklikává věty, dokud není na výběr zadaný počet odpovědí. Záporný počet: dokud rozhovor neskončí.
-func _dalsi_veta(voleb: int) -> bool:
-	if voleb < 0 and rezie.rezim != R.ROZHOVOR or voleb >= 0 and rezie._volby.size() == voleb: return true
-	if Engine.get_process_frames() % 6 == 0: klavesa(KEY_SPACE)
-	return false
 
 
 func _lednice() -> void:
 	var pred := hra.hlad
 	await klik_svet(Vector3(0.73, 0.9, -4.4))
-	over("klik na lednici postavu zvedne a dovede", await az(func() -> bool: return h.get("ovladani").kde == &"lednice"), h.get("ovladani").kde)
+	over("klik na lednici postavu zvedne a dovede", await az(func() -> bool: return ovladani.kde == &"lednice"), ovladani.kde)
 	await cekej(20)
 	await snimek("04-lednice")
 	over("lednice nabídne, co se dá sníst", hud.get("_nabidka").otevreno)
 	await klavesa(KEY_1)
 	await cekej(30)
 	await snimek("05-ji")
-	over("jídlo zasytí", await az(func() -> bool: return _v_byte() and hra.hlad > pred + 20.0), hra.hlad)
+	over("jídlo zasytí", await az(func() -> bool: return v_byte() and hra.hlad > pred + 20.0), hra.hlad)
 	await klik_svet(Vector3(4.2, 0, -2.3))
-	over("klik na podlahu postavu dovede", await az(func() -> bool: return h.get("hrac").global_position.distance_to(Vector3(4.2, 0, -2.3)) < 0.3), h.get("hrac").global_position)
-	var odkud: Vector3 = h.get("hrac").global_position
-	drz(KEY_W, true)
+	over("klik na podlahu postavu dovede", await az(func() -> bool: return hrac.global_position.distance_to(Vector3(4.2, 0, -2.3)) < 0.3), hrac.global_position)
+	var odkud: Vector3 = hrac.global_position
+	posli_klavesu(KEY_W, true)
 	await cekej(40)
-	drz(KEY_W, false)
-	over("W postavu vede od kamery", h.get("hrac").global_position.z < odkud.z - 0.1, h.get("hrac").global_position)
+	posli_klavesu(KEY_W, false)
+	over("W postavu vede od kamery", hrac.global_position.z < odkud.z - 0.1, hrac.global_position)
 
 
 func _pocitac() -> void:
-	var pocitac: Pocitac = h.get("pocitac")
-	var most: Most = h.get("most")
 	await klik_svet(Vector3(3.98, 1.05, -4.5))
-	over("klik na počítač postavu posadí", await az(func() -> bool: return h.get("ovladani").kde == &"pocitac"))
+	over("klik na počítač postavu posadí", await az(func() -> bool: return ovladani.kde == &"pocitac"))
 	await cekej(15)
 	await snimek("06-nabidka-pocitace")
 	await klavesa(KEY_1)
@@ -105,7 +79,7 @@ func _pocitac() -> void:
 	await klavesa(KEY_ENTER)
 	over("příkaz z klávesnice dojde na server", await az(func() -> bool: return "ls" in most.stav.terminal.historie), most.stav.terminal.historie)
 	over("písmena z terminálu nedojdou do bytu", rezie.rezim == R.POCITAC and hud.get("_panel").cislo == 0)
-	over("mise je dohraná", await dohraj_misi(most), most.stav.mise.faze)
+	over("mise je dohraná", await dohraj_misi(), most.stav.mise.faze)
 	await cekej(30)
 	await snimek("08-mise-hotova")
 	over("mise se propíše do života", hra.mise.size() == 1 and hra.cas > cas + 30.0, [hra.mise, hra.cas - cas])
@@ -113,7 +87,7 @@ func _pocitac() -> void:
 		if not pocitac.je_otevreny: break
 		await klavesa(KEY_ESCAPE)
 		await cekej(10)
-	over("Esc vrátí postavu do bytu", await az(_v_byte) and hud.visible)
+	over("Esc vrátí postavu do bytu", await az(v_byte) and hud.visible)
 	await cekej(90)  # kamera se vrací od monitoru, do té doby by klik mířil jinam
 
 
@@ -122,24 +96,24 @@ func _noc() -> void:
 	var klidna := Hra.nacti(hra.uloz())
 	klidna.spat({})
 	await klik_svet(Vector3(1.4, 0.72, -1.7))
-	over("postava si lehne", await az(func() -> bool: return h.get("ovladani").kde == &"postel"))
+	over("postava si lehne", await az(func() -> bool: return ovladani.kde == &"postel"))
 	await cekej(15)
 	await snimek("09-postel")
-	over("klik na postel sám spát nejde", _v_byte())
+	over("klik na postel sám spát nejde", v_byte())
 	await klavesa(KEY_1)
 	over("noc začne", await az(func() -> bool: return rezie.rezim == R.NOC))
 	over("výpadek postavu vzbudí", await az(func() -> bool: return hud.get("_budik").zvoni, 40.0))
 	await cekej(30)
 	await snimek("10-budik")
 	await klavesa(KEY_E)
-	over("postava jde k počítači", await az(func() -> bool: return h.get("ovladani").kde == &"pocitac"))
+	over("postava jde k počítači", await az(func() -> bool: return ovladani.kde == &"pocitac"))
 	await cekej(120)
 	await snimek("11-zasah")
 	over("ráno přijde report", await az(func() -> bool: return hud.get("_report").otevreno, 90.0))
 	await cekej(60)
 	await snimek("12-report")
 	await klavesa(KEY_E)
-	over("den začne na nohou", await az(_v_byte) and h.get("ovladani").kde == &"")
+	over("den začne na nohou", await az(v_byte) and ovladani.kde == &"")
 	over("je úterý ráno", hra.den() == 2 and hra.minuty() < 11 * 60, hra.hodiny())
 	over("po výpadku je míň energie než po klidné noci", hra.energie < klidna.energie - 15.0, [hra.energie, klidna.energie])
 	await cekej(60)
@@ -149,13 +123,11 @@ func _noc() -> void:
 func _ulozeni() -> void:
 	h.call("uloz")
 	var pred := hra.uloz()
-	var mise: Dictionary = h.get("most").stav.mise
+	var mise: Dictionary = most.stav.mise
 	h.queue_free()
 	await cekej(5)
 	await spust()
-	_zname()
 	rezie.rychlost = 0
-	var most: Most = h.get("most")
 	await az(func() -> bool: return not most.stav.is_empty())
 	over("byt pokračuje tam, kde skončil", hra.den() == 2 and hra.penize == pred.penize and absf(hra.cas - pred.cas) < 3.0, [hra.hodiny(), hra.penize])
 	over("terminálová hra taky", most.stav.mise.id == mise.id and most.stav.mise.faze == mise.faze, most.stav.mise.id)

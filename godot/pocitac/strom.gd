@@ -73,7 +73,7 @@ func vyber(id: String) -> void:
 
 
 func _ukaz(d: Dictionary) -> void:
-	Vzhled.smaz_deti(_detail)
+	Styl.smaz_deti(_detail)
 	_posuvnik.scroll_vertical = 0
 	var vetev := ""
 	for v: Dictionary in _data.vetve:
@@ -85,9 +85,9 @@ func _ukaz(d: Dictionary) -> void:
 	stav.add_theme_color_override("font_color", Styl.MATA if d.stav == "ma" else Styl.ZLUTA)
 	hlava.add_child(stav)
 	_detail.add_child(hlava)
-	if d.stav == "zamceno": _detail.add_child(_v_karte("Rada", Vzhled.bohaty(d.jak, Styl.TEXT, "Jak ji odemknout:")))
+	if d.stav == "zamceno": _detail.add_child(Vzhled.v_karte("Rada", Vzhled.bohaty(d.jak, Styl.TEXT, "Jak ji odemknout:")))
 	_detail.add_child(Vzhled.bohaty(d.co))
-	if d.pozor: _detail.add_child(_v_karte("Hotovo", Vzhled.bohaty(d.pozor, Styl.TEXT, "Na co si dát pozor:")))
+	if d.pozor: _detail.add_child(Vzhled.v_karte("Hotovo", Vzhled.bohaty(d.pozor, Styl.TEXT, "Na co si dát pozor:")))
 	for p: Dictionary in d.prikazy:
 		var r := Vzhled.sloupec(0)
 		r.add_child(Vzhled.kod(p.prikaz, Styl.MATA))
@@ -103,12 +103,6 @@ func _ukaz(d: Dictionary) -> void:
 		b.add_theme_color_override("font_color", Vzhled.MODRA)
 		zdroje.add_child(b)
 	_detail.add_child(zdroje)
-
-
-static func _v_karte(druh: String, obsah: Control) -> PanelContainer:
-	var k := Vzhled.karta(druh)
-	k.add_child(obsah)
-	return k
 
 
 # ---------------------------------------------------------------- kreslení

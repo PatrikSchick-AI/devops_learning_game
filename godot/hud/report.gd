@@ -4,15 +4,12 @@ extends Control
 const Styl := preload("res://hud/styl.gd")
 const Ram := preload("res://hud/ram.gd")
 const Radek := preload("res://hud/radek.gd")
-const Ekonomika := preload("res://hud/ekonomika.gd")
 
 signal zavreno
 
 const ROZMER := Vector2(1120, 720)
 const SIRKA_UDALOSTI := 640.0
 const SIRKA_TABULKY := 376.0
-const DOBRE := Styl.MATA
-const SPATNE := Color("ff8a80")
 
 var otevreno := false
 var _ram: Ram
@@ -89,7 +86,7 @@ func _udalost(u: Dictionary) -> Control:
 	if u.get("text"):
 		texty.append(Styl.odstavec(str(u["text"]), sirka, 17, Styl.TLUMENY))
 	if ok and u.get("by"):
-		texty.append(Styl.odstavec("Díky: %s" % u["by"], sirka, 17, DOBRE))
+		texty.append(Styl.odstavec("Díky: %s" % u["by"], sirka, 17, Styl.MATA))
 	var y := 0.0
 	for t in texty:
 		t.position = Vector2(x, y)
@@ -98,23 +95,25 @@ func _udalost(u: Dictionary) -> Control:
 	r.custom_minimum_size = Vector2(SIRKA_UDALOSTI, y)
 	r.draw.connect(func() -> void:
 		Styl.napis(r, Vector2(0, 13), str(u.get("time", "")), Styl.pismo("jetbrains-mono"), 17, Styl.TLUMENY)
-		r.draw_circle(Vector2(73, 13), 6.0, DOBRE if ok else SPATNE, true, -1.0, true))
+		r.draw_circle(Vector2(73, 13), 6.0, Styl.MATA if ok else Styl.CHYBA, true, -1.0, true))
 	return r
 
 
-func _tabulka(d: Dictionary) -> Control:
-	var zisk := int(d.get("profit", 0))
-	var rucne := int(d.get("manual", 0))
-	var ztraceno := int(d.get("lost", 0))
-	var radky: Array[Array] = [
-		["Zpracované požadavky", _cislo(d.get("requests", 0))],
-		["Výpadky", _cislo(d.get("outages", 0))],
-		["Vyřešilo se samo", _cislo(d.get("auto", 0))],
-		["Ztracená data", "%s MB" % _cislo(ztraceno) if ztraceno else "0"],
-		["Dostupnost", _procenta(float(d.get("availability", 0.0)))],
-		["Nutné ruční zásahy", _cislo(rucne), SPATNE if rucne else DOBRE],
-		["Ztráta" if zisk < 0 else "Zisk", "$%s" % _cislo(absi(zisk))],
+## Čísla noci jako [název, hodnota] a u ručních zásahů i barva. Stejná tabulka je i v počítači na záložce s reporty.
+static func cisla(d: Dictionary) -> Array[Array]:
+	return [
+		["Zpracované požadavky", Styl.cislo(d.requests)],
+		["Výpadky", Styl.cislo(d.outages)],
+		["Vyřešilo se samo", Styl.cislo(d.auto)],
+		["Ztracená data", Styl.cislo(d.lost) + " MB" if d.lost else "0"],
+		["Dostupnost", _procenta(d.availability)],
+		["Nutné ruční zásahy", Styl.cislo(d.manual), Styl.CHYBA if d.manual else Styl.MATA],
+		["Ztráta" if d.profit < 0 else "Zisk", "$" + Styl.cislo(absf(d.profit))],
 	]
+
+
+func _tabulka(d: Dictionary) -> Control:
+	var radky := cisla(d)
 	var t := Control.new()
 	t.custom_minimum_size.x = SIRKA_TABULKY
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -128,12 +127,8 @@ func _tabulka(d: Dictionary) -> Control:
 	return t
 
 
-func _cislo(n: Variant) -> String:
-	return Ekonomika.castka(int(n))
-
-
 ## Nad 99 % rozhodují i tisíciny, jinak by výpadek na pár minut vypadal jako plná dostupnost.
-func _procenta(p: float) -> String:
+static func _procenta(p: float) -> String:
 	var s := ("%.3f" if p > 99.0 else "%.1f") % p
 	return s.rstrip("0").rstrip(".").replace(".", ",") + " %" if "." in s else s + " %"
 

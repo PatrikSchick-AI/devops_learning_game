@@ -18,7 +18,6 @@ var _povrchy: Dictionary[String, Material] = {}
 
 
 func _ready() -> void:
-	Zastin.zaloz()
 	popis = JSON.parse_string(FileAccess.get_file_as_string(PODKLADY + "povrchy.json"))
 	var model: Node3D = (load(PODKLADY + "byt.glb") as PackedScene).instantiate()
 	add_child(model)
@@ -68,7 +67,7 @@ func _povrch(klic: String, cast: String, atlas: String) -> Material:
 
 
 func _pevna(p: Dictionary, cast: String, atlas: String) -> ShaderMaterial:
-	if p.has("t_svit") and ResourceLoader.exists("res://zivot/monitor.gdshader"): return _obrazovka(p)
+	if p.has("t_svit"): return _obrazovka(p)
 	if cast == "dveře":
 		var d := Ziva.povrch(p, TEXTURY)
 		d.set_shader_parameter("tloustka", 0.12)
@@ -92,10 +91,7 @@ func _pevna(p: Dictionary, cast: String, atlas: String) -> ShaderMaterial:
 func _obrazovka(p: Dictionary) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://zivot/monitor.gdshader")
-	for u in m.shader.get_shader_uniform_list():
-		if u.hint_string.contains("Texture2D") or u.type == TYPE_OBJECT:
-			m.set_shader_parameter(u.name, load(TEXTURY + String(p.t_svit)))
-			break
+	m.set_shader_parameter("obraz", load(TEXTURY + String(p.t_svit)))
 	return m
 
 

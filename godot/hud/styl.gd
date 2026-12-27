@@ -8,6 +8,8 @@ const TEXT := Color("f1f4f7")
 const TLUMENY := Color("b4bec9")
 const LINKA := Color(0.82, 0.88, 0.95, 0.17)
 const CERVENA := Color("e5574f")
+## Základní červená je na text moc tmavá.
+const CHYBA := Color("ff8a80")
 
 static var _pisma: Dictionary = {}
 static var _textury: Dictionary = {}
@@ -135,6 +137,28 @@ static func sirka_textu(obsah: String, velikost: int, font: Font = null) -> floa
 static func klavesa(cil: CanvasItem, r: Rect2, znak: String, barva: Color = MATA) -> void:
 	pilulka(cil, r, 7, Color(barva, 0.1), barva, 2)
 	napis(cil, r.get_center(), znak, tucne(), 17, barva, 0)
+
+
+## Štítek klávesy, která tlačítko zastoupí.
+static func stitek(cil: CanvasItem, r: Rect2, znak: String, velikost: int) -> void:
+	pilulka(cil, r, 7, Color(0.06, 0.08, 0.1, 0.96), Color(0.82, 0.88, 0.95, 0.42), 1)
+	napis(cil, r.get_center(), znak, tucne(), velikost, TEXT, 0)
+
+
+## Celé číslo s pevnou mezerou po tisících.
+static func cislo(hodnota: float) -> String:
+	var s := str(absi(roundi(hodnota)))
+	var ven := ""
+	while s.length() > 3:
+		ven = "\u00a0" + s.right(3) + ven
+		s = s.left(-3)
+	return ("−" if roundi(hodnota) < 0 else "") + s + ven
+
+
+static func smaz_deti(uzel: Node) -> void:
+	for dite in uzel.get_children():
+		uzel.remove_child(dite)
+		dite.queue_free()
 
 
 ## Plynule ukáže nebo schová uzel. Předchozí prolínání zruší, jinak by se rychlé přepnutí popralo.

@@ -1,11 +1,12 @@
 extends RefCounted
 ## Obsah panelů spodní lišty ve tvaru, který bere Hud.panel(). Jen čte stav hry, nic nemění.
-## Panel: titul, popis, polozky a prazdno (věta místo položek, když není co ukázat).
+## Panel 5 s dovednostmi skládá režie, ty zná jen terminálová hra.
+## Panel: popis, polozky a prazdno (věta místo položek, když není co ukázat).
 ## Položka: id, nadpis, podnadpis, text, ikona a stav, tedy krátký údaj vpravo.
 
+const Styl := preload("res://hud/styl.gd")
 const Obsah := preload("res://hra/obsah.gd")
 const KANALY := {2: "telefon", 3: "posta"}
-const TITULY := {2: "Telefon", 3: "Pošta", 4: "Úkoly", 5: "Síť", 6: "Batoh", 7: "Peněženka", 8: "Lidé"}
 const DNY: Array[String] = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 const VECI: Array[Array] = [
 	["pizza", "Karlova pizza", "Dvojitej sýr. Najdeš ji v lednici."],
@@ -26,9 +27,6 @@ static func panel(h: RefCounted, cislo: int) -> Dictionary:
 			prazdno = "Nikdo nepíše. Užij si to, dokud to trvá." if cislo == 2 else "Schránka je prázdná."
 		4:
 			for u in ukoly(h): polozky.append(_radek_ukolu(u))
-		5:
-			# Servery zná jen terminálová hra, položky dodá most.
-			prazdno = "Zatím žádný servery. První rozjedeš v terminálu na počítači."
 		6:
 			for v in VECI:
 				if h.get(v[0]) > 0: polozky.append({"id": v[0], "nadpis": v[1], "podnadpis": "", "text": v[2], "ikona": "utensils", "stav": "%d×" % h.get(v[0])})
@@ -38,11 +36,11 @@ static func panel(h: RefCounted, cislo: int) -> Dictionary:
 			popis = "Zůstatek %s" % koruny(h.penize)
 			prazdno = "Žádný pohyby. Peníze zatím jen leží, a ani to jim dlouho nevydrží."
 		8: polozky = [_karel(h)]
-	return {"titul": TITULY.get(cislo, ""), "popis": popis, "polozky": polozky, "prazdno": prazdno if polozky.is_empty() else ""}
+	return {"popis": popis, "polozky": polozky, "prazdno": prazdno if polozky.is_empty() else ""}
 
 
 static func _kdy(h: RefCounted, cas: float) -> String:
-	return "%s %s" % [DNY[int(cas / 1440.0) % 7], h.hodiny(cas)]
+	return "%s %s" % [DNY[int(cas / h.DEN) % 7], h.hodiny(cas)]
 
 
 ## Nejnovější nahoře, nepřečtené zvýrazněné.
@@ -108,5 +106,4 @@ static func _karel(h: RefCounted) -> Dictionary:
 
 
 static func koruny(castka: int) -> String:
-	var c := str(absi(castka))
-	return ("−" if castka < 0 else "") + (c.left(-3) + " " + c.right(3) if c.length() > 3 else c) + " Kč"
+	return Styl.cislo(castka) + "\u00a0Kč"

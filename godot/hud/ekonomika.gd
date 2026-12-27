@@ -31,20 +31,10 @@ func plocha() -> Rect2:
 	return _sklo_penize.get_global_rect().merge(_sklo_reputace.get_global_rect())
 
 
-## České oddělení tisíců mezerou.
-static func castka(n: int) -> String:
-	var cislice := str(absi(n))
-	var ven := ""
-	while cislice.length() > 3:
-		ven = " " + cislice.right(3) + ven
-		cislice = cislice.left(-3)
-	return ("−" if n < 0 else "") + cislice + ven
-
-
 func _draw() -> void:
 	var tucne := Styl.tucne()
 	var normalni := Styl.pismo()
-	var t_penize := "%s Kč" % castka(penize)
+	var t_penize := "%s Kč" % Styl.cislo(penize)
 	var t_rep := "Reputace %d" % reputace
 	var s_rep := maxf(216.0, normalni.get_string_size(t_rep, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x + 86.0)
 	var s_pen := maxf(196.0, tucne.get_string_size(t_penize, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x + 80.0)

@@ -24,7 +24,7 @@ func _ready() -> void:
 func nastav(zpravy: Array) -> void:
 	if zpravy == _zpravy: return
 	_zpravy = zpravy
-	Vzhled.smaz_deti(_telo)
+	Styl.smaz_deti(_telo)
 	for z: Dictionary in zpravy: _telo.add_child(_zprava(z))
 	if zpravy.is_empty(): _telo.add_child(Vzhled.napis("Zatím ticho.", "Tlumeny"))
 

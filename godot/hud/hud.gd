@@ -10,7 +10,6 @@ signal rychlost_zmenena(krok: int)
 ## Hráč dočetl repliku a chce další.
 signal dal
 signal zvoleno(index: int)
-signal panel_akce(panel: int, polozka: Variant, akce: Variant)
 signal panel_zavren(id: int)
 signal akce_mista(id: Variant)
 ## Klik vedle otevřené nabídky ji zavřel a pokračuje do bytu.
@@ -61,7 +60,6 @@ const DOZVUK_MS := 700
 
 ## Rychlost, na kterou se vrátí mezerník po pauze.
 var _pred_pauzou: int = 1
-var _ceka: Dictionary = {}
 var _misto_popisku := Vector2.ZERO
 var _rozhovor_skoncil := -10000
 ## Pauza má smysl jen tehdy, když čas běží sám. V rozhovoru, při činnosti a v noci ho vede hra.
@@ -79,20 +77,14 @@ func _ready() -> void:
 	_znacky.stisknuta_vyzva.connect(func() -> void: promluvit.emit())
 	_rozhovor.dal.connect(func() -> void: dal.emit())
 	_rozhovor.zvoleno.connect(func(i: int) -> void: zvoleno.emit(i))
-	_panel.akce.connect(func(polozka: Variant, co: Variant) -> void: panel_akce.emit(_panel.cislo, polozka, co))
 	_panel.zavreno.connect(zavri_panel)
 	_nabidka.vybrano.connect(func(id: Variant) -> void: akce_mista.emit(id))
 	_report.zavreno.connect(func() -> void: report_zavren.emit())
 	_budik.vypnut.connect(func() -> void: budik_vypnut.emit())
-	if not _ceka.is_empty():
-		nastav(_ceka)
 
 
 ## Stačí poslat jen klíče, které se změnily.
 func nastav(stav: Dictionary) -> void:
-	if not is_node_ready():
-		_ceka.merge(stav, true)
-		return
 	_karta.nastav(stav)
 	_lista.nastav(stav)
 	_ekonomika.nastav(stav)
@@ -152,7 +144,7 @@ func nastav_odznak(cislo: int, pocet: int) -> void:
 	_akce.nastav_odznak(cislo, pocet)
 
 
-## Okno tlačítka 2 až 8; stejné id jen vymění data. Tvar dat popisuje panel.gd a zkouska_hud.gd.
+## Okno tlačítka 2 až 8; stejné id jen vymění data. Tvar dat popisuje hra/panely.gd.
 func panel(id: int, data: Dictionary) -> void:
 	if _panel.cislo != id:
 		zavri_panel()

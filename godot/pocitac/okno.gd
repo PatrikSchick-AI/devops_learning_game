@@ -2,7 +2,6 @@ extends Control
 ## Okno na ploše počítače: sklo, titulek a místo na obsah.
 
 const Styl := preload("res://hud/styl.gd")
-const Sklo := preload("res://hud/sklo.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
 
 const HLAVA := 40.0
@@ -14,10 +13,7 @@ var poznamka: Label
 
 
 func _init(nazev: String, vpravo := "", okraj := 14) -> void:
-	var sklo := Sklo.new(14.0)
-	sklo.nastav_parametr("nadech", Color(0.055, 0.071, 0.09, 0.88))
-	sklo.set_anchors_preset(PRESET_FULL_RECT)
-	add_child(sklo)
+	add_child(Vzhled.sklo())
 	var hlava := Vzhled.radek(16)
 	hlava.set_anchors_preset(PRESET_TOP_WIDE)
 	hlava.offset_left = 16

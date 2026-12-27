@@ -6,14 +6,6 @@
 [node name="ZkouskaHud" type="Node"]
 script = ExtResource("skript")
 
-[node name="Pozadi" type="TextureRect" parent="."]
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-expand_mode = 1
-stretch_mode = 6
-mouse_filter = 2
-
 [node name="Bila" type="ColorRect" parent="."]
 visible = false
 anchors_preset = 15

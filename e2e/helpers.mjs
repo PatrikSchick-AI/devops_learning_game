@@ -55,7 +55,7 @@ export async function perform(page, action) {
 }
 
 /** Projde aktuální krok řešením z pátého stupně nápovědy. */
-export async function solveStep(page) {
+async function solveStep(page) {
   const S = await state(page);
   const step = game.currentStep(S);
   const key = `${S.mission}.${step.id}`;

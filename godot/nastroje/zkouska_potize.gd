@@ -2,17 +2,6 @@ extends "res://nastroje/vstupy.gd"
 ## Co hráč udělá v nevhodnou chvíli, co z každé odpovědi Karlovi vzejde druhý den a co když terminálová hra spadne nebo se zasekne. Skutečné klávesy a kliky, obraz nepotřebuje:
 ## XDG_DATA_HOME=$(mktemp -d) godot --headless --path godot -s res://nastroje/zkouska_potize.gd [-- <jméno jedné zkoušky>]
 
-const R := Rezie.Rezim
-
-var hra: Hra
-var rezie: Rezie
-var hud: Node
-var ovladani: Ovladani
-var most: Most
-var hrac: Node3D
-var karel: Node3D
-var pocitac: Node
-
 
 func zkouska() -> void:
 	root.size = Vector2i(1920, 1080)
@@ -106,9 +95,9 @@ func rozmyslena_postel() -> void:
 	pocitac.chce_spat.emit()
 	await az(func() -> bool: return ovladani.get("_stav") == Ovladani.Stav.JDE)  # vstávání ze židle se přerušit nedá, chůze ano
 	await cekej(20)
-	drz(KEY_D, true)
+	posli_klavesu(KEY_D, true)
 	await cekej(30)
-	drz(KEY_D, false)
+	posli_klavesu(KEY_D, false)
 	await cekej(60)
 	await _dojdi(&"postel")
 	await cekej(10)
@@ -119,7 +108,7 @@ func vycerpani_za_chuze() -> void:
 	await _bez_karla()
 	for klavesou: bool in [false, true]:
 		await _dojdi(&"okno")
-		if klavesou: drz(KEY_D, true)
+		if klavesou: posli_klavesu(KEY_D, true)
 		else: ovladani.jdi_k(&"dvere")
 		await az(func() -> bool: return hrac.global_position.distance_to(Mista.SEZNAM[&"okno"].stoj) > 0.6)
 		hra.energie = 0.001
@@ -128,7 +117,7 @@ func vycerpani_za_chuze() -> void:
 		await create_timer(2.0).timeout
 		over("vyčerpaný zůstane ležet, kde padl (%s)" % ("klávesy" if klavesou else "klik"), hrac.global_position.distance_to(kde_padl) < 0.05 and hrac.get("_pohyb") == &"lezi",
 			[kde_padl, hrac.global_position, hrac.get("_pohyb")])
-		drz(KEY_D, false)
+		posli_klavesu(KEY_D, false)
 		await _prospi()
 
 
@@ -150,7 +139,7 @@ func zaseknuty_proces() -> void:
 	await _prvni_mise()
 	OS.execute("kill", ["-STOP", str(most.get("_pid"))])
 	await _jdi_spat()
-	over("zaseknutý proces hru nezastaví navždy", await az(_v_byte, 100.0 * Engine.time_scale) and hra.den() == 2)
+	over("zaseknutý proces hru nezastaví navždy", await az(v_byte, 100.0 * Engine.time_scale) and hra.den() == 2)
 	over("ráno hra řekne, že servery nikdo nehlídal", "nehlídal" in texty(hud.get("_oznameni")), texty(hud.get("_oznameni")))
 
 
@@ -190,7 +179,7 @@ func nova_hra_po_padu() -> void:
 	await az(func() -> bool: return current_scene != null and current_scene.get_instance_id() != stara)
 	h = current_scene
 	await cekej(20)
-	_zname()
+	zname()
 	await az(func() -> bool: return not most.stav.is_empty())
 	over("po pádu nová hra smaže byt i servery", hra.mise.is_empty() and most.stav.mise.faze == "intro" and int(most.stav.den) == 1, [hra.mise, most.stav.get("mise", {}).get("faze")])
 
@@ -236,17 +225,8 @@ func _cista_hra() -> void:
 		await cekej(3)
 	for soubor in ["zivot.json", "production.json"]: DirAccess.remove_absolute(ProjectSettings.globalize_path("user://" + soubor))
 	await spust()
-	_zname()
 	await az(func() -> bool: return not most.stav.is_empty())
 	Engine.time_scale = 3.0
-
-
-func _zname() -> void:
-	for co: String in ["hra", "rezie", "hud", "ovladani", "most", "hrac", "karel", "pocitac"]: set(co, h.get(co))
-
-
-func _v_byte() -> bool:
-	return rezie.rezim == R.BYT
 
 
 func _nabidka() -> Array:
@@ -258,26 +238,19 @@ func _dojdi(misto: StringName) -> void:
 	await az(func() -> bool: return ovladani.kde == misto, 40.0)
 
 
-func _odklepej(hotovo: Callable) -> void:
-	await az(func() -> bool:
-		if hotovo.call(): return true
-		if Engine.get_process_frames() % 6 == 0: klavesa(KEY_SPACE)
-		return false, 60.0)
-
-
 ## Odpoví Karlovi (1 peníze, 2 pizza, 3 ne) a počká, až odejde a zavře.
 func _bez_karla(odpoved := 1) -> void:
 	await klavesa(KEY_E)
 	await az(func() -> bool: return rezie.rezim == R.ROZHOVOR)
-	await _odklepej(func() -> bool: return rezie._volby.size() == 3)
+	await odklepej(je_voleb.bind(3))
 	await klavesa((KEY_0 + odpoved) as Key)
-	await _odklepej(_v_byte)
+	await odklepej(v_byte)
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 
 
 func _prvni_mise() -> void:
 	await most.zeptej_se({"co": "start"})
-	await dohraj_misi(most)
+	await dohraj_misi()
 
 
 func _jdi_spat() -> void:
@@ -291,7 +264,7 @@ func _jdi_spat() -> void:
 func _prospi() -> void:
 	await az(func() -> bool:
 		if hud.get("_budik").zvoni or hud.get("_report").otevreno: klavesa(KEY_E)
-		return _v_byte(), 120.0)
+		return v_byte(), 120.0)
 	await cekej(5)
 
 

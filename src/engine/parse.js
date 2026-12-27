@@ -27,7 +27,7 @@ function matchingParen(text, open) {
   throw new ParseError("unexpected EOF while looking for matching `)'");
 }
 
-export function tokenize(text) {
+function tokenize(text) {
   const tokens = [];
   let parts = null;
   const add = (s, q) => {

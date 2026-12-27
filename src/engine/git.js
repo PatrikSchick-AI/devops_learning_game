@@ -155,7 +155,7 @@ export function changes(S, host, path, user = 'root') {
   const runs = (name, wanted = willRun(S, repo, name)) => wanted && (isGame(name) || hidden.has(name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
   return {
     staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name) || (Object.hasOwn(next, name) && willRun(S, repo, name) !== executable(last, name))),
-    modified: Object.keys(next).filter((name) => get(disk, name) !== next[name] || runs(name) !== willRun(S, repo, name)),
+    modified: Object.keys(next).filter((name) => !hidden.has(name) && (get(disk, name) !== next[name] || runs(name) !== willRun(S, repo, name))),
     untracked: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && !ignored(name)),
     ignored: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && ignored(name)),
     committed, next, disk, runs, locked, hidden, ignoredBy: ignored, closed: denied.map((folder) => folder.slice(path.length + 1)),
@@ -630,6 +630,7 @@ export function git(outer, argv) {
     return 128;
   }
   const state = changes(S, host, path, ctx.user);
+  if (verb === 'status') skipHidden(ctx, state);
   if (['add', 'status'].includes(verb)) for (const folder of state.closed) ctx.err(`warning: could not open directory '${folder}/': Permission denied\n`);
   return VERBS[verb](ctx, { path, repo: host.git[path], state }, parsed) ?? 0;
 }

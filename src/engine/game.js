@@ -392,6 +392,14 @@ const kind = (value) => (Array.isArray(value) ? 'array' : typeof value);
 const sameShape = (model, saved) => kind(saved) === 'object' && saved !== null
   && Object.entries(model).every(([key, value]) => kind(saved[key]) === kind(value) && (saved[key] !== null || value === null));
 
+/** Servery přibývají po řadě a žádný nemizí. Od druhého před nimi stojí balancer, po startu mise 04 jich je deset. */
+function allServers({ hosts, mission, stage }) {
+  const ten = mission === 'boss' || stage === 'free' || (mission === 'm4' && stage !== 'intro');
+  const last = ten ? 10 : Math.max(...Object.keys(hosts).map((name) => Number(/^vps-(\d+)$/.exec(name)?.[1] ?? 1)));
+  const names = Array.from({ length: last }, (_, i) => `vps-${String(i + 1).padStart(2, '0')}`);
+  return ['notebook', ...names, ...(last > 1 ? ['lb-01'] : [])].every((name) => hosts[name]);
+}
+
 /** Načte uložený stav. Cizí nebo poškozená data vrátí null. */
 export function restore(text) {
   let S;
@@ -401,7 +409,8 @@ export function restore(text) {
     if (S?.v === 2) upgradeLogs(S);
     const model = newWorld();
     if (S?.v !== SAVE_VERSION || !sameShape(model, S) || !S.shell.length) return null;
-    if (!Object.keys(model.hosts).every((name) => S.hosts[name]) || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
+    if (!allServers(S) || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
+    if (!S.term.every(({ k, s }) => typeof k === 'string' && typeof s === 'string')) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host])) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;
   } catch {

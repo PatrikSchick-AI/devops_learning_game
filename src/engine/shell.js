@@ -119,7 +119,7 @@ function capture(ctx, text) {
   const inner = derive(ctx, {
     tty: false, toFile: true, loops: 0,
     emit: (kind, value) => (kind === 'out' ? (out += value) : ctx.emit(kind, value)),
-    env: { __proto__: null, ...ctx.env },
+    env: { __proto__: null, ...ctx.env }, exported: new Set(ctx.exported), options: { ...ctx.options },
   });
   ctx.last = runText(inner, text);
   return out.replace(/\n+$/, '');
@@ -171,17 +171,24 @@ function variables(ctx, text) {
   return out;
 }
 
+/** Cesty, které sedí na vzor. Hvězdička smí být v kterékoli složce cesty, zpětné lomítko je před znakem v uvozovkách. */
 function glob(ctx, pattern) {
-  if (!/[*?]/.test(pattern)) return [pattern];
-  const slash = pattern.lastIndexOf('/');
-  const folder = slash < 0 ? '' : pattern.slice(0, slash + 1);
-  if (/[*?]/.test(folder)) return [pattern];
-  const last = pattern.slice(slash + 1);
-  const { node } = look(ctx, folder || '.');
-  if (node?.t !== 'd' || !vfs.can(node, ctx.user, 4)) return [pattern]; // jména v zavřené složce shell nezná
-  const names = vfs.children(ctx.fs, ctx.path(folder || '.'))
-    .filter((name) => vfs.matches(last, name) && (last.startsWith('.') || !name.startsWith('.')));
-  return names.length ? names.map((name) => folder + name) : [pattern];
+  const parts = pattern.split('/');
+  let found = [''];
+  let wild = false;
+  parts.forEach((part, index) => {
+    const tail = index < parts.length - 1 ? '/' : '';
+    wild = /[*?[]/.test(part.replace(/\\./gs, ''));
+    found = found.flatMap((folder) => {
+      if (!wild) return [folder + part.replace(/\\(.)/gs, '$1') + tail];
+      const { node } = look(ctx, folder || '.');
+      if (node?.t !== 'd' || !vfs.can(node, ctx.user, 4)) return []; // jména v zavřené složce shell nezná
+      return vfs.children(ctx.fs, ctx.path(folder || '.'))
+        .filter((name) => vfs.matches(part, name) && (part.startsWith('.') || !name.startsWith('.')))
+        .map((name) => folder + name + tail);
+    });
+  });
+  return wild ? found : found.filter((path) => look(ctx, path).node);
 }
 
 function expandWord(ctx, parts) {
@@ -193,15 +200,19 @@ function expandWord(ctx, parts) {
   }
   const words = [];
   for (const variant of variants) {
-    let current = null;
-    let magic = false;
+    let current = null; // { s: text slova, pattern: totéž pro hledání souborů, znaky z uvozovek mají před sebou zpětné lomítko }
+    const add = (text, quoted) => {
+      current ??= { s: '', pattern: '', magic: false };
+      current.s += text;
+      current.pattern += quoted ? text.replace(/[*?[\]\\]/g, '\\$&') : text;
+      current.magic ||= !quoted && /[*?[]/.test(text);
+    };
     const push = () => {
-      if (current !== null) words.push({ s: current, magic });
+      if (current !== null) words.push(current);
       current = null;
-      magic = false;
     };
     variant.forEach((part, index) => {
-      if (part.q === "'") current = (current ?? '') + part.s;
+      if (part.q === "'") add(part.s, true);
       else if (part.q === '"') {
         // "$@" je každý argument zvlášť, i s mezerami. Bez argumentů nezbude ani prázdné slovo.
         const around = part.s.includes('$(') ? [part.s] : part.s.split(/\$(?:@|\{@\})/);
@@ -209,10 +220,10 @@ function expandWord(ctx, parts) {
           if (n) {
             ctx.args.forEach((arg, order) => {
               if (order) push();
-              current = (current ?? '') + arg;
+              add(arg, true);
             });
           }
-          if (text || around.length === 1) current = (current ?? '') + variables(ctx, text);
+          if (text || around.length === 1) add(variables(ctx, text), true);
         });
       }
       else {
@@ -220,20 +231,21 @@ function expandWord(ctx, parts) {
         // Bash rozbalí vlnovku i ve slově, které vypadá jako přiřazení: export SLOZKA=~/apps
         if (index === 0) text = text.replace(/^([A-Za-z_]\w*=)?~(?=\/|$)/, (all, name = '') => name + ctx.home);
         if (!text.includes('$')) {
-          current = (current ?? '') + text;
-          magic ||= /[*?]/.test(text);
+          add(text, false);
           return;
         }
-        const pieces = variables(ctx, text).split(/[ \t\n]+/);
-        pieces.forEach((piece, n) => {
+        variables(ctx, text).split(/[ \t\n]+/).forEach((piece, n) => {
           if (n) push();
-          if (piece) current = (current ?? '') + piece;
+          if (piece) add(piece, false);
         });
       }
     });
     push();
   }
-  return words.flatMap((word) => (word.magic ? glob(ctx, word.s) : [word.s]));
+  return words.flatMap(({ s, pattern, magic }) => {
+    const found = magic ? glob(ctx, pattern) : [];
+    return found.length ? found : [s];
+  });
 }
 
 /** Přiřazení: jedno slovo, bez závorek, hvězdiček a dělení podle mezer. */
@@ -316,6 +328,7 @@ function runPipeline(ctx, { commands, negate }, background, guarded) {
     const lastOne = index === commands.length - 1;
     let piped = '';
     const inner = commands.length === 1 ? ctx : derive(ctx, {
+      env: { __proto__: null, ...ctx.env }, exported: new Set(ctx.exported), options: { ...ctx.options },
       stdin, tty: false, toFile: !lastOne || ctx.toFile, muted: ctx.muted || lost(commands.slice(index + 1)),
       emit: lastOne ? ctx.emit : (kind, value) => (kind === 'out' ? (piped += value) : ctx.emit(kind, value)),
     });

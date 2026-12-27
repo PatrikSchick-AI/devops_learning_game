@@ -58,14 +58,14 @@ function commitOn(S, before, msg, files) {
 }
 
 const isGame = (path) => vfs.base(path) === 'krypta-server';
-/** Program hry má v repozitáři i spustitelnost, ostatní soubory ji nepotřebují. */
-const runnable = (fs, path) => !isGame(path) || Boolean(fs[path].bin && fs[path].m & 0o111);
+/** Má soubor práva, se kterými ho Git zakládá? Program hry musí jít spustit, každý soubor přečíst. */
+const usable = ({ bin, m }, path) => Boolean(m & 0o400 && (!isGame(path) || (bin && m & 0o100)));
 
 /** Git píše pod právy toho, kdo ho pustil. Chybějící podsložky si založí. */
 function place(fs, path, content, user) {
   const bin = isGame(path) ? { bin: 'krypta' } : {};
   if (!fs[vfs.parent(path)]) vfs.mkdir(fs, vfs.parent(path), user, true);
-  if (fs[path]) Object.assign(fs[path], { c: content, o: user }, bin.bin ? { ...bin, m: fs[path].m | 0o111 } : {});
+  if (fs[path]) Object.assign(fs[path], { c: content, o: user, m: (isGame(path) ? 0o755 : 0o644) | (fs[path].m & 0o111) }, bin);
   else fs[path] = vfs.file(content, user, bin.bin ? 0o755 : 0o644, bin);
 }
 
@@ -104,13 +104,30 @@ export function sealed(ctx, path, writes) {
   return problem && `cannot open '${folder}': ${problem}`;
 }
 
+/** Pravidla z .gitignore. Pozdější přebíjí dřívější, `!` soubor vrátí a lomítko jinde než na konci váže pravidlo ke kořeni repozitáře. */
+function ignores(rules, name) {
+  const real = name.split('/');
+  let ignored = false;
+  for (const line of rules) {
+    const rule = line.replace(/^!/, '').replace(/\/$/, '');
+    const wanted = rule.replace(/^\//, '').split('/');
+    const hit = real.some((part, i) => {
+      if (line.endsWith('/') && i === real.length - 1) return false; // pravidlo platí jen pro složky
+      const path = rule.includes('/') ? real.slice(0, i + 1) : [part];
+      return path.length === wanted.length && wanted.every((piece, n) => vfs.matches(piece, path[n]));
+    });
+    if (hit) ignored = !line.startsWith('!');
+  }
+  return ignored;
+}
+
 /** Rozdíl pracovní složky a připravených změn proti poslednímu commitu, jak ho vidí `user`. V `locked` je, co nesmí číst. */
 export function changes(S, host, path, user = 'root') {
   const repo = host.git[path];
   const committed = headOf(S, repo).files;
   const next = nextFiles(S, repo);
-  const rules = (get(committed, '.gitignore') ?? '').split('\n').filter(Boolean);
-  const ignored = (name) => rules.some((rule) => (rule.endsWith('/') ? name.startsWith(rule) : name === rule));
+  const rules = (host.fs[`${path}/.gitignore`]?.c ?? '').split('\n').map((rule) => rule.trimEnd()).filter((rule) => rule && !rule.startsWith('#'));
+  const ignored = (name) => ignores(rules, name);
   const disk = {};
   const { found, denied } = vfs.walk(host.fs, path, user);
   const visible = new Set(found);
@@ -221,7 +238,7 @@ const OPTIONS = {
 };
 
 function parseArgs(verb, args) {
-  const spec = OPTIONS[verb];
+  const spec = Object.hasOwn(OPTIONS, verb) ? OPTIONS[verb] : null;
   const found = { words: [], paths: [], flags: new Set(), values: {} };
   if (!spec) return { ...found, words: args.filter((a) => !a.startsWith('-')), flags: new Set(args) };
   const { known, valued = [] } = spec;
@@ -254,6 +271,11 @@ function parseArgs(verb, args) {
 const change = (old, now) => (old === undefined ? 'A' : now === undefined ? 'D' : 'M');
 const LONG = { A: 'new file:  ', D: 'deleted:   ', M: 'modified:  ' };
 
+const refuse = (ctx, why) => {
+  ctx.err(`simulátor: ${why}, nic se nezměnilo\n`);
+  return 1;
+};
+
 const VERBS = {
   status(ctx, { repo, state }, { flags }) {
     const { committed, next, disk } = state;
@@ -278,7 +300,7 @@ const VERBS = {
     return 0;
   },
   'rev-parse': (ctx, { repo }) => void ctx.out(`${headOf(ctx.S, repo).hash}\n`),
-  remote: (ctx, _, { flags }) => void ctx.out(flags.has('-v') ? `origin\t${REPO_URL} (fetch)\norigin\t${REPO_URL} (push)\n` : 'origin\n'),
+  remote: (ctx, _, { flags, words }) => (words.length ? refuse(ctx, 'git remote adresu jen vypíše: git remote -v') : void ctx.out(flags.has('-v') ? `origin\t${REPO_URL} (fetch)\norigin\t${REPO_URL} (push)\n` : 'origin\n')),
   /** Bez voleb ukáže, co ještě není připravené, s --cached přesně to, co uloží příští commit, a s HEAD obojí. */
   diff(ctx, { path, state }, { flags, words }) {
     const cached = flags.has('--staged') || flags.has('--cached');
@@ -331,7 +353,7 @@ const VERBS = {
   },
   commit(ctx, { path, repo, state }, { flags, values, words }) {
     const { S, H: host } = ctx;
-    const message = [...(values['-m'] ?? []), ...(values['--message'] ?? [])].filter(Boolean).join('\n\n');
+    const message = [...(values['-m'] ?? []), ...(values['--message'] ?? [])].map((text) => text.trim()).filter(Boolean).join('\n\n');
     if (words.length) {
       ctx.err('simulátor: commit cesty nebere, vyber soubory přes git add\n');
       return 1;
@@ -382,14 +404,11 @@ const VERBS = {
   },
   /** Jen zahození místních commitů a změn: reset --hard [HEAD | origin/main]. */
   reset(ctx, { path, repo, state }, { flags, paths, words: [to = 'HEAD', ...more] }) {
-    if (!flags.has('--hard') || more.length || paths.length || !['HEAD', 'origin/main'].includes(to)) {
-      ctx.err('simulátor: git reset umí jen --hard HEAD a --hard origin/main, nic se nezměnilo\n');
-      return 1;
-    }
+    if (!flags.has('--hard') || more.length || paths.length || !['HEAD', 'origin/main'].includes(to)) return refuse(ctx, 'git reset umí jen --hard HEAD a --hard origin/main');
     const ahead = to === 'origin/main' ? [] : repo.ahead;
     const { files, hash, msg } = headOf(ctx.S, { ...repo, ahead });
     const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
-    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !runnable(ctx.fs, `${path}/${name}`));
+    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !usable(ctx.fs[`${path}/${name}`], name));
     // Napřed všechny překážky, ať se nevrátí jen půlka souborů.
     const blocked = [...extra, ...changed].find((name) => ctx.fs[`${path}/${name}`]?.t === 'd' || !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user));
     if (blocked) {
@@ -498,7 +517,7 @@ export function git(outer, argv) {
     ctx.err(`simulátor: git ${verb} neumí volbu ${parsed.bad}, nic se nezměnilo\n`);
     return 129;
   }
-  if (verb === 'clone') return clone(ctx, parsed.words);
+  if (verb === 'clone') return clone(ctx, parsed);
   if (['init', 'checkout', 'switch', 'branch', 'merge', 'rebase', 'stash', 'tag', 'fetch', 'revert', 'cherry-pick', 'rm', 'mv', 'clean'].includes(verb)) {
     ctx.err(`simulátor: git ${verb} tady není potřeba, vystačíš si s clone, status, add, commit, push, pull, log, diff a restore\n`);
     return 1;
@@ -528,14 +547,23 @@ export function git(outer, argv) {
   return VERBS[verb](ctx, { path, repo: host.git[path], state }, parsed) ?? 0;
 }
 
-function clone(ctx, [url, target]) {
+function clone(ctx, { values, words: [url, target] }) {
   const { S, H: host } = ctx;
+  const branch = (values['-b'] ?? values['--branch'])?.at(-1) ?? 'main';
   if (!url) {
     ctx.err('fatal: You must specify a repository to clone.\n');
     return 129;
   }
   if (url.replace(/\.git$/, '').replace(/\/$/, '') !== REPO_URL.replace(/\.git$/, '')) {
     ctx.err(`fatal: repository '${url}' not found\n`);
+    return 128;
+  }
+  if (branch !== 'main') {
+    ctx.err(`fatal: Remote branch ${branch} not found in upstream origin\n`);
+    return 128;
+  }
+  if (!ctx.fs[ctx.cwd]) {
+    ctx.err('fatal: Unable to read current working directory: No such file or directory\n');
     return 128;
   }
   const name = target ?? 'server';

@@ -446,6 +446,8 @@ func _noc_s_rozbitou_zaplatou() -> void:
 	var v := h.spat(noci.rozbita_zaplata)
 	var spadla: Dictionary = noci.rozbita_zaplata.events.filter(func(u: Dictionary) -> bool: return not u.ok)[0]
 	_over("rozbitá záplata: vzbudí ve chvíli, kdy hru shodila (%s)" % spadla.time, v.vzbuzen and v.kroky[1].cas.lpad(5, "0") == spadla.time)
+	var dva: Array[Dictionary] = [{"time": "22:30"}, {"time": "03:35"}]
+	_over("druhý výpadek probuzení neoddálí", is_equal_approx(fposmod(H.Noc.vzbuzeni(dva, 22 * 60.0), 1440.0), 150.0))
 	_over("rozbitá záplata: ráno je unavenější (%.0f proti %.0f)" % [h.energie, klid.energie], h.energie < klid.energie - 25.0)
 	_over("rozbitá záplata: hlášení o výpadku", h.zpravy[-1].predmet == "Noc s výpadkem" and "nejede" in h.zpravy[-1].text)
 

@@ -28,7 +28,7 @@ static func vzbuzeni(vypadky_noci: Array[Dictionary], usnul: float) -> float:
 		var m := _minuty(str(vypadky_noci[i].get("time", "")))
 		if m < 0: continue
 		if m >= HLUBOKA_NOC and m < 6 * 60:
-			kdy = m
+			kdy = mini(kdy, m) if i else m
 			break
 		if i == 0: kdy = (120 if m % 60 >= 30 else 180) + m % 60
 	# Půlnoc té noci, do které postava usnula: večer je to ta příští, po půlnoci ta minulá.

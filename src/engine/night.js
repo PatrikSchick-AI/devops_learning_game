@@ -146,7 +146,7 @@ const EVENTS = {
     const hosts = gameHosts(S);
     if (S.facts.nightly) {
       const served = hosts.filter(serves);
-      const played = traffic(S).reachable;
+      const before = traffic(S);
       const version = publishNext(S, 'Bezpečnostní záplata');
       // Playbook se v noci opravdu spustí, takže rozbitý playbook nebo inventář ráno poznáš.
       const { cwd, cmd } = S.facts.nightly;
@@ -155,13 +155,17 @@ const EVENTS = {
       runWords(ctx, cmd);
       const left = hosts.filter((h) => !runsLatest(S, h));
       const broken = served.filter((h) => !left.includes(h) && !serves(h)); // záplatu mají, ale hra na nich po ní nejede
+      const after = traffic(S);
+      const missing = after.reachable ? after.queue + after.failing : after.demand;
+      const down = before.reachable && (!after.reachable || missing > before.queue + before.failing); // hráči jsou na tom hůř než před ním
       const names = (list) => list.map((h) => h.name).join(', ');
       const reason = /(?:ERROR\]: |FAILED! => |UNREACHABLE! => )(.*)/.exec(said)?.[1];
       return {
-        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length + broken.length, playable: !played || traffic(S).reachable, patched: !left.length && !broken.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
+        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length + broken.length || Number(down), playable: !down, patched: !left.length && !broken.length && !down, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
         text: [
           left.length ? `Noční playbook ji nedostal na ${names(left)}.${reason ? ` Hlásil: ${reason}` : ''}` : `Noční playbook ji nasadil na všech ${hosts.length} serverů.`,
           broken.length && `Hra po něm ale nejede na ${names(broken)}.`,
+          down && `Od té chvíle se do hry nedostane ${missing.toLocaleString('cs')} hráčů.`,
         ].filter(Boolean).join(' '),
       };
     }
@@ -205,6 +209,7 @@ export function sleepNight(S) {
   const report = { day: S.day, kinds: [], events: [], requests: 0, outages: 0, auto: 0, manual: 0, lost: 0, served: 0 };
   let minutes = 0;
   let downtime = 0;
+  let since = null; // minuta, od které se do hry nikdo nedostal
   const waiting = []; // poruchy, které zatím nikdo nenapravil: { entry, fixed }
   const add = (entry, manual, fixed) => {
     report.events.push(entry);
@@ -223,7 +228,10 @@ export function sleepNight(S) {
     const t = traffic(S);
     const span = until - minutes;
     report.served += t.players * span;
-    if (!t.reachable) downtime += span;
+    if (!t.reachable) {
+      downtime += span;
+      since ??= minutes;
+    }
     minutes = until;
   };
   // Usneš ve 22:00. Když už je víc, tak hned, a po půlnoci na další večer nečekáš.
@@ -257,6 +265,11 @@ export function sleepNight(S) {
       result.manual, result.fixed);
   }
   pass(NIGHT);
+  // Ať hru zastavilo cokoli, noc s výpadkem se nesmí tvářit jako klidná.
+  if (since !== null && !report.outages) {
+    report.outages = 1;
+    add({ time: clockText(slept + since * 60), title: 'Hra přestala být dostupná', text: 'Hráči stáli před zavřenými dveřmi.', ok: false, outage: true, learn: 'm3' }, 1);
+  }
   for (const { entry } of waiting) entry.text += ' Ráno to pořád čekalo na tebe.';
   const rent = Object.values(S.hosts).reduce((sum, h) => sum + (h.price ?? 0), 0) / 30;
   const played = report.served / 60;

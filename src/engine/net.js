@@ -249,7 +249,7 @@ export function curl(ctx, args) {
     const arg = args[i];
     // Zkrácený zápis jako -so soubor: poslední písmeno může chtít hodnotu.
     const last = /^-[a-zA-Z]{2,}$/.test(arg) ? `-${arg.at(-1)}` : arg;
-    const letters = CURL_WORDS[arg] ?? (/^-[a-zA-Z]+$/.test(arg) ? arg.slice(1, Object.hasOwn(CURL_VALUES, last) ? -1 : undefined) : '');
+    const letters = Object.hasOwn(CURL_WORDS, arg) ? CURL_WORDS[arg] : (/^-[a-zA-Z]+$/.test(arg) ? arg.slice(1, Object.hasOwn(CURL_VALUES, last) ? -1 : undefined) : '');
     const strange = [...letters].find((letter) => !'sSLkfiIv'.includes(letter));
     if (strange || (arg.startsWith('-') && !letters && !Object.hasOwn(CURL_VALUES, last))) {
       ctx.err(`simulátor: curl neumí volbu ${strange ? `-${strange}` : arg}\n`);

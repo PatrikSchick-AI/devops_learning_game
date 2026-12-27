@@ -33,18 +33,49 @@ export function resolve(cwd, path, home = '/', on = null) {
   return `/${out.join('/')}`;
 }
 
+/** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. */
+function charSet(pattern, at) {
+  const match = /^\[([!^]?)(\]?(?:\[:\w+:\]|\\.|[^\]\\])*)\]/s.exec(pattern.slice(at));
+  if (!match) return null;
+  const classes = { digit: /\d/, alpha: /[a-z]/i, alnum: /[a-z\d]/i, upper: /[A-Z]/, lower: /[a-z]/, space: /\s/ };
+  const tests = [...match[2].matchAll(/\[:(\w+):\]|\\?(.)-\\?(.)|\\?(.)/gs)].map(([, name, from, to, one]) => (char) =>
+    (name ? Boolean(classes[name]?.test(char)) : one === undefined ? char >= from && char <= to : char === one));
+  return { fits: (char) => tests.some((test) => test(char)) !== Boolean(match[1]), length: match[0].length };
+}
+
+/** Vzor rozložený na znaky, kterým musí text odpovídat. Hvězdička je `null`, zpětné lomítko bere další znak doslova. */
+function wildcards(pattern) {
+  const made = [];
+  for (let i = 0; i < pattern.length; i += 1) {
+    const char = pattern[i];
+    const set = char === '[' ? charSet(pattern, i) : null;
+    if (char === '*') made.push(null);
+    else if (char === '?') made.push(() => true);
+    else if (set) {
+      made.push(set.fits);
+      i += set.length - 1;
+    } else {
+      if (char === '\\' && i + 1 < pattern.length) i += 1;
+      const wanted = pattern[i];
+      made.push((real) => real === wanted);
+    }
+  }
+  return made;
+}
+
 /**
- * Sedí text na vzor s hvězdičkami a otazníky? Regulární výraz by se u vzoru s mnoha hvězdičkami zasekl,
+ * Sedí text na vzor s hvězdičkami, otazníky a [množinami]? Regulární výraz by se u vzoru s mnoha hvězdičkami zasekl,
  * tohle se vrací vždycky jen k poslední z nich.
  */
 export function matches(pattern, text) {
+  const wanted = wildcards(pattern);
   let [p, t, star, mark] = [0, 0, -1, 0];
   while (t < text.length) {
-    if (pattern[p] === '*') {
+    if (wanted[p] === null) {
       star = p;
       p += 1;
       mark = t;
-    } else if (pattern[p] === '?' || pattern[p] === text[t]) {
+    } else if (wanted[p]?.(text[t])) {
       p += 1;
       t += 1;
     } else if (star >= 0) {
@@ -53,8 +84,8 @@ export function matches(pattern, text) {
       t = mark;
     } else return false;
   }
-  while (pattern[p] === '*') p += 1;
-  return p === pattern.length;
+  while (wanted[p] === null) p += 1;
+  return p === wanted.length;
 }
 
 export const base = (path) => path.slice(path.lastIndexOf('/') + 1);
@@ -265,9 +296,10 @@ export function chmodMode(mode, text, folder = false) {
     if (match[3].includes('x') || (match[3].includes('X') && (folder || mode & 0o111))) bits |= 1;
     for (const [letter, shift] of [['u', 6], ['g', 3], ['o', 0]]) {
       if (!who.includes(letter)) continue;
-      if (match[2] === '+') result |= bits << shift;
-      else if (match[2] === '-') result &= ~(bits << shift);
-      else result = (result & ~(7 << shift)) | (bits << shift);
+      const own = (!match[1] && letter !== 'u' ? bits & ~2 : bits) << shift; // `+w` bez písmene dá zápis jen vlastníkovi (umask 022)
+      if (match[2] === '+') result |= own;
+      else if (match[2] === '-') result &= ~own;
+      else result = (result & ~(7 << shift)) | own;
     }
   }
   return result;

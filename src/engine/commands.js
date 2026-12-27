@@ -96,12 +96,42 @@ function existing(ctx, word) {
   return node;
 }
 
-/** Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem. */
-const regex = (text, extended, flags) => {
-  const named = text.replace(/\[:(\w+):\]/g, (all, name) => CLASSES[name] ?? all);
-  return new RegExp(extended ? named : named.replace(/\\([+?|(){}])|([+?|(){}])/g, (_, special, plain) => special ?? `\\${plain}`), flags);
-};
 const CLASSES = { digit: '0-9', alpha: 'A-Za-z', alnum: 'A-Za-z0-9', upper: 'A-Z', lower: 'a-z', space: '\\s', blank: ' \\t', xdigit: '0-9A-Fa-f' };
+
+/** Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem. */
+function regex(text, extended, flags) {
+  const branchEnd = extended ? /^(?:[|)]|$)/ : /^(?:\\[|)]|$)/;
+  let source = '';
+  let start = true; // začátek výrazu nebo větve: jen tady je bez -E stříška kotva a hvězdička obyčejný znak
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    const next = text[i + 1];
+    let opens = false;
+    if (char === '[') {
+      const [whole, not, body] = /^\[(\^?)(\]?(?:\[:\w+:\]|[^\]])*)\]/.exec(text.slice(i)) ?? [];
+      if (!whole) throw new SyntaxError('chybí ]');
+      source += `[${not}${body.replace(/\[:(\w+):\]|\\(?![nt])|[\][]/g, (found, name) => (name ? CLASSES[name] ?? found : `\\${found}`))}]`;
+      i += whole.length - 1;
+    } else if (char === '\\') {
+      i += 1;
+      if (next === undefined || /[^\WwWsSbBnt1-9_]/.test(next)) throw new SyntaxError(`\\${next ?? ''}`);
+      if ('+?|(){}'.includes(next)) {
+        source += extended ? `\\${next}` : next;
+        opens = !extended && '|('.includes(next);
+      } else if (next === '<') source += '\\b(?=\\w)';
+      else if (next === '>') source += '\\b(?<=\\w)';
+      else source += `\\${next}`;
+    } else if (extended) source += char;
+    else if (char === '^') {
+      source += start ? '^' : '\\^';
+      opens = start;
+    } else if (char === '$') source += branchEnd.test(text.slice(i + 1)) ? '$' : '\\$';
+    else if ((char === '*' && start) || '+?|(){}'.includes(char)) source += `\\${char}`;
+    else source += char;
+    start = opens;
+  }
+  return new RegExp(source, flags);
+}
 
 /** Texty ze souborů, nebo ze vstupu roury. */
 function inputs(ctx, name, files) {
@@ -113,12 +143,15 @@ function inputs(ctx, name, files) {
   const list = [];
   for (const file of files) {
     const failed = guard(ctx, name, file, () => {
-      list.push({ name: file, text: ctx.read(file) });
+      list.push({ name: file, text: file === '-' ? ctx.stdin ?? '' : ctx.read(file) });
     });
     code ||= failed;
   }
   return { list, code };
 }
+/** Co změní chmod a chown, nadřazená složka vždycky první. Práva /dev/null se nemění, ve hře ten soubor není. */
+const owned = (ctx, word, deep) => (deep ? vfs.subtree(ctx.fs, ctx.path(word)).sort() : [ctx.path(word)]).filter((key) => ctx.fs[key]);
+
 const linesOf = (text) => text.replace(/\n$/, '').split('\n').filter((line, i, all) => all.length > 1 || line !== '');
 
 /** Hráč viděl velikost souboru, který žere disk. Platí jen pro server, na kterém se díval. Co šlo do /dev/null, neviděl nikdo. */
@@ -178,7 +211,11 @@ function changeFolder(ctx, args) {
     ctx.err('bash: cd: too many arguments\n');
     return 1;
   }
-  const target = to === '-' ? ctx.env.OLDPWD ?? ctx.cwd : to;
+  if (to === '-' && !ctx.env.OLDPWD) {
+    ctx.err('bash: cd: OLDPWD not set\n');
+    return 1;
+  }
+  const target = to === '-' ? ctx.env.OLDPWD : to;
   const problem = noEntry(ctx, target);
   if (problem) {
     ctx.err(`${ctx.name}: cd: ${target}: ${problem}\n`);
@@ -187,6 +224,7 @@ function changeFolder(ctx, args) {
   const path = ctx.path(target);
   ctx.env.OLDPWD = ctx.cwd;
   ctx.cwd = path;
+  if (to === '-') ctx.out(`${path}\n`);
   return 0;
 }
 
@@ -222,7 +260,7 @@ const copyMove = (name) => (ctx, args) => {
     const from = ctx.path(word);
     const node = existing(ctx, word);
     let to = ctx.path(target);
-    const inside = /(?:^|\/)\.\/*$/.test(word); // `složka/.` je její obsah, ne ona sama
+    const inside = /(?:^|\/)\.\.?\/*$/.test(word); // `složka/.` je její obsah, ne ona sama
     if (inside && name === 'mv') throw new vfs.FsError('Device or resource busy');
     if (/\/\.?$/.test(target) && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
     if (inside && look(ctx, target).node?.t === 'd') to = ctx.path(target);
@@ -408,7 +446,12 @@ function test(ctx, args, name) {
     const numbers = { '-eq': (x, y) => x === y, '-ne': (x, y) => x !== y, '-gt': (x, y) => x > y, '-ge': (x, y) => x >= y, '-lt': (x, y) => x < y, '-le': (x, y) => x <= y };
     if (op === '=' || op === '==') return yes(a === b);
     if (op === '!=') return yes(a !== b);
-    if (Object.hasOwn(numbers, op)) return yes(numbers[op](Number(a), Number(b)));
+    if (Object.hasOwn(numbers, op)) {
+      const strange = [a, b].find((value) => !/^\s*[-+]?\d+\s*$/.test(value));
+      if (strange === undefined) return yes(numbers[op](Number(a), Number(b)));
+      ctx.err(`bash: ${name}: ${strange}: integer expected\n`);
+      return 2;
+    }
   }
   ctx.err('bash: test: tomuhle výrazu simulátor nerozumí\n');
   return 2;
@@ -419,10 +462,19 @@ function substitution(text, extended) {
   const match = /^s([/|#,])((?:\\.|(?!\1)[^\\])*)\1((?:\\.|(?!\1)[^\\])*)\1([gI]*)$/s.exec(text ?? '');
   if (!match) return null;
   const [, , from, to, flags] = match;
+  if (/\\[a-mo-su-zA-Z]/.test(to.replace(/\\\\/g, ''))) return null; // \U, \L a další převody
   const pattern = regex(from, extended, flags.replace('I', 'i'));
   // & a \1 v náhradě znamenají nalezený text, dolar nic zvláštního.
-  const parts = (found) => to.replace(/\\(.)|&/gs, (all, letter) => (letter === undefined ? found[0] : /\d/.test(letter) ? found[letter] ?? '' : letter === 'n' ? '\n' : letter));
-  return (line) => line.replace(pattern, (...found) => parts(found));
+  const parts = (found) => to.replace(/\\(.)|&/gs, (all, letter) => (letter === undefined ? found[0] : /\d/.test(letter) ? found[letter] ?? '' : letter === 'n' ? '\n' : letter === 't' ? '\t' : letter));
+  return (line) => {
+    let end = -1; // hned za nalezeným textem už sed prázdnou shodu nebere
+    return line.replace(pattern, (...found) => {
+      const at = found.find((value) => typeof value === 'number');
+      if (!found[0] && at === end) return '';
+      end = at + found[0].length;
+      return parts(found);
+    });
+  };
 }
 
 function sed(ctx, args) {
@@ -445,6 +497,10 @@ function sed(ctx, args) {
     work = expressions.map((text) => substitution(text, extended));
   } catch {
     ctx.err('sed: -e expression #1: Invalid regular expression\n');
+    return 1;
+  }
+  if (expressions.some((text) => /^s([/|#,])\1/.test(text))) {
+    ctx.err('sed: -e expression #1, char 0: no previous regular expression\n');
     return 1;
   }
   if (work.includes(null)) {
@@ -591,12 +647,10 @@ export const COMMANDS = {
     run: (ctx, args) => {
       const found = reading(ctx, 'cat', args, 'n');
       if (!found) return 1;
-      const read = inputs(ctx, 'cat', found.words.filter((word) => word !== '-'));
-      let row = 0;
-      for (const { text } of read.list) {
-        const shown = found.flags.has('n') ? linesOf(text).map((line) => `${String((row += 1)).padStart(6)}  ${line}\n`).join('') : text;
-        ctx.out(shown && !shown.endsWith('\n') ? `${shown}\n` : shown);
-      }
+      const read = inputs(ctx, 'cat', found.words);
+      const text = read.list.map((file) => file.text).join('');
+      const shown = found.flags.has('n') ? linesOf(text).map((line, row) => `${String(row + 1).padStart(6)}  ${line}\n`).join('') : text;
+      ctx.out(shown && !shown.endsWith('\n') && !ctx.toFile ? `${shown}\n` : shown); // v terminálu, ať výzva začne na novém řádku
       return read.code;
     },
   },
@@ -674,7 +728,7 @@ export const COMMANDS = {
       for (const { name, text } of read.list) {
         const lines = (text.match(/\n/g) ?? []).length;
         const count = text.split(/\s+/).filter(Boolean).length;
-        const bytes = name ? vfs.sizeOf(look(ctx, name).node) : new TextEncoder().encode(text).length;
+        const bytes = name && name !== '-' ? vfs.sizeOf(look(ctx, name).node) : new TextEncoder().encode(text).length;
         const parts = [['l', lines], ['w', count], ['m', [...text].length], ['c', bytes]].filter(([flag]) => (flags.size ? flags.has(flag) : flag !== 'm'));
         ctx.out(`${parts.map(([, value]) => value).join(' ')}${name ? ` ${name}` : ''}\n`);
       }
@@ -704,10 +758,11 @@ export const COMMANDS = {
   echo: {
     help: 'vypíše text; s > soubor ho zapíše',
     run: (ctx, args) => {
-      const bare = args[0] === '-n';
-      const escapes = args[0] === '-e';
-      const text = args.slice(bare || escapes ? 1 : 0).join(' ');
-      ctx.out((escapes ? text.replace(/\\n/g, '\n').replace(/\\t/g, '\t') : text) + (bare ? '' : '\n'));
+      const first = args.findIndex((arg) => !/^-[neE]+$/.test(arg));
+      const letters = args.slice(0, first < 0 ? args.length : first).join('');
+      const escapes = letters.lastIndexOf('e') > letters.lastIndexOf('E');
+      const text = first < 0 ? '' : args.slice(first).join(' ');
+      ctx.out((escapes ? text.replace(/\\([\\nt])/g, (all, letter) => ({ n: '\n', t: '\t' })[letter] ?? letter) : text) + (letters.includes('n') ? '' : '\n'));
       return 0;
     },
   },
@@ -752,6 +807,7 @@ export const COMMANDS = {
         return 1;
       }
       return each(ctx, 'mkdir', found.words, (word) => {
+        if (!word || (!word.startsWith('/') && !ctx.fs[ctx.cwd])) throw new vfs.FsError(MISSING); // i když složku, ve které stojíš, někdo smazal
         let path = ctx.path(word);
         const before = { ...ctx.fs };
         if (found.flags.has('p')) path = vfs.mkdirs(ctx.fs, path, ctx.user);
@@ -792,11 +848,14 @@ export const COMMANDS = {
       }
       return each(ctx, 'chmod', words, (word) => {
         existing(ctx, word);
-        const path = ctx.path(word);
-        for (const key of found.flags.has('R') ? vfs.subtree(ctx.fs, path) : [path]) {
+        let shut = false;
+        for (const key of owned(ctx, word, found.flags.has('R'))) {
           if (ctx.user !== 'root' && ctx.fs[key].o !== ctx.user) throw new vfs.FsError('Operation not permitted');
-          ctx.fs[key].m = vfs.chmodMode(ctx.fs[key].m, mode, ctx.fs[key].t === 'd');
+          // Kdo si -R zavře složku, dovnitř už se nedostane.
+          if (key !== ctx.path(word) && !vfs.can(ctx.fs[vfs.parent(key)], ctx.user, 1)) shut = true;
+          else ctx.fs[key].m = vfs.chmodMode(ctx.fs[key].m, mode, ctx.fs[key].t === 'd');
         }
+        if (shut) throw new vfs.FsError('Permission denied');
       });
     },
   },
@@ -817,8 +876,7 @@ export const COMMANDS = {
       }
       return each(ctx, 'chown', words, (word) => {
         existing(ctx, word);
-        const path = ctx.path(word);
-        for (const key of found.flags.has('R') ? vfs.subtree(ctx.fs, path) : [path]) ctx.fs[key].o = owner || ctx.fs[key].o;
+        for (const key of owned(ctx, word, found.flags.has('R'))) ctx.fs[key].o = owner || ctx.fs[key].o;
       });
     },
   },

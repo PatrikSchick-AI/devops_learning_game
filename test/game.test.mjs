@@ -167,7 +167,8 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
       assert.equal(game.restore(JSON.stringify({ ...saved(), [key]: wrong })), null, `${key}: ${wrong}`);
     }
   }
-  for (const name of ['notebook', 'vps-01']) {
+  assert.equal(game.restore(JSON.stringify({ ...saved(), term: [{ k: 'out', s: null }] })), null, 'výpis bez textu');
+  for (const name of Object.keys(saved().hosts)) {
     const broken = saved();
     delete broken.hosts[name];
     assert.equal(game.restore(JSON.stringify(broken)), null, `bez serveru ${name}`);

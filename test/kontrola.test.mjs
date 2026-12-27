@@ -684,7 +684,7 @@ test('cd -- složka vejde do té složky, ne do složky jménem --', () => {
   const S = startOf('m1');
   run(S, 'mkdir -- -- nova', 'echo A > ./--/plan', 'echo B > nova/plan');
   assert.equal(run(S, 'cd -- nova && rm plan; pwd', 'cat /home/dev/--/plan', 'cd -- -- && pwd'), '/home/dev/nova\nA\nbash: cd: --: No such file or directory\n');
-  assert.equal(run(S, 'cd --', 'pwd', 'cd -- --', 'pwd', 'cd -- -', 'pwd'), '/home/dev\n/home/dev/--\n/home/dev\n');
+  assert.equal(run(S, 'cd --', 'pwd', 'cd -- --', 'pwd', 'cd -- -'), '/home/dev\n/home/dev/--\n/home/dev\n');
   assert.match(run(S, 'cd -- nova --'), /too many arguments/);
 });
 
@@ -696,6 +696,72 @@ test('mkdir -p -m nesáhne na práva složky, která už byla', () => {
   assert.equal(prava(), puvodni);
   run(S, 'mkdir -p -m 700 z/../tajne');
   assert.match(run(S, 'ls -ld tajne', 'ls -ld z'), /^drwx------.*tajne\/\ndrwxr-xr-x.*z\/\n$/);
+});
+
+test('hvězdička funguje v proměnné, uprostřed cesty i s množinou, v uvozovkách je to obyčejný znak', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir -p t/d/s t/e/s', 'cd t', 'touch a b "*zaloha" "c[1]"');
+  const cases = {
+    'D=~/t; echo $D/*': '/home/dev/t/*zaloha /home/dev/t/a /home/dev/t/b /home/dev/t/c[1] /home/dev/t/d /home/dev/t/e', 'X=[ab]; echo $X "$X"': 'a b [ab]',
+    'echo */s ./*/s': 'd/s e/s ./d/s ./e/s', 'echo */': 'd/ e/', 'echo "*"* \\**': '*zaloha *zaloha', 'echo "c["*': 'c[1]', 'echo [!a-b]': 'd e', 'echo nic* "a"*': 'nic* a', 'echo [ab \\[ab]': '[ab [ab]',
+  };
+  for (const [command, expected] of Object.entries(cases)) assert.equal(run(S, command), `${expected}\n`, command);
+});
+
+test('co se nastaví v rouře, ven z ní neuteče', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, 'CIL=stary; echo x | CIL=novy; echo $CIL', 'for i in 1 2; do CIL=$i; done | cat; echo $CIL', 'export Y=1 | cat; echo "[$Y]"'), 'stary\nstary\n[]\n');
+});
+
+test('grep a sed čtou vzor jako skutečné, ne jako JavaScript', () => {
+  const S = startOf('m1');
+  const cases = {
+    "echo '$TTL 300' | sed 's/$TTL 300/$TTL 60/'": '$TTL 60', "echo '$5' | grep '$5'": '$5', "echo 'port=1 report' | sed 's/\\<port\\>/X/g'": 'X=1 report', "echo 'a  ' | sed 's/ *$/;/g'": 'a;',
+    "echo a | sed 's/^/\\t/'": '\ta', "echo 'a*b' | sed 's/a*b/x/'": 'a*x', "echo '*b' | sed 's/*b/x/'": 'x', "echo 'a^b' | grep 'a^b'": 'a^b', "echo 'x]' | sed 's/[]]/;/'": 'x;', "echo aab | sed -E 's/(a)\\1/<&>/'": '<aa>b',
+    "echo 'a\\b' | grep -c '[\\]'": '1', "echo 'ab1' | sed 's/[[:digit:]]/x/'": 'abx', "echo 'a+b' | sed 's/a+b/x/'": 'x',
+  };
+  for (const [command, expected] of Object.entries(cases)) assert.equal(run(S, command), `${expected}\n`, command);
+  assert.match(run(S, "echo a | sed 's/a/\\U&/'"), /simulátor umí jen nahrazení/);
+});
+
+test('sed s prázdným vzorem soubor nechá být', () => {
+  const S = startOf('m1');
+  run(S, 'echo a > f');
+  assert.match(run(S, 'sed -i "s/$NIC/x/" f; echo $?'), /no previous regular expression\n1\n$/);
+  assert.equal(run(S, 'cat f'), 'a\n');
+});
+
+test('složku .. mv nepřesune a cp z ní vezme obsah', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir -p a/b c', 'echo x > a/f', 'cd a/b');
+  assert.match(run(S, 'mv .. ../../c/a'), /Device or resource busy/);
+  assert.equal(run(S, 'cd', 'cp -r a/b/.. c', 'cat c/f'), 'x\n');
+});
+
+test('příkaz, který ve skutečnosti selže, selže i tady, takže && nepokračuje', () => {
+  const S = startOf('m1');
+  for (const command of ['cd -', 'mkdir -p "$NIC"', '[ "$NIC" -eq 0 ]', '[ abc -ne 0 ]', 'mkdir z; cd z; rmdir ../z; mkdir -p nova', 'git clone https://git.example.com/krypta/server.git']) assert.doesNotMatch(run(S, `${command} && echo pokracuje`), /pokracuje/, command);
+});
+
+test('cat a echo zapíšou přesně to, co skutečné', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, 'echo ahoj | wc -c -'), '5 -\n');
+  run(S, 'echo b > b', 'echo a | cat - b > n', 'echo -n x > x', 'cat x x > dve', 'echo -ne "1\\n2\\n" > e');
+  assert.deepEqual(['n', 'dve', 'e'].map((name) => S.hosts.notebook.fs[`/home/dev/${name}`].c), ['a\nb\n', 'xx', '1\n2\n']);
+});
+
+test('chmod +w nedá zápis všem a chmod -R se do zavřené složky nedostane', () => {
+  const S = startOf('m1');
+  const mode = (name) => S.hosts.notebook.fs[`/home/dev/${name}`].m.toString(8);
+  run(S, 'touch f', 'chmod +w f', 'mkdir d', 'touch d/x');
+  assert.equal(mode('f'), '644');
+  assert.match(run(S, 'chmod -R 600 d'), /Permission denied/);
+  assert.deepEqual([mode('d'), mode('d/x')], ['600', '644']);
+});
+
+test('jména vlastností JavaScriptu a /dev/null žádný příkaz neshodí', () => {
+  const S = at('m4', 'release');
+  for (const command of ['curl constructor', 'curl toString', 'sudo chmod 666 /dev/null', 'sudo chown dev /dev/null', 'cd ~/krypta-server; git toString -x', "ssh vps-01 'sudo logrotate /dev/null'"]) assert.doesNotThrow(() => run(S, command), command);
 });
 
 // ---------------------------------------------------------------- git
@@ -712,6 +778,18 @@ test('git reset --hard vrátí programu spustitelnost, i když se jeho obsah nez
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server', 'chmod -x krypta-server', 'git reset --hard');
   assert.match(run(S, 'ls -l krypta-server'), /^-rwxr-xr-x/);
+});
+
+test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'git restore .', 'printf "# tajné\\n*.env\\n/koren\\n!ukazka.env\\n" >> .gitignore', 'mkdir -p x logs', 'touch a.env x/b.env ukazka.env koren x/koren logs/novy', 'git add .');
+  assert.equal(run(S, 'git status -s'), 'M  .gitignore\nA  ukazka.env\nA  x/koren\n');
+});
+
+test('git nehlásí úspěch, když nic neudělal', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server');
+  assert.match(run(S, 'git remote remove origin; echo $?', 'git commit -am "   "; echo $?', 'cd; git clone -b neni https://git.example.com/krypta/server.git jinam; echo $?', 'ls'), /nic se nezměnilo\n1\n[^]*empty commit message[^]*\n1\n[^]*Remote branch neni not found[^]*\n128\n(?![^]*jinam)/);
 });
 
 test('git restore s jedním překlepem nevrátí nic', () => {
@@ -776,6 +854,21 @@ test('pravidlo logrotate, které nepatří rootovi, neprojde a postrčení to ř
   assert.match(run(S, 'sudo logrotate -d /etc/logrotate.d/krypta'), /file owner is wrong/);
   assert.match(nudge(S), /Na vps-05 pravidlo nepatří uživateli root/);
   assert.match(run(S, 'sudo chown root /etc/logrotate.d/krypta', 'sudo logrotate -d /etc/logrotate.d/krypta'), /rotating pattern/);
+});
+
+test('noční playbook, po kterém se hráči do hry nedostanou, je výpadek, i když hra na serverech běží', () => {
+  const S = startOf('boss');
+  finish(S, 'boss');
+  const { path } = S.facts.nightly;
+  const { fs } = S.hosts.notebook;
+  fs[path].c += '\n- name: Balancer\n  hosts: lb\n  become: true\n  tasks:\n    - service: {name: nginx, state: stopped}\n';
+  const inventory = path.replace(/[^/]+$/, 'inventory.ini');
+  fs[inventory].c = `[lb]\nlb-01\n\n${fs[inventory].c}`;
+  const { report } = game.goToSleep(S);
+  const zaplata = report.events.find(({ title }) => title.startsWith('Vyšla'));
+  assert.deepEqual([report.outages, report.manual > 0, report.patched, zaplata.ok, zaplata.outage], [1, true, undefined, false, true]);
+  assert.match(zaplata.text, /do hry nedostane/);
+  assert.ok(!S.achievements.obsolete);
 });
 
 test('noční playbook, po kterém hra nejede, není noc bez zásahu', () => {

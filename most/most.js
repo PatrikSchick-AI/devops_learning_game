@@ -37,7 +37,7 @@ export class Most {
       const data = JSON.parse(text);
       S = game.restore(data.hra);
       pohled(S); // co nejde ukázat, to nejde ani hrát
-      game.run(game.restore(data.hra), 'true'); // a příkaz musí projít aspoň nanečisto
+      game.run(game.restore(data.hra), 'ls'); // a příkaz musí projít aspoň nanečisto
       this.zacatek = typeof data.zacatek === 'string' ? data.zacatek : null;
     } catch {
       S = null; // nečitelný soubor řeší další řádky

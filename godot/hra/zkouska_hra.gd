@@ -21,7 +21,7 @@ func _initialize() -> void:
 	noci = JSON.parse_string(FileAccess.get_file_as_string("res://hra/zkouska_noci.json"))
 	for zkouska: Callable in [_obsah_drzi_pohromade, _zacatek, _prvni_hodina, _zanedbani, _nabidka_akci, _jidlo_a_kafe, _pozvolny_cas,
 			_za_penize_vcas, _za_penize_pozde, _za_pizzu, _odmitnuti, _ignorovany_karel, _klepani_a_prace,
-			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
+			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_s_rozbitou_zaplatou, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
 			_terminal, _ulozeni, _poskozeny_stav, _bez_jidla_a_penez, _nahodne_hrani, _panely, _delka_hrani]:
 		var pred := chyby
 		zkouska.call()
@@ -435,6 +435,19 @@ func _noc_bez_vypadku() -> void:
 		_over("%s: nikdo nevstává" % jaka, v.ok and not v.vzbuzen and _jmena(v) == ["usnout", "rano"])
 		_over("%s: energie se doplní" % jaka, h.energie > pred and h.energie > 90.0)
 		_over("%s: hlášení o klidné noci" % jaka, h.zpravy[-1].predmet == "Klidná noc" and ("záplata" in h.zpravy[-1].text) == (jaka == "jen_zaplata"))
+
+
+## Noční playbook, který hru shodí všude, je výpadek jako každý jiný. Budí, i když jde o záplatu.
+func _noc_s_rozbitou_zaplatou() -> void:
+	var h := _nova("odmitnout")
+	_den(h, 1, 22.5)
+	var klid := H.nacti(h.uloz())
+	klid.spat(noci.po_bossu)
+	var v := h.spat(noci.rozbita_zaplata)
+	var spadla: Dictionary = noci.rozbita_zaplata.events.filter(func(u: Dictionary) -> bool: return not u.ok)[0]
+	_over("rozbitá záplata: vzbudí ve chvíli, kdy hru shodila (%s)" % spadla.time, v.vzbuzen and v.kroky[1].cas.lpad(5, "0") == spadla.time)
+	_over("rozbitá záplata: ráno je unavenější (%.0f proti %.0f)" % [h.energie, klid.energie], h.energie < klid.energie - 25.0)
+	_over("rozbitá záplata: hlášení o výpadku", h.zpravy[-1].predmet == "Noc s výpadkem" and "nejede" in h.zpravy[-1].text)
 
 
 func _noc_po_pulnoci() -> void:

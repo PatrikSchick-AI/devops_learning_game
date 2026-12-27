@@ -68,11 +68,6 @@ func nastav_cas(hodiny: float) -> void:
 		m.set_shader_parameter("rozsviceno", podil)
 
 
-## Síla deště 0 až 1: provazy venku, mlha, mokré povrchy i kapky na skle.
-func nastav_dest(sila: float) -> void:
-	RenderingServer.global_shader_parameter_set("dest", clampf(sila, 0.0, 1.0))
-
-
 func _krivka(x: float, body: Array[Vector2]) -> float:
 	for i in body.size() - 1:
 		if x <= body[i + 1].x:

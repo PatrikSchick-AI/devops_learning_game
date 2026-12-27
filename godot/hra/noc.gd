@@ -6,14 +6,17 @@ const HLUBOKA_NOC := 60
 const NEJMIN_SPANKU := 90.0
 
 
-## Události, kvůli kterým se muselo vstávat. Nenasazená záplata (téma m4) je práce na ráno, ne výpadek:
-## stejně ji počítá i report, který ji nedává mezi `outages`.
+## Události, kvůli kterým se muselo vstávat. Co v noci zvedla automatika, má `ok`. Co počká do rána, nemá `outage`.
 static func vypadky(report: Dictionary) -> Array[Dictionary]:
+	return _udalosti(report, true)
+
+
+static func _udalosti(report: Dictionary, vypadek: bool) -> Array[Dictionary]:
 	var ven: Array[Dictionary] = []
-	var udalosti: Variant = report.get("events", [])
-	if not udalosti is Array: return ven
-	for u: Variant in udalosti:
-		if u is Dictionary and u.get("ok", true) == false and u.get("learn", "") != "m4": ven.append(u)
+	var vsechny: Variant = report.get("events", [])
+	if not vsechny is Array: return ven
+	for u: Variant in vsechny:
+		if u is Dictionary and u.get("ok", true) == false and u.get("outage", false) == vypadek: ven.append(u)
 	return ven
 
 
@@ -46,7 +49,7 @@ static func hlaseni(report: Dictionary) -> String:
 		var kolik := int(_cislo(report.get("auto", 0)))
 		var text := "Nic nespadlo, nikdo tě nebudil."
 		if kolik > 0: text = "Automatika si v noci poradila sama (%d×). Nikdo tě nebudil." % kolik
-		if _cislo(report.get("manual", 0)) > 0.0: text += " Vyšla ale záplata a čeká, až ji nasadíš."
+		for u in _udalosti(report, false): text += " Do rána počkalo: %s. %s" % [u.get("title", "práce navíc"), u.get("text", "")]
 		return text
 	var radky := spatne.map(func(u: Dictionary) -> String: return "%s %s. %s" % [u.get("time", "?"), u.get("title", "Výpadek"), u.get("text", "")])
 	return "\n".join(radky) + "\nDostupnost přes noc %s %%." % String.num(_cislo(report.get("availability", 0)), 1).replace(".", ",")

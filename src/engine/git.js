@@ -1,4 +1,4 @@
-// Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff a restore.
+// Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff, restore a reset --hard.
 // host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání } }; historii drží S.remote.
 import * as vfs from './fs.js';
 import { derive, noEntry } from './shell.js';
@@ -57,9 +57,13 @@ function commitOn(S, before, msg, files) {
   return { hash: (value >>> 0).toString(16).padStart(8, '0').slice(0, 7), msg, files };
 }
 
+const isGame = (path) => vfs.base(path) === 'krypta-server';
+/** Program hry má v repozitáři i spustitelnost, ostatní soubory ji nepotřebují. */
+const runnable = (fs, path) => !isGame(path) || Boolean(fs[path].bin && fs[path].m & 0o111);
+
 /** Git píše pod právy toho, kdo ho pustil. Chybějící podsložky si založí. */
 function place(fs, path, content, user) {
-  const bin = vfs.base(path) === 'krypta-server' ? { bin: 'krypta' } : {};
+  const bin = isGame(path) ? { bin: 'krypta' } : {};
   if (!fs[vfs.parent(path)]) vfs.mkdir(fs, vfs.parent(path), user, true);
   if (fs[path]) Object.assign(fs[path], { c: content, o: user }, bin.bin ? { ...bin, m: fs[path].m | 0o111 } : {});
   else fs[path] = vfs.file(content, user, bin.bin ? 0o755 : 0o644, bin);
@@ -218,14 +222,14 @@ const OPTIONS = {
 
 function parseArgs(verb, args) {
   const spec = OPTIONS[verb];
-  const found = { words: [], flags: new Set(), values: {} };
+  const found = { words: [], paths: [], flags: new Set(), values: {} };
   if (!spec) return { ...found, words: args.filter((a) => !a.startsWith('-')), flags: new Set(args) };
   const { known, valued = [] } = spec;
   const take = (flag, value) => { found.values[flag] = [...(found.values[flag] ?? []), value]; };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     const long = /^(--[\w-]+)=(.*)$/s.exec(arg);
-    if (arg === '--') return { ...found, words: [...found.words, ...args.slice(i + 1)] };
+    if (arg === '--') return { ...found, words: [...found.words, ...args.slice(i + 1)], paths: args.slice(i + 1) };
     if (long && valued.includes(long[1])) take(long[1], long[2]);
     else if (valued.includes(arg)) take(arg, args[(i += 1)]);
     else if (arg.startsWith('--')) {
@@ -377,15 +381,15 @@ const VERBS = {
     return result.ok ? 0 : 1;
   },
   /** Jen zahození místních commitů a změn: reset --hard [HEAD | origin/main]. */
-  reset(ctx, { path, repo, state }, { flags, words: [to = 'HEAD', ...more] }) {
-    if (!flags.has('--hard') || more.length || !['HEAD', 'origin/main'].includes(to)) {
+  reset(ctx, { path, repo, state }, { flags, paths, words: [to = 'HEAD', ...more] }) {
+    if (!flags.has('--hard') || more.length || paths.length || !['HEAD', 'origin/main'].includes(to)) {
       ctx.err('simulátor: git reset umí jen --hard HEAD a --hard origin/main, nic se nezměnilo\n');
       return 1;
     }
     const ahead = to === 'origin/main' ? [] : repo.ahead;
     const { files, hash, msg } = headOf(ctx.S, { ...repo, ahead });
     const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
-    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name]);
+    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !runnable(ctx.fs, `${path}/${name}`));
     // Napřed všechny překážky, ať se nevrátí jen půlka souborů.
     const blocked = [...extra, ...changed].find((name) => ctx.fs[`${path}/${name}`]?.t === 'd' || !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user));
     if (blocked) {

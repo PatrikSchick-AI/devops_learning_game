@@ -11,6 +11,7 @@
     "title": "Notebook usnul, SSH spojení spadlo",
     "text": "Hra visela na tvém přihlášení a skončila s ním. Ráno to pořád čekalo na tebe.",
     "ok": false,
+    "outage": true,
     "by": "hra nevisí na tvém přihlášení",
     "learn": "m2"
    },
@@ -19,6 +20,7 @@
     "title": "Večerní špička",
     "text": "Hra stála, nebylo co zatížit. Ráno to pořád čekalo na tebe.",
     "ok": false,
+    "outage": true,
     "by": "kapacita navíc",
     "learn": "m3"
    }
@@ -46,6 +48,7 @@
     "title": "Notebook usnul, SSH spojení spadlo",
     "text": "Nikdo si ničeho nevšiml.",
     "ok": true,
+    "outage": false,
     "by": "hra nevisí na tvém přihlášení",
     "learn": "m2"
    },
@@ -54,6 +57,7 @@
     "title": "Večerní špička",
     "text": "12 hráčů naráz a nikdo nečekal.",
     "ok": true,
+    "outage": false,
     "by": "kapacita navíc",
     "learn": "m3"
    },
@@ -62,6 +66,7 @@
     "title": "Proces hry na vps-01 spadl",
     "text": "Za vteřinu běžel znovu.",
     "ok": true,
+    "outage": false,
     "by": "systemd (Restart=)",
     "learn": "m2"
    },
@@ -70,6 +75,7 @@
     "title": "Poskytovatel restartoval vps-01",
     "text": "Služba naběhla se systémem.",
     "ok": true,
+    "outage": false,
     "by": "systemd (enable)",
     "learn": "m2"
    }
@@ -97,6 +103,7 @@
     "title": "Notebook usnul, SSH spojení spadlo",
     "text": "Nikdo si ničeho nevšiml.",
     "ok": true,
+    "outage": false,
     "by": "hra nevisí na tvém přihlášení",
     "learn": "m2"
    },
@@ -105,6 +112,7 @@
     "title": "Večerní špička",
     "text": "Do hry se nevešlo 477 hráčů. Ráno to pořád čekalo na tebe.",
     "ok": false,
+    "outage": true,
     "by": "kapacita navíc",
     "learn": "m3"
    },
@@ -113,6 +121,7 @@
     "title": "Proces hry na vps-01 spadl",
     "text": "Za vteřinu běžel znovu.",
     "ok": true,
+    "outage": false,
     "by": "systemd (Restart=)",
     "learn": "m2"
    },
@@ -121,6 +130,7 @@
     "title": "Poskytovatel restartoval vps-01",
     "text": "Služba naběhla se systémem.",
     "ok": true,
+    "outage": false,
     "by": "systemd (enable)",
     "learn": "m2"
    }
@@ -150,6 +160,7 @@
     "title": "Notebook usnul, SSH spojení spadlo",
     "text": "Nikdo si ničeho nevšiml.",
     "ok": true,
+    "outage": false,
     "by": "hra nevisí na tvém přihlášení",
     "learn": "m2"
    },
@@ -158,6 +169,7 @@
     "title": "Večerní špička",
     "text": "4 600 hráčů naráz a nikdo nečekal.",
     "ok": true,
+    "outage": false,
     "by": "kapacita navíc",
     "learn": "m3"
    },
@@ -166,6 +178,7 @@
     "title": "Proces hry na vps-10 spadl",
     "text": "Za vteřinu běžel znovu.",
     "ok": true,
+    "outage": false,
     "by": "systemd (Restart=)",
     "learn": "m2"
    },
@@ -174,6 +187,7 @@
     "title": "Poskytovatel restartoval vps-10",
     "text": "Služba naběhla se systémem.",
     "ok": true,
+    "outage": false,
     "by": "systemd (enable)",
     "learn": "m2"
    },
@@ -182,6 +196,7 @@
     "title": "vps-03 na 40 minut zmizel ze sítě",
     "text": "Provoz převzaly ostatní servery a pak se vrátil do party.",
     "ok": true,
+    "outage": false,
     "by": "load balancer",
     "learn": "m3"
    },
@@ -190,6 +205,7 @@
     "title": "Vyšla bezpečnostní záplata",
     "text": "Skript na nasazení máš, ale někdo ho musí pustit.",
     "ok": false,
+    "outage": false,
     "by": "Ansible",
     "learn": "m4"
    }
@@ -201,6 +217,91 @@
   "lost": 0,
   "availability": 100,
   "profit": 1593,
+  "slept": "22:00 až 06:00"
+ },
+ "rozbita_zaplata": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka",
+   "pad",
+   "restart",
+   "vypadek",
+   "zaplata",
+   "disk"
+  ],
+  "events": [
+   {
+    "time": "22:22",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Nikdo si ničeho nevšiml.",
+    "ok": true,
+    "outage": false,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "23:23",
+    "title": "Večerní špička",
+    "text": "4 600 hráčů naráz a nikdo nečekal.",
+    "ok": true,
+    "outage": false,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   },
+   {
+    "time": "00:32",
+    "title": "Proces hry na vps-10 spadl",
+    "text": "Za vteřinu běžel znovu.",
+    "ok": true,
+    "outage": false,
+    "by": "systemd (Restart=)",
+    "learn": "m2"
+   },
+   {
+    "time": "01:20",
+    "title": "Poskytovatel restartoval vps-10",
+    "text": "Služba naběhla se systémem.",
+    "ok": true,
+    "outage": false,
+    "by": "systemd (enable)",
+    "learn": "m2"
+   },
+   {
+    "time": "02:20",
+    "title": "vps-03 na 40 minut zmizel ze sítě",
+    "text": "Provoz převzaly ostatní servery a pak se vrátil do party.",
+    "ok": true,
+    "outage": false,
+    "by": "load balancer",
+    "learn": "m3"
+   },
+   {
+    "time": "03:22",
+    "title": "Vyšla bezpečnostní záplata 1.2.1",
+    "text": "Noční playbook ji nasadil na všech 10 serverů. Hra po něm ale nejede na vps-01, vps-02, vps-03, vps-04, vps-05, vps-06, vps-07, vps-08, vps-09, vps-10.",
+    "ok": false,
+    "outage": true,
+    "by": "Ansible",
+    "learn": "m4"
+   },
+   {
+    "time": "04:31",
+    "title": "Ladicí log rostl celou noc",
+    "text": "Logrotate ho na každém serveru zabalil a místo uvolnil.",
+    "ok": true,
+    "outage": false,
+    "by": "logrotate",
+    "learn": "boss"
+   }
+  ],
+  "requests": 11592000,
+  "outages": 1,
+  "auto": 6,
+  "manual": 10,
+  "lost": 0,
+  "availability": 67.083,
+  "profit": 1066,
   "slept": "22:00 až 06:00"
  },
  "po_bossu": {
@@ -220,6 +321,7 @@
     "title": "Notebook usnul, SSH spojení spadlo",
     "text": "Nikdo si ničeho nevšiml.",
     "ok": true,
+    "outage": false,
     "by": "hra nevisí na tvém přihlášení",
     "learn": "m2"
    },
@@ -228,6 +330,7 @@
     "title": "Večerní špička",
     "text": "4 600 hráčů naráz a nikdo nečekal.",
     "ok": true,
+    "outage": false,
     "by": "kapacita navíc",
     "learn": "m3"
    },
@@ -236,6 +339,7 @@
     "title": "Proces hry na vps-10 spadl",
     "text": "Za vteřinu běžel znovu.",
     "ok": true,
+    "outage": false,
     "by": "systemd (Restart=)",
     "learn": "m2"
    },
@@ -244,6 +348,7 @@
     "title": "Poskytovatel restartoval vps-10",
     "text": "Služba naběhla se systémem.",
     "ok": true,
+    "outage": false,
     "by": "systemd (enable)",
     "learn": "m2"
    },
@@ -252,6 +357,7 @@
     "title": "vps-03 na 40 minut zmizel ze sítě",
     "text": "Provoz převzaly ostatní servery a pak se vrátil do party.",
     "ok": true,
+    "outage": false,
     "by": "load balancer",
     "learn": "m3"
    },
@@ -260,6 +366,7 @@
     "title": "Vyšla bezpečnostní záplata 1.2.1",
     "text": "Noční playbook ji nasadil na všech 10 serverů.",
     "ok": true,
+    "outage": false,
     "by": "Ansible",
     "learn": "m4"
    },
@@ -268,6 +375,7 @@
     "title": "Ladicí log rostl celou noc",
     "text": "Logrotate ho na každém serveru zabalil a místo uvolnil.",
     "ok": true,
+    "outage": false,
     "by": "logrotate",
     "learn": "boss"
    }

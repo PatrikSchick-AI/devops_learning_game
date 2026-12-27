@@ -1,7 +1,8 @@
 extends "res://nastroje/zaklad.gd"
-## Základ všeho, co si samo spustí celou hru. Běží jen s vlastní složkou dat (XDG_DATA_HOME), aby nepřepsal
-## hráčův postup. Zkoušky pouští zkus.sh.
+## Základ všeho, co si samo spustí celou hru. Ukládá do vlastní složky vedle té hráčovy a začíná vždycky od nuly.
+## Zkoušky pouští zkus.sh.
 
+const JMENO := "LOCALHOST zkouška"
 const R := Rezie.Rezim
 
 var h: Node
@@ -16,10 +17,13 @@ var pocitac: Pocitac
 
 
 func _initialize() -> void:
-	var data := OS.get_environment("XDG_DATA_HOME").simplify_path()
-	if not data.is_absolute_path() or data == OS.get_environment("HOME").path_join(".local/share").simplify_path():
-		printerr("Tohle by přepsalo tvůj rozehraný postup. Pusť to s vlastní složkou dat: XDG_DATA_HOME=$(mktemp -d) godot …")
+	# Pod jiným jménem hry je `user://` jiná složka, ať je XDG_DATA_HOME nastavená jakkoli.
+	ProjectSettings.set_setting("application/config/name", JMENO)
+	var data := OS.get_user_data_dir()
+	if data.get_file() != JMENO or DirAccess.make_dir_recursive_absolute(data) != OK:
+		printerr("Zkouška nemá kam ukládat, vlastní složku %s nejde založit." % data)
 		return quit(2)
+	for soubor in DirAccess.get_files_at(data): DirAccess.remove_absolute(data.path_join(soubor))
 	zkouska()
 
 

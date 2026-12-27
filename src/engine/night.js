@@ -232,7 +232,7 @@ export function sleepNight(S) {
   const slept = S.clock;
   if (!start.reachable) {
     report.outages += 1;
-    add({ time: clockText(slept), title: 'Šel jsi spát se hrou, která neběží', text: 'Hráči stáli před zavřenými dveřmi.', ok: false, learn: 'm2' }, 1, () => traffic(S).reachable);
+    add({ time: clockText(slept), title: 'Šel jsi spát se hrou, která neběží', text: 'Hráči stáli před zavřenými dveřmi.', ok: false, outage: true, learn: 'm2' }, 1, () => traffic(S).reachable);
   }
   for (const { kind, at, roll } of plan(S)) {
     pass(at);
@@ -250,9 +250,10 @@ export function sleepNight(S) {
     }
     if (result.raises) recovered(result.raises);
     report.lost += result.lost ?? 0;
+    const outage = Boolean(result.manual) && !result.playable; // nenasazená záplata je práce, ne výpadek
     if (!result.manual) report.auto += 1;
-    else if (!result.playable) report.outages += 1; // nenasazená záplata je práce, ne výpadek
-    add({ time: clockText(S.clock), title: result.title, text: result.text, ok: !result.manual, by: result.by, learn: result.learn },
+    if (outage) report.outages += 1;
+    add({ time: clockText(S.clock), title: result.title, text: result.text, ok: !result.manual, outage, by: result.by, learn: result.learn },
       result.manual, result.fixed);
   }
   pass(NIGHT);

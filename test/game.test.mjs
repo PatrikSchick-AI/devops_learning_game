@@ -167,6 +167,11 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
       assert.equal(game.restore(JSON.stringify({ ...saved(), [key]: wrong })), null, `${key}: ${wrong}`);
     }
   }
+  for (const name of ['notebook', 'vps-01']) {
+    const broken = saved();
+    delete broken.hosts[name];
+    assert.equal(game.restore(JSON.stringify(broken)), null, `bez serveru ${name}`);
+  }
   for (const name of ['notebook', 'vps-01', 'vps-02']) {
     for (const key of Object.keys(newWorld().hosts['vps-01'])) {
       const broken = saved();

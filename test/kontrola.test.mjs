@@ -680,7 +680,39 @@ test('program puštěný přes nohup přežije, že si smaže nohup.out', () => 
   assert.equal(run(S, 'pwd'), '/home/dev\n');
 });
 
+test('cd -- složka vejde do té složky, ne do složky jménem --', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir -- -- nova', 'echo A > ./--/plan', 'echo B > nova/plan');
+  assert.equal(run(S, 'cd -- nova && rm plan; pwd', 'cat /home/dev/--/plan', 'cd -- -- && pwd'), '/home/dev/nova\nA\nbash: cd: --: No such file or directory\n');
+  assert.equal(run(S, 'cd --', 'pwd', 'cd -- --', 'pwd', 'cd -- -', 'pwd'), '/home/dev\n/home/dev/--\n/home/dev\n');
+  assert.match(run(S, 'cd -- nova --'), /too many arguments/);
+});
+
+test('mkdir -p -m nesáhne na práva složky, která už byla', () => {
+  const S = startOf('m1');
+  const prava = () => run(S, 'ls -ld /home /home/dev');
+  const puvodni = prava();
+  run(S, 'mkdir -p -m 777 x/../..', 'mkdir -p -m 777 y/.. /home');
+  assert.equal(prava(), puvodni);
+  run(S, 'mkdir -p -m 700 z/../tajne');
+  assert.match(run(S, 'ls -ld tajne', 'ls -ld z'), /^drwx------.*tajne\/\ndrwxr-xr-x.*z\/\n$/);
+});
+
 // ---------------------------------------------------------------- git
+
+test('git reset --hard s cestou odmítne a práci nechá, jako skutečný Git', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'echo prace > VERSION');
+  for (const cesta of ['-- HEAD', 'HEAD -- VERSION', '-- VERSION']) assert.match(run(S, `git reset --hard ${cesta}`), /nic se nezměnilo/, cesta);
+  assert.equal(run(S, 'cat VERSION'), 'prace\n');
+  assert.match(run(S, 'git reset --hard --'), /^HEAD is now at/);
+});
+
+test('git reset --hard vrátí programu spustitelnost, i když se jeho obsah nezměnil', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'chmod -x krypta-server', 'git reset --hard');
+  assert.match(run(S, 'ls -l krypta-server'), /^-rwxr-xr-x/);
+});
 
 test('git restore s jedním překlepem nevrátí nic', () => {
   const S = at('m4', 'release');

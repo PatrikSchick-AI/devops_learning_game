@@ -173,11 +173,12 @@ function list(ctx, args) {
 }
 
 function changeFolder(ctx, args) {
-  if (args.filter((a) => a !== '--').length > 1) {
+  const [to = ctx.home, ...more] = args[0] === '--' ? args.slice(1) : args;
+  if (more.length) {
     ctx.err('bash: cd: too many arguments\n');
     return 1;
   }
-  const target = args[0] === '-' ? ctx.env.OLDPWD ?? ctx.cwd : args[0] ?? ctx.home;
+  const target = to === '-' ? ctx.env.OLDPWD ?? ctx.cwd : to;
   const problem = noEntry(ctx, target);
   if (problem) {
     ctx.err(`${ctx.name}: cd: ${target}: ${problem}\n`);
@@ -752,10 +753,10 @@ export const COMMANDS = {
       }
       return each(ctx, 'mkdir', found.words, (word) => {
         let path = ctx.path(word);
-        const known = ctx.fs[path];
+        const before = { ...ctx.fs };
         if (found.flags.has('p')) path = vfs.mkdirs(ctx.fs, path, ctx.user);
         else vfs.mkdir(ctx.fs, path, ctx.user);
-        if (mode !== null && !known) ctx.fs[path].m = mode;
+        if (mode !== null && !before[path]) ctx.fs[path].m = mode;
       }, (word) => `cannot create directory '${word}'`);
     },
   },

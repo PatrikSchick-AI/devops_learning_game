@@ -401,7 +401,7 @@ export function restore(text) {
     if (S?.v === 2) upgradeLogs(S);
     const model = newWorld();
     if (S?.v !== SAVE_VERSION || !sameShape(model, S) || !S.shell.length) return null;
-    if (!S.hosts.notebook || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
+    if (!Object.keys(model.hosts).every((name) => S.hosts[name]) || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host])) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;
   } catch {

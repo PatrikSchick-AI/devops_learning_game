@@ -165,13 +165,16 @@ function list(ctx, args) {
     if (targets.length > 1 && node.t === 'd') ctx.out(`${target}:\n`);
     let names = node.t === 'd' && !flags.has('d') ? vfs.children(ctx.fs, path) : [target];
     if (!flags.has('a') && !flags.has('A') && node.t === 'd') names = names.filter((n) => !n.startsWith('.'));
-    if (ctx.S.course) ctx.S.facts[`ls:${ctx.host}:${path}`] = { long: flags.has('l'), names };
+    if (ctx.S.course) {
+      ctx.S.facts[`ls:${ctx.host}:${path}`] = { long: flags.has('l'), names };
+      if (flags.has('a') && !flags.has('d') && node.t === 'd') names = ['.', '..', ...names]; // práva samotné složky jsou v kurzu to hlavní
+    }
     const row = (name) => {
-      const item = node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
+      const item = name === '.' && node.t === 'd' ? node : name === '..' ? ctx.fs[vfs.parent(path)] : node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
       if (item !== node && !vfs.can(node, ctx.user, 1)) return `?????????? ? ?      ?                        ${name}\n`;
       bigLog(ctx, item);
       const size = vfs.sizeOf(item);
-      return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' ? '/' : ''}\n`;
+      return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' && !/^\.\.?$/.test(name) ? '/' : ''}\n`;
     };
     if (flags.has('l')) ctx.out(names.map(row).join(''));
     else if (names.length) {

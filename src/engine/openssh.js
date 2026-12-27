@@ -411,7 +411,7 @@ export function connect(ctx, call) {
       }
       verbose(`Server accepts key: ${label}`);
       if (id.agent || unlock(ctx, id, conf)) {
-        verbose(`Authenticated to ${address} ([${host.ip}]:22) using "publickey".`);
+        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "publickey".\n`);
         logLogin(S, host, user, from, 'key', id.blob);
         return { ...link, how: id.agent ? 'agent' : 'key', blob: id.blob, typed: !id.agent && Boolean(privateKey(ctx, id.path).key?.lock) };
       }
@@ -423,7 +423,7 @@ export function connect(ctx, call) {
     for (let n = 0; n < 3; n += 1) {
       const given = ctx.ask(`${user}@${address}'s password: `, 'secret');
       if (acceptsPassword(host, user, given)) {
-        verbose(`Authenticated to ${address} ([${host.ip}]:22) using "password".`);
+        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "password".\n`);
         logLogin(S, host, user, from, 'password');
         return { ...link, how: 'password', blob: null };
       }
@@ -507,7 +507,8 @@ function ssh(ctx, args) {
   if (!hasTerminal(ctx)) return refuse(ctx, "simulátor: ve skriptu dej ssh rovnou příkaz, třeba ssh vps-01 'uptime'", 255);
   S.nextSid += 1;
   S.shell.push({ host: host.name, user, cwd: homeOf(user), sid: S.nextSid, how: link.how, blob: link.blob, forwards: open, at: S.clock });
-  ctx.out(`Welcome to Ubuntu 24.04 LTS (${host.name})\nLast login: ${stamp(S.clock)} from ${ctx.host === 'notebook' ? HOME_IP : ctx.H.ip}\n`);
+  ctx.out(`Welcome to Ubuntu 24.04 LTS (${host.name})\n${host.last ? `Last login: ${host.last}\n` : ''}`);
+  host.last = `${stamp(S.clock)} from ${ctx.host === 'notebook' ? HOME_IP : ctx.H.ip}`;
   ctx.mode = { type: 'session' };
   return 0;
 }

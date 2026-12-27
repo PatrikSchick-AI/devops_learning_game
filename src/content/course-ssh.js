@@ -307,7 +307,7 @@ const l3 = {
       why: 'Kdo by mohl do `authorized_keys` připsat řádek, pustil by dovnitř sám sebe. Proto si `sshd` před každým přihlášením klíčem zkontroluje, že soubor, složku `.ssh` ani domov nemůže přepsat nikdo jiný. Jak to vypadá, když je to v pořádku?',
       command: 'ls -la ~/.ssh', parts: [['ls -la', 'i skryté položky a jejich práva'], ['~/.ssh', 'řádek s jednou tečkou je složka sama']],
       check: (S) => saw(S, 'ls:vps-01:/home/deploy/.ssh')?.long, done: 'vidíš práva složky .ssh a souboru authorized_keys',
-      result: 'Řádek `.` je složka sama: `drwx------` je 700, dovnitř smí jen vlastník. `authorized_keys` má `-rw-------`, tedy 600. Tyhle dvě hodnoty si pamatuj, takhle je nastavil `ssh-copy-id`.',
+      result: 'Řádek s jednou tečkou je složka sama: `drwx------` je 700, dovnitř smí jen vlastník. `authorized_keys` má `-rw-------`, tedy 600. Tyhle dvě hodnoty si pamatuj, takhle je nastavil `ssh-copy-id`.',
       link: ['sshd_config(5): StrictModes', man('sshd_config', 'StrictModes')],
     },
     {
@@ -826,7 +826,7 @@ const l7 = {
         { text: 'Root se na vps-02 nepřihlásí vůbec.', check: (S) => S.hosts['vps-02'].sshd.conf.permitrootlogin === 'no' },
         { text: 'Po změně ses na vps-02 znovu přihlásil klíčem.', check: (S) => { const { conf, loaded, active } = S.hosts['vps-02'].sshd; return active && hardened(conf) && login(S, 'vps-02', ({ how, t }) => how !== 'password' && t > (loaded ?? Infinity)); } },
       ],
-      help: [['ssh vps-02', 'Nejdřív první spojení, to si nech otevřené.'], ['sudo sshd -t', 'Řekne soubor, řádek i špatné slovo: Authentification místo Authentication.'], [`sudo nano ${DROP}`, `Oprav ho, má v něm být:\n${HARDEN}`], ['sudo sshd -t', 'Teď už bez výpisu.'], ['sudo systemctl reload ssh', 'Načti opravené nastavení.'], ['exit', 'Nebo to udělej z druhého okna, to je jistější.'], ['ssh vps-02', 'Nové přihlášení po změně.']],
+      help: [['ssh vps-02', 'V druhém okně, jsi tam na notebooku. Tohle spojení si nech otevřené.'], ['sudo sshd -t', 'Řekne soubor, řádek i špatné slovo: Authentification místo Authentication.'], [`sudo nano ${DROP}`, `Oprav ho, má v něm být:\n${HARDEN}`], ['sudo sshd -t', 'Teď už bez výpisu.'], ['sudo systemctl reload ssh', 'Načti opravené nastavení.'], ['exit', 'V prvním okně, to je ještě na vps-01.'], ['ssh vps-02', 'Pořád tam: nové přihlášení po změně, zatímco to staré drží druhé okno.']],
       result: 'Překlep v jednom slově a server měsíce bral hesla, i když si všichni mysleli, že ne. Proto se zabezpečení ověřuje zvenku, ne pohledem do souboru.',
       link: ['sshd_config(5): PermitRootLogin', man('sshd_config', 'PermitRootLogin')],
       advice(S) {
@@ -843,7 +843,7 @@ const l7 = {
 
 // ---------------------------------------------------------------- lekce 8
 
-const PAGE = 'Statistiky hry: 128 hráčů online, 0 chyb.\n';
+const PAGE = 'Statistiky hry: 128 hráčů online, 0 chyb.';
 const panelCode = (S) => `KRYPTA-${String((S.seed * 7919) % 9000 + 1000)}`;
 const withLine = (S, name, wanted) => Object.entries(S.hosts[name].fs).some(([path, node]) => node.t === 'f' && /^\/(home|tmp)\//.test(path) && node.c.includes(wanted));
 const l8 = {
@@ -853,7 +853,7 @@ const l8 = {
     const S = emptyWorld(seed);
     const key = giveKey(S, 'id_ed25519', { passphrase: PASS });
     addServer(S, 'vps-01', 11, { web: [{ port: 3000, bind: '127.0.0.1', name: 'statistiky', body: PAGE }], files: { '/home/deploy/zaloha.sql': '-- záloha databáze hry\nINSERT INTO hraci VALUES (\'Pepa69\', 42);\n' } });
-    addServer(S, 'vps-02', 12, { web: [{ port: 9000, bind: '127.0.0.1', name: 'panel', body: `Panel správce. Kód pro dnešek: ${panelCode(S)}\n` }] });
+    addServer(S, 'vps-02', 12, { web: [{ port: 9000, bind: '127.0.0.1', name: 'panel', body: `Panel správce. Kód pro dnešek: ${panelCode(S)}` }] });
     for (const name of ['vps-01', 'vps-02']) {
       know(S, name);
       allow(S, name, key);
@@ -1049,8 +1049,8 @@ const l9 = {
         ['ssh-keygen -t ed25519 -f ~/.ssh/id_vps03 -C "dev@vps-03"', 'Nový klíč jen pro vps-03, heslo si vymysli.'],
         [`ssh-copy-id -i ~/.ssh/id_vps03.pub deploy@${IP['vps-03']}`, `Porovnej otisk s poznámkami, odpověz yes a dej heslo účtu ${L9_PASSWORD}.`],
         ['nano ~/.ssh/config', `Na konec přidej:\n${entry('vps-03', IP['vps-03'], 'deploy', '~/.ssh/id_vps03')}`],
-        ['scp uvitani.txt vps-03:', 'Dvojtečka na konci je domovská složka.'], ['ssh vps-03', 'Přihlášení novým klíčem. Tohle spojení si nech.'],
-        [`sudo nano ${DROP}`, `Obsah:\n${HARDEN}`], ['sudo sshd -t', 'Kontrola zápisu.'], ['sudo systemctl reload ssh', 'Načtení.'], ['exit', 'Nebo to zkus z druhého okna.'], ['ssh vps-03', 'Nové spojení po zamčení.'],
+        ['scp uvitani.txt vps-03:', 'Dvojtečka na konci je domovská složka.'], ['ssh vps-03', 'Přihlášení novým klíčem. Tohle spojení si nech otevřené.'],
+        [`sudo nano ${DROP}`, `Obsah:\n${HARDEN}`], ['sudo sshd -t', 'Kontrola zápisu.'], ['sudo systemctl reload ssh', 'Načtení.'], ['ssh vps-03', 'V druhém okně: nové spojení po zamčení. Kdyby neprošlo, opravíš to z prvního.'],
       ],
       result: 'Umíš si vyrobit klíč, dostat ho na server, poznat server podle otisku, zamknout ho a klíč zase odebrat. To je SSH, jak se používá v práci.',
       link: ['OpenSSH: manuály', 'https://www.openssh.com/manual.html'],

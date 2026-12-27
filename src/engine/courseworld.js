@@ -75,7 +75,7 @@ export function giveKey(S, name, { comment = 'dev@notebook', passphrase = '', fo
 export function allow(S, name, ...keys) {
   const host = S.hosts[name];
   if (host.role === 'git') {
-    for (const key of keys) host.keys.push({ id: 118203300 + host.keys.length * 91, title: key.comment, blob: key.blob, added: 'about 5 months ago' });
+    for (const key of keys) host.keys.push({ id: 118203300 + host.keys.length * 91, title: key.comment, blob: key.blob, added: host.keys.length ? 'about 1 day ago' : 'about 5 months ago' });
     return;
   }
   const file = keysFile('deploy');

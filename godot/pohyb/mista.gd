@@ -16,7 +16,7 @@ const SEZNAM: Dictionary[StringName, Dictionary] = {
 	&"postel": {
 		# Lehá se z jižní strany, na severní je u polštáře naskládaná peřina.
 		"popisek": "Jít spát", "stoj": Vector3(1.15, 0, -1.02), "hledi": Vector3(1.15, 0, 0),
-		"obaly": [AABB(Vector3(0.03, 0.03, -2.87), Vector3(2.21, 0.69, 1.8)), AABB(Vector3(0.15, 0.6, -2.82), Vector3(0.72, 0.35, 1.0)), AABB(Vector3(0.03, 0.6, -2.78), Vector3(0.15, 0.42, 1.56))],
+		"obaly": [AABB(Vector3(0.03, 0.03, -2.87), Vector3(2.21, 0.69, 1.8)), AABB(Vector3(0.15, 0.6, -2.82), Vector3(0.72, 0.25, 1.0)), AABB(Vector3(0.03, 0.6, -2.78), Vector3(0.15, 0.42, 1.56))],
 		"kotva": {"bod": Vector3(1.09, 0, -2.0), "uhel": deg_to_rad(90.0), "tam": &"lehni", "smycka": &"lezi", "zpet": &"vstan_z_postele"},
 	},
 	&"gauc": {

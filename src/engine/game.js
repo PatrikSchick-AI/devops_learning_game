@@ -120,7 +120,7 @@ function perform(S, { verb, arg }) {
     if (stage === 'run') return tell(`Nejdřív dodělej tenhle krok: ${currentStep(S).title}.`);
     if (stage === 'free') return tell('To byla poslední mise první kapitoly. Zbývá spat.');
     const events = nextMission(S);
-    tell(S.stage === 'free' ? 'To byla poslední mise první kapitoly.' : `Další mise: ${missionOf(S).title}. Spustíš ji příkazem start.`);
+    tell(S.stage === 'free' ? 'To byla poslední mise první kapitoly.' : `Další mise: „${missionOf(S).title}“. Spustíš ji příkazem start.`);
     return events;
   }
   if (verb === 'spat') {

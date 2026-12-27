@@ -12,4 +12,12 @@ for z in zkouska_hry zkouska_dalsi_den zkouska_ovladani; do
 	if ven=$("$p/nastroje/zkus.sh" "$z" ${1:+"$1/$z"} 2>&1); then vysledek "nastroje/$z" OK
 	else vysledek "nastroje/$z" CHYBA; grep -v "HRA OK" <<<"$ven"; spatne=1; fi
 done
+# Zkoušky s grafikou mimo hlavní scénu: cesta|velikost okna|argumenty
+data=$(mktemp -d); trap 'rm -rf "$data"' EXIT
+for r in 'svet/zkouska_svetla|256x256|' 'pocitac/zkouska_pocitac|1920x1080|-- cela'; do
+	IFS='|' read -r z v arg <<<"$r"
+	if ven=$(XDG_DATA_HOME=$data timeout -k 5 400 gamescope --backend headless -W "${v%x*}" -H "${v#*x}" -- godot --path "$p" --resolution "$v" -s "res://$z.gd" $arg 2>&1 </dev/null) &&
+		! grep -Eq "SCRIPT ERROR|CHYBA" <<<"$ven" && grep -Eqi "^ok|OK  " <<<"$ven"; then vysledek "$z" OK
+	else vysledek "$z" CHYBA; grep -E "SCRIPT ERROR|CHYBA" <<<"$ven" | head -20; spatne=1; fi
+done
 exit $spatne

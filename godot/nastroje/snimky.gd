@@ -7,6 +7,7 @@ func _initialize() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var h: Node = (load("res://hlavni.tscn") as PackedScene).instantiate()
 	root.add_child(h)
+	h.set("_ulozit_za", INF)  # měření nesmí přepsat rozehraný život
 	for i in 200: await process_frame
 	var casy: Array[float] = []
 	var minule := Time.get_ticks_usec()

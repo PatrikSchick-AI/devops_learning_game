@@ -48,3 +48,8 @@ test('zkouška projde, jen když proces skončí dobře a hra nehlásí chybu', 
     assert.equal(pust('zkus.sh', { godot, args: ['zkouska_hry'] }).kod, ceka, godot);
   }
 });
+
+test('zkouška se skutečným obrazem nehraje do reproduktorů', () => {
+  const { vypis } = pust('zkus.sh', { godot: 'echo "HRA $*"; echo "HRA chyb: 0"', args: ['zkouska_hry'] });
+  assert.match(vypis, /-- godot --audio-driver Dummy /);
+});

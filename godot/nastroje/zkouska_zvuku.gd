@@ -1,0 +1,286 @@
+extends "res://nastroje/vstupy.gd"
+## Každý děj má svůj zvuk a ozve se ve správnou chvíli. Hru vedou skutečné vstupy, poslouchá se, co opravdu zahraje.
+## Spuštění: XDG_DATA_HOME=$(mktemp -d) godot --headless --path godot -s res://nastroje/zkouska_zvuku.gd
+
+var zvuk: Zvuk
+## Co zaznělo a kdy, čas ve vteřinách od začátku zkoušky.
+var zaznelo: Array[Array] = []
+var cas := 0.0
+## Zvuky, které zkouška opravdu slyšela. Na konci v nich musí být všechny.
+var slyset: Dictionary[StringName, bool] = {}
+
+
+func zkouska() -> void:
+	do_prvni_chyby = true
+	await spust()
+	_poslouchej()
+	await _rozhovor()
+	await _jidlo_a_kafe()
+	await _nabytek_a_svetlo()
+	await _terminal()
+	await _noc()
+	await _u_dveri()
+	await _davka()
+	var chybi := Zvuk.DEJE.keys().filter(func(j: StringName) -> bool: return j not in slyset)
+	over("zazněly všechny zvuky", chybi.is_empty(), chybi)
+	await _nastaveni()
+	konec()
+
+
+func _poslouchej() -> void:
+	zvuk = h.get("zvuk")
+	process_frame.connect(func() -> void: cas += root.get_process_delta_time())
+	zvuk.zaznelo.connect(func(jmeno: StringName) -> void:
+		zaznelo.append([jmeno, cas])
+		slyset[jmeno] = true)
+
+
+## Zazněl zvuk od chvíle `od`? Vrátí, za jak dlouho, nebo -1.
+func po(jmeno: StringName, od: float) -> float:
+	for z in zaznelo:
+		if z[0] == jmeno and z[1] >= od: return z[1] - od
+	return -1.0
+
+
+func kolikrat(jmeno: StringName, od: float) -> int:
+	return zaznelo.filter(func(z: Array) -> bool: return z[0] == jmeno and z[1] >= od).size()
+
+
+func ozve_se(co: String, jmeno: StringName, od: float, do := 0.2) -> void:
+	await az(func() -> bool: return po(jmeno, od) >= 0.0, do + 0.1)
+	var za := po(jmeno, od)
+	over("%s: %s" % [co, jmeno], za >= 0.0 and za <= do, za)
+
+
+func hraje_smycka(jmeno: StringName) -> bool:
+	return zvuk._smycky[jmeno].playing
+
+
+# ---------------------------------------------------------------- části hry
+
+func _rozhovor() -> void:
+	over("hudba začne sama", await az(func() -> bool: return zvuk.hudba._prehravace.any(func(p: AudioStreamPlayer) -> bool: return p.playing), 5.0))
+	await create_timer(3.0).timeout
+	var nahlas := zvuk.hudba._sila
+	await klavesa(KEY_E)
+	await create_timer(2.0).timeout
+	over("v rozhovoru se hudba ztlumí", rezie.rezim == R.ROZHOVOR and zvuk.hudba._sila < nahlas * 0.4, [nahlas, zvuk.hudba._sila])
+	await odklepej(je_voleb.bind(3))
+	await klavesa(KEY_1)
+	await odklepej(po_rozhovoru)
+	var od := cas
+	over("Karel odejde", await az(func() -> bool: return not karel.visible))
+	over("Karel je slyšet, jak jde", kolikrat(&"krok_karel", od) in [3, 4, 5], kolikrat(&"krok_karel", od))
+	await ozve_se("zavřou se za ním dveře", &"dvere_zavrit", cas - 0.1)
+	await create_timer(2.0).timeout
+	over("po rozhovoru se hudba vrátí", is_equal_approx(zvuk.hudba._sila, nahlas), [nahlas, zvuk.hudba._sila])
+
+
+func _jidlo_a_kafe() -> void:
+	var od := cas
+	await klik_svet(Vector3(0.73, 0.9, -4.4))
+	await ozve_se("vstává od stolu", &"zidle_vstat", od, 0.3)
+	await az(func() -> bool: return ovladani.kde == &"lednice")
+	var kroku := kolikrat(&"krok", od) + kolikrat(&"krok_koberec", od)
+	over("cesta k lednici je slyšet po krocích", kroku in [4, 5, 6, 7, 8], kroku)
+	await cekej(20)
+	var ticho := cas
+	await create_timer(1.0).timeout
+	over("kdo stojí, nedupe", kolikrat(&"krok", ticho) == 0)
+	od = cas
+	await klavesa(KEY_1)
+	await ozve_se("sáhne do lednice", &"lednice", od)
+	await ozve_se("a jí", &"jidlo", od)
+	await az(v_byte)
+	for id: StringName in [&"varit", &"kafe"]:
+		ovladani.jdi_k(&"sporak")
+		await az(func() -> bool: return ovladani.kde == &"sporak")
+		await cekej(20)
+		od = cas
+		await klavesa((KEY_1 + hra.mozne_akce(&"sporak").map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
+		await ozve_se("u sporáku", &"vareni" if id == &"varit" else &"kafe", od)
+		await az(v_byte)
+
+
+func _nabytek_a_svetlo() -> void:
+	var od := cas
+	ovladani.jdi_k(&"gauc")
+	await az(func() -> bool: return ovladani._stav == Ovladani.Stav.SEDA)
+	await ozve_se("sedá na gauč", &"gauc_sednout", cas - 0.05)
+	over("po koberci se jde tiše", kolikrat(&"krok_koberec", od) > 0 and kolikrat(&"krok", od) > 0, [kolikrat(&"krok_koberec", od), kolikrat(&"krok", od)])
+	await az(func() -> bool: return ovladani.kde == &"gauc")
+	await az(v_byte)
+	od = cas
+	ovladani.jdi_k(&"lampicka")
+	await ozve_se("vstává z gauče", &"gauc_vstat", od)
+	await az(func() -> bool: return ovladani.kde == &"lampicka")
+	await ozve_se("cvakne lampička", &"lampicka", cas - 0.05)
+
+
+func _terminal() -> void:
+	ovladani.jdi_k(&"pocitac")
+	await az(func() -> bool: return ovladani._stav == Ovladani.Stav.SEDA)
+	await ozve_se("sedá k počítači", &"zidle_sednout", cas - 0.05)
+	await az(func() -> bool: return ovladani.kde == &"pocitac")
+	await cekej(15)
+	var nahlas := zvuk.hudba._sila
+	await klavesa(KEY_1)
+	await az(func() -> bool: return pocitac.je_otevreny)
+	await most.zeptej_se({"co": "start"})
+	await create_timer(1.5).timeout
+	over("u počítače hraje hudba tišeji", zvuk.hudba._sila < nahlas * 0.6, [nahlas, zvuk.hudba._sila])
+	var od := cas
+	for z in "ls":
+		await klavesa(OS.find_keycode_from_string(z.to_upper()), z)
+		await create_timer(0.12).timeout
+	over("každé písmeno v terminálu cvakne", kolikrat(&"klavesa", od) == 2, kolikrat(&"klavesa", od))
+	over("postava k tomu nepíše podruhé", not hraje_smycka(&"psani"))
+	od = cas
+	await klavesa(KEY_M, "m")
+	over("M je v terminálu písmeno, zvuk nevypne", not zvuk.nastaveni.vypnuto)
+	await klavesa(KEY_BACKSPACE)
+	await klavesa(KEY_ENTER)
+	over("mise je dohraná", await dohraj_misi(), most.stav.mise.faze)
+	await ozve_se("splněný krok", &"krok_splnen", od, 4.0)
+	await ozve_se("splněná mise", &"mise_splnena", od, 6.0)
+	for i in 4:
+		if not pocitac.je_otevreny: break
+		await klavesa(KEY_ESCAPE)
+		await cekej(10)
+	await az(v_byte)
+	await cekej(90)
+
+
+func _noc() -> void:
+	ovladani.jdi_k(&"postel")
+	await az(func() -> bool: return ovladani._stav == Ovladani.Stav.SEDA)
+	await ozve_se("lehá si", &"postel_lehnout", cas - 0.05)
+	await az(func() -> bool: return ovladani.kde == &"postel")
+	await cekej(15)
+	await klavesa(KEY_1)
+	await create_timer(3.8).timeout
+	over("ve spánku je hudba zticha a okolí tlumené", zvuk.hudba._prehravace.all(func(p: AudioStreamPlayer) -> bool: return not p.playing) and zvuk._perina == 1.0, [zvuk.hudba._sila, zvuk._perina])
+	await az(func() -> bool: return hud.get("_budik").zvoni, 40.0)
+	await ozve_se("výpadek vzbudí telefon", &"alarm", cas - 0.05)
+	await create_timer(3.0).timeout
+	over("telefon vyzvání, dokud ho nikdo nevezme", hraje_smycka(&"alarm"))
+	var od := cas
+	await klavesa(KEY_E)
+	await cekej(2)
+	over("pak hned zmlkne", not hraje_smycka(&"alarm"))
+	await ozve_se("vstává z postele", &"postel_vstat", od, 1.0)
+	await az(func() -> bool: return hraje_smycka(&"psani"), 30.0)
+	over("u serveru je slyšet psaní", hraje_smycka(&"psani"))
+	over("po výpadku hudba nehraje", zvuk.hudba._prehravace.all(func(p: AudioStreamPlayer) -> bool: return not p.playing))
+	await az(func() -> bool: return hrac._pohyb != &"pise", 20.0)
+	await cekej(3)
+	over("s koncem opravy psaní přestane", not hraje_smycka(&"psani"))
+	await az(func() -> bool: return hud.get("_report").otevreno, 90.0)
+	await create_timer(1.0).timeout
+	over("ráno začne denní hudba", String(zvuk.hudba._hraje).begins_with("den_") and zvuk.hudba._prehravace[zvuk.hudba._ted].playing, zvuk.hudba._hraje)
+	await klavesa(KEY_E)
+	await az(v_byte)
+	await create_timer(3.0).timeout
+	over("okolí je zase slyšet naplno", zvuk._perina == 0.0 and not AudioServer.is_bus_effect_enabled(AudioServer.get_bus_index(&"Prostredi"), 0))
+	over("ráno je slyšet denní město", zvuk._prostredi[&"mesto_den"].volume_linear > 0.2 and zvuk._prostredi[&"mesto_noc"].volume_linear < 0.01)
+
+
+## Karel přijde zítra a dovolá se. Pravidla dostanou jen čas, zbytek je hra.
+func _u_dveri() -> void:
+	hra.penize += 1000
+	ovladani.jdi_k(&"lednice")
+	await az(func() -> bool: return ovladani.kde == &"lednice")
+	await cekej(10)
+	await klavesa((KEY_1 + hra.mozne_akce(&"lednice").map(func(a: Dictionary) -> StringName: return a.id).find(&"nakup")) as Key)
+	await az(v_byte)
+	await create_timer(1.0).timeout
+	var od := cas
+	hra.tik(46.0)
+	await ozve_se("kurýr s nákupem zazvoní", &"zvonek", od)
+	over("a neklepe", po(&"klepani", od) < 0.0)
+	# Karlova zpráva a pak termín, na který si přijde osobně. Kurýrův zvonek se do toho nesmí počítat.
+	await create_timer(1.0).timeout
+	od = cas
+	while hra.kde_je_karel() != &"klepe" and hra.den() < 4:
+		hra.energie = 80.0
+		hra.tik(5.0)
+	over("Karel přijde na termín", hra.kde_je_karel() == &"klepe", hra.hodiny())
+	await ozve_se("mezitím přišla zpráva do telefonu", &"zprava", od, 2.0)
+	await ozve_se("Karel zaklepe", &"klepani", od)
+	await ozve_se("a za chvíli zazvoní", &"zvonek", od, 2.0)
+	over("nejdřív ale klepe", po(&"zvonek", od) - po(&"klepani", od) > 1.0, zaznelo.filter(func(z: Array) -> bool: return z[1] >= od - 5.0))
+	await klavesa(KEY_E)
+	await az(func() -> bool: return rezie._dvere > 0.0, 20.0)
+	await ozve_se("dveře se otevřou", &"dvere_otevrit", cas - 0.1)
+	await az(func() -> bool: return kolikrat(&"krok_karel", cas - 3.0) > 0, 6.0)
+	over("a je slyšet, jak Karel vchází", kolikrat(&"krok_karel", cas - 3.0) > 0)
+	await odklepej(je_voleb.bind(2))
+	await klavesa(KEY_1)
+	await odklepej(po_rozhovoru)
+	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
+
+
+## Po činnosti přijde i deset oznámení naráz. Každý druh zazní jednou a žádné dvě znělky přes sebe.
+func _davka() -> void:
+	await create_timer(1.5).timeout
+	var od := cas
+	for i in 5:
+		for typ: StringName in [&"posta", &"zprava", &"uroven"]: rezie.ohlaseno.emit({"typ": typ, "text": "zkouška", "od": "zkouška"})
+	await create_timer(2.5).timeout
+	var znelky := zaznelo.filter(func(z: Array) -> bool: return z[1] >= od and z[0] in Zvuk.ZNELKY)
+	over("z dávky zazní každý druh jednou, důležitější dřív", znelky.map(func(z: Array) -> StringName: return z[0]) == [&"krok_splnen", &"zprava", &"posta"], znelky)
+	over("a ne přes sebe", znelky.size() == 3 and znelky[1][1] - znelky[0][1] > 0.5 and znelky[2][1] - znelky[1][1] > 0.5, znelky)
+
+
+# ---------------------------------------------------------------- hlasitosti
+
+func hlasitost(sbernice: StringName) -> float:
+	return AudioServer.get_bus_volume_linear(AudioServer.get_bus_index(sbernice))
+
+
+func _nastaveni() -> void:
+	await klavesa(KEY_ESCAPE)
+	await cekej(5)
+	await klavesa(KEY_3)
+	await cekej(15)
+	over("z pauzy se otevře nastavení zvuku", hud.upravuje_hlasitost())
+	var stoji := hra.cas
+	await snimek("hlasitost")
+	for i in 4: await klavesa(KEY_LEFT)
+	over("šipka ztiší jen hudbu", zvuk.nastaveni.hudba == 60 and zvuk.nastaveni.prostredi == 80 and is_equal_approx(hlasitost(&"Hudba"), 0.36), zvuk.nastaveni)
+	await klavesa(KEY_DOWN)
+	for i in 20: await klavesa(KEY_LEFT)
+	over("prostředí jde ztišit až na nulu a zvuky zůstanou", zvuk.nastaveni.prostredi == 0 and hlasitost(&"Prostredi") == 0.0 and is_equal_approx(hlasitost(&"Zvuky"), 0.64), zvuk.nastaveni)
+	var posuvnik: Control = hud.get("_hlasitost")._radky[2]
+	var od := cas
+	await klik(root.get_final_transform() * (posuvnik.get_global_rect().position + Vector2(hud.Hlasitost.DRAHA.y, 26)))
+	over("myš nastaví zvuky naplno", zvuk.nastaveni.zvuky == 100 and hlasitost(&"Zvuky") == 1.0, zvuk.nastaveni)
+	await ozve_se("a nová hlasitost se předvede", &"zprava", od)
+	await klavesa(KEY_M)
+	over("M vypne všechno", zvuk.nastaveni.vypnuto and AudioServer.is_bus_mute(0) and hud.get("_hlasitost")._nastaveni.vypnuto)
+	await klavesa(KEY_M)
+	over("a zase zapne", not AudioServer.is_bus_mute(0))
+	var tlacitko: Control = hud.get("_hlasitost")._radky[3]
+	await klik(root.get_final_transform() * tlacitko.get_global_rect().get_center())
+	over("tlačítko taky", AudioServer.is_bus_mute(0))
+	over("při nastavování čas stojí", is_equal_approx(hra.cas, stoji), [stoji, hra.cas])
+	await klavesa(KEY_ESCAPE)
+	await cekej(5)
+	over("Esc okno zavře a hra jede dál", not hud.upravuje_hlasitost() and v_byte() and not hud.bere_klavesy())
+	# Nový start hry: jiná scéna, čisté sběrnice.
+	h.free()
+	AudioServer.set_bus_mute(0, false)
+	for s: StringName in [&"Hudba", &"Prostredi", &"Zvuky"]: AudioServer.set_bus_volume_linear(AudioServer.get_bus_index(s), 1.0)
+	await spust()
+	zvuk = h.get("zvuk")
+	over("po restartu zůstane nastavení i vypnutí", zvuk.nastaveni == {"hudba": 60, "prostredi": 0, "zvuky": 100, "vypnuto": true} and AudioServer.is_bus_mute(0) and is_equal_approx(hlasitost(&"Hudba"), 0.36), zvuk.nastaveni)
+	h.free()
+	for obsah: String in ['{"hudba": "nahlas", "prostredi": 1e300, "zvuky": -5, "vypnuto": 1}', "nesmysl[[[", "[1, 2]", ""]:
+		var f := FileAccess.open(Zvuk.ULOZENO, FileAccess.WRITE)
+		f.store_string(obsah)
+		f.close()
+		await spust()
+		zvuk = h.get("zvuk")
+		var ceka := {"hudba": 80, "prostredi": 100, "zvuky": 0, "vypnuto": false} if "nahlas" in obsah else Zvuk.VYCHOZI
+		over("poškozené nastavení hru nerozbije", zvuk.nastaveni == ceka, zvuk.nastaveni)
+		h.free()

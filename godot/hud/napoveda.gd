@@ -12,6 +12,7 @@ const OVLADANI: Array[Array] = [
 	["E", "promluvit, použít"],
 	["1 až 8", "počítač, telefon a další"],
 	["Mezerník", "zastavit čas"],
+	["M", "vypnout a zapnout zvuk"],
 	["F1", "ukázat tuhle kartu"],
 ]
 ## Kolik vteřin po prvním kroku karta ještě vydrží, ať ji jde dočíst.

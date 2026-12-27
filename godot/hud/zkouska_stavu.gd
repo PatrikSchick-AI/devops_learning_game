@@ -3,7 +3,7 @@ extends "res://nastroje/zaklad.gd"
 ## nastroje/zkus.sh hud/zkouska_stavu [složka na snímky]
 
 const Styl := preload("res://hud/styl.gd")
-const KARTY: Array[String] = ["KartaPostavy", "HorniLista", "Ukol", "Lokace", "ListaAkci", "Rozhovor", "Napoveda", "Prubeh", "Panel", "Nabidka", "Popisek", "Znacky/Vyzva"]
+const KARTY: Array[String] = ["KartaPostavy", "HorniLista", "Ukol", "Lokace", "ListaAkci", "Rozhovor", "Napoveda", "Prubeh", "Panel", "Hlasitost", "Nabidka", "Popisek", "Znacky/Vyzva"]
 const VRSTVY: Array[String] = ["Budik", "Report", "Tma"]
 
 

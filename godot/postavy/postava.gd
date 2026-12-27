@@ -3,10 +3,15 @@ extends Node3D
 ## Živá postava: kostra s pohyby z podklady/postavy, prolínání, mrkání, řeč a pohled. Po bytě ji vozí ten, kdo ji vede.
 
 signal dohrano(pohyb: StringName)
+signal zacal(pohyb: StringName)
+## Pata dopadla na zem.
+signal krok
 
 const PODKLADY := "res://podklady/postavy/"
 ## Stejná hodnota je v smer/blender/ziva.py, chůze je spočítaná přesně na ni.
 const RYCHLOST_CHUZE := 1.1
+## Kdy v jednom kole chůze dopadne levá a pravá pata.
+const DOPADY: Array[float] = [0.03, 0.58]
 const SMYCKY: Array[StringName] = [&"stoji", &"jde", &"sedi", &"pise", &"lezi", &"mluvi", &"telefon", &"stoji_pizza", &"jde_pizza"]
 const VLEZE: Array[StringName] = [&"lehni", &"lezi", &"vstan_z_postele"]
 ## Kam až se otočí hlava (radiány) a jak rychle.
@@ -35,6 +40,9 @@ var _pohled := Vector2.ZERO
 var _mrkne_za := 2.0
 var _minule := Vector3.ZERO
 var _cas := 0.0
+var _faze := 0.0
+## Kolik ušla od posledního kroku. První krok z místa je jen přenesení váhy a není slyšet.
+var _usla := 0.0
 
 
 func _ready() -> void:
@@ -69,6 +77,8 @@ func hraj(pohyb: StringName, prolnuti := 0.25) -> void:
 		else: _prehravac.play_backwards(&"k_psani", prolnuti)
 	else: _prehravac.play(pohyb, prolnuti)
 	for vec: String in VECI: _ukaz(vec, pohyb == VECI[vec])
+	_usla = 0.0
+	zacal.emit(pohyb)
 
 
 func delka(pohyb: StringName) -> float:
@@ -117,7 +127,9 @@ func _process(delta: float) -> void:
 	_cas += delta
 	# Při rozjezdu a brzdění se krok zpomalí podle skutečné rychlosti, jinak by nohy klouzaly.
 	var rychlost := (global_position - _minule).length() / maxf(delta, 0.0001)
+	_usla += (global_position - _minule).length()
 	_minule = global_position
+	_kroky()
 	_prehravac.speed_scale = clampf(rychlost / RYCHLOST_CHUZE, 0.55, 1.25) if _pohyb in [&"jde", &"jde_pizza"] and rychlost > 0.05 else 1.0
 	_mrkne_za -= delta
 	if _mrkne_za < -0.16: _mrkne_za = randf_range(1.8, 6.0)
@@ -125,6 +137,17 @@ func _process(delta: float) -> void:
 	_tvar(&"mrk", move_toward(_telo.get("blend_shapes/mrk"), zavrene, delta * (1.2 if _pohyb == &"lezi" else 30.0)))
 	var mluvi := _pohyb == &"mluvi" or _pohyb == &"telefon" and sin(_cas * 0.7) > -0.2
 	_tvar(&"usta", lerpf(_telo.get("blend_shapes/usta"), 0.24 * maxf(0.0, sin(_cas * 17.0) * 0.6 + sin(_cas * 7.3) * 0.5) if mluvi else 0.0, 1.0 - exp(-20.0 * delta)))
+
+
+func _kroky() -> void:
+	if _pohyb not in [&"jde", &"jde_pizza"] or _prehravac.current_animation != _pohyb: return
+	var faze := _prehravac.current_animation_position
+	for dopad in DOPADY:
+		# Kolo se mezi snímky mohlo přetočit na začátek.
+		if (_faze < dopad and dopad <= faze if _faze <= faze else dopad > _faze or dopad <= faze) and _usla > 0.2:
+			_usla = 0.0
+			if is_visible_in_tree(): krok.emit()
+	_faze = faze
 
 
 func _tvar(jmeno: StringName, kolik: float) -> void:

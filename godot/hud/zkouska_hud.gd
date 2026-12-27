@@ -6,7 +6,7 @@ const HRAC := Vector2(1107, 308)
 const KAREL := Vector2(1657, 278)
 const POCITAC := Vector2(1205, 300)
 const STAVY: Array[String] = ["vychozi", "dlouha_replika", "hrac_mluvi", "volby_tri", "volby_napovedy", "volby_ctyri", "ukol_kroky", "ukol_dlouhy",
-	"posta", "lide", "penezenka", "dlouhy_seznam", "prazdny_panel", "oznameni", "popisek", "popisek_kraj", "nabidka", "nabidka_kraj",
+	"posta", "lide", "penezenka", "dlouhy_seznam", "prazdny_panel", "oznameni", "popisek", "popisek_kraj", "nabidka", "nabidka_kraj", "hlasitost", "ticho",
 	"cinnost", "najeti", "cil_pocitac", "bez_cile", "napoveda", "spanek", "budik", "budik_dlouhy", "report", "report_klid", "krajni_hodnoty", "vsechno", "svetle"]
 
 const DLOUHY := "Potřeboval bych, aby se zákazníci mohli objednat sami, aby jim den předem přišla zpráva a aby mi to neplivlo dva lidi na jednu hodinu, protože to se mi teď v sešitu stává obden a Libuška z toho má nervy."
@@ -20,9 +20,9 @@ var signaly: Array[String] = []
 
 
 func _ready() -> void:
-	for s: String in ["promluvit", "dal", "report_zavren", "budik_vypnut"]:
+	for s: String in ["promluvit", "dal", "report_zavren", "budik_vypnut", "hlasitost_zavrena"]:
 		hud.connect(s, func() -> void: signaly.append(s))
-	for s: String in ["akce", "rychlost_zmenena", "zvoleno", "panel_zavren", "akce_mista"]:
+	for s: String in ["akce", "rychlost_zmenena", "zvoleno", "panel_zavren", "akce_mista", "hlasitost_zmenena"]:
 		hud.connect(s, func(hodnota: Variant) -> void: signaly.append("%s %s" % [s, hodnota]))
 	vychozi()
 
@@ -172,6 +172,14 @@ func nabidka() -> void:
 
 func nabidka_kraj() -> void:
 	hud.nabidka("Dveře", _cinnosti(), Vector2(1860, 940))
+
+
+func hlasitost() -> void:
+	hud.hlasitost({"hudba": 80, "prostredi": 35, "zvuky": 100, "vypnuto": false})
+
+
+func ticho() -> void:
+	hud.hlasitost({"hudba": 0, "prostredi": 100, "zvuky": 55, "vypnuto": true})
 
 
 func cinnost() -> void:

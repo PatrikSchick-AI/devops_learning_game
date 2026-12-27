@@ -5,6 +5,12 @@ extends Node
 
 ## Stalo se něco, co už je uložené i na serverech, tak ať to byt nedožene až za pár vteřin.
 signal uloz_hned
+## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
+signal ohlaseno(u: Dictionary)
+signal cinnost(id: StringName)
+signal dvere_se_hnuly(oteviraji: bool)
+## Hráč usnul, vzbudil ho telefon, nebo vstal. Jména kroků jsou z Hra.spat().
+signal nocni_krok(krok: StringName)
 
 ## Co se zrovna děje. Čas běží a postava poslouchá jen v bytě.
 enum Rezim {BYT, CINNOST, ROZHOVOR, POCITAC, NOC}
@@ -145,6 +151,7 @@ func _udalost(u: Dictionary) -> void:
 
 
 func _ohlas(u: Dictionary) -> void:
+	ohlaseno.emit(u)
 	match u.typ:
 		&"zprava": hud.oznam("%s: %s" % [u.od, u.text], "info")
 		&"posta": hud.oznam("Nová zpráva od %s: %s" % [u.od, u.text], "info")
@@ -279,6 +286,7 @@ func _proved(id: StringName) -> void:
 ## Činnost trvá pár vteřin, hodiny a světlo při ní doběhnou na čas, který spolkla.
 func _prehraj(v: Dictionary) -> void:
 	rezim = Rezim.CINNOST
+	cinnost.emit(StringName(str(v.id)))
 	var doba := clampf(v.minut / 14.0, 2.0, 6.0)
 	# Pohyb s koncem se dohraje celý, sousto se nesmí utnout napůl cesty k puse.
 	var delka := hrac.delka(v.pohyb)
@@ -417,6 +425,7 @@ func _karel_jde(body: Array[Vector3], s_pizzou: bool) -> void:
 
 
 func _otevri_dvere(na: float) -> void:
+	dvere_se_hnuly.emit(na > _dvere)
 	var t := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	t.tween_method(func(x: float) -> void:
 		_dvere = x
@@ -470,10 +479,12 @@ func _nocni_krok(k: Dictionary, do: float) -> void:
 		&"usnout", &"znovu_usnout":
 			if k.misto == &"postel": await _dojdi(&"postel")
 			elif ovladani.kde not in [&"postel", &"gauc", &"pocitac"]: hrac.hraj(&"lezi", 0.8)
+			nocni_krok.emit(k.krok)
 			hud.ztmav(NOCNI_TMA, 1.4)
 			hud.napis_noci(k.text)
 			await _dobehni(k.kdy, do, 4.5)
 		&"vzbudit":
+			nocni_krok.emit(k.krok)
 			hud.napis_noci("")
 			hud.budik(k.text)
 			await hud.budik_vypnut
@@ -487,6 +498,7 @@ func _nocni_krok(k: Dictionary, do: float) -> void:
 			hud.prubeh("", -1.0)
 			await kamera.odjed().finished
 		&"rano", &"probudit":
+			nocni_krok.emit(k.krok)
 			hud.napis_noci("")
 			hud.ztmav(0.0, 1.6)
 			hud.oznam(k.text, "info")

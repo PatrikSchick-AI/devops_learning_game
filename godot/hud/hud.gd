@@ -15,7 +15,11 @@ signal akce_mista(id: Variant)
 ## Klik vedle otevřené nabídky ji zavřel a pokračuje do bytu.
 signal klik_vedle
 signal report_zavren
+signal budik_zvoni
 signal budik_vypnut
+## Hlasitosti v procentech a vypnuto, jak je hráč právě nastavil.
+signal hlasitost_zmenena(nastaveni: Dictionary)
+signal hlasitost_zavrena
 
 const Styl := preload("res://hud/styl.gd")
 const KartaPostavy := preload("res://hud/karta_postavy.gd")
@@ -34,6 +38,7 @@ const Nabidka := preload("res://hud/nabidka.gd")
 const Tma := preload("res://hud/tma.gd")
 const Report := preload("res://hud/report.gd")
 const Budik := preload("res://hud/budik.gd")
+const Hlasitost := preload("res://hud/hlasitost.gd")
 
 ## Klávesy, které patří hlavní scéně i ve chvíli, kdy HUD zakrývá celý obraz.
 const SYSTEMOVE: Array[Key] = [KEY_ESCAPE, KEY_F11]
@@ -57,6 +62,7 @@ const DOZVUK_MS := 700
 @onready var _tma: Tma = $Koren/Tma
 @onready var _report: Report = $Koren/Report
 @onready var _budik: Budik = $Koren/Budik
+@onready var _hlasitost: Hlasitost = $Koren/Hlasitost
 
 ## Rychlost, na kterou se vrátí mezerník po pauze.
 var _pred_pauzou: int = 1
@@ -70,7 +76,7 @@ func _ready() -> void:
 	_znacky.mimo_karty = _mimo_karty
 	_znacky.mimo_ukol = func(r: Rect2) -> Vector2: return _mimo(r, [_ukol.get_global_rect() if _ukol.visible else Rect2()])
 	# Kolečko nad oknem nebo přes tmu nesmí přibližovat kameru.
-	for okno: Control in [_panel, _nabidka, _tma, _report, _budik]:
+	for okno: Control in [_panel, _nabidka, _tma, _report, _budik, _hlasitost]:
 		okno.mouse_force_pass_scroll_events = false
 	_lista.zvolena_rychlost.connect(_zmen_rychlost)
 	_akce.vybrano.connect(_zvol_akci)
@@ -81,6 +87,8 @@ func _ready() -> void:
 	_nabidka.vybrano.connect(func(id: Variant) -> void: akce_mista.emit(id))
 	_report.zavreno.connect(func() -> void: report_zavren.emit())
 	_budik.vypnut.connect(func() -> void: budik_vypnut.emit())
+	_hlasitost.zmeneno.connect(func(nastaveni: Dictionary) -> void: hlasitost_zmenena.emit(nastaveni))
+	_hlasitost.zavreno.connect(func() -> void: hlasitost_zavrena.emit())
 
 
 ## Stačí poslat jen klíče, které se změnily.
@@ -215,6 +223,19 @@ func budik(text: String) -> void:
 	visible = true
 	_nabidka.zavri()
 	_budik.zazvon(text)
+	budik_zvoni.emit()
+
+
+## Okno hlasitostí. Otevřenému jen vymění hodnoty.
+func hlasitost(nastaveni: Dictionary) -> void:
+	zavri_panel()
+	_nabidka.zavri()
+	visible = true
+	_hlasitost.otevri(nastaveni)
+
+
+func upravuje_hlasitost() -> bool:
+	return visible and _hlasitost.otevreno
 
 
 func napoveda_ovladani(viditelne: bool) -> void:
@@ -223,7 +244,7 @@ func napoveda_ovladani(viditelne: bool) -> void:
 
 ## Klávesy teď patří rozhraní, postava na šipky a písmena reagovat nemá.
 func bere_klavesy() -> bool:
-	return visible and (_panel.cislo > 0 or _nabidka.otevreno or _rozhovor.ma_volby() or _zakryto())
+	return visible and (_panel.cislo > 0 or _nabidka.otevreno or _hlasitost.otevreno or _rozhovor.ma_volby() or _zakryto())
 
 
 func _zakryto() -> bool:
@@ -275,7 +296,7 @@ func _process(_delta: float) -> void:
 func _mimo_karty(r: Rect2, dalsi: Array[Rect2] = []) -> Vector2:
 	var karty: Array[Rect2] = [_oznameni.plocha(), _ekonomika.plocha()]
 	karty.append_array(dalsi)
-	for k: Control in [_karta, _lista, _ukol, _akce, _rozhovor, _napoveda, _prubeh, _panel]:
+	for k: Control in [_karta, _lista, _ukol, _akce, _rozhovor, _napoveda, _prubeh, _panel, _hlasitost]:
 		if k.visible and k.modulate.a > 0.0:
 			karty.append(k.get_global_rect())
 	return _mimo(r, karty)
@@ -325,8 +346,8 @@ func _unhandled_key_input(udalost: InputEvent) -> void:
 		return
 	# Fyzické kódy: na české klávesnici dává číselná řada bez Shiftu písmena s háčky.
 	var kod := k.physical_keycode
-	# Držená šipka listuje, ostatní klávesy platí jen jednou za stisk.
-	if k.echo and kod not in [KEY_UP, KEY_DOWN]:
+	# Držená šipka listuje a mění hlasitost, ostatní klávesy platí jen jednou za stisk.
+	if k.echo and kod not in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
 		return
 	if _obsluz(kod):
 		get_viewport().set_input_as_handled()
@@ -355,6 +376,8 @@ func _obsluz(kod: Key) -> bool:
 		return kod != KEY_F11
 	if _tma.zakryva():
 		return kod not in SYSTEMOVE
+	if _hlasitost.otevreno:
+		return _hlasitost.klavesa(kod) or kod != KEY_F11
 	if _panel.cislo > 0:
 		if kod == KEY_ESCAPE:
 			zavri_panel()

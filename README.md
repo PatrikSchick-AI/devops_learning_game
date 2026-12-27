@@ -81,9 +81,10 @@ Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `
 | 1 až 8 | počítač, telefon, zprávy, úkoly, dovednosti, inventář, finance, vztahy |
 | mezerník | další věta, jinak pauza |
 | F1, H, F11 | nápověda, skrytí rozhraní, celá obrazovka |
-| Esc | zavře okno, vstane od počítače, jinak pauza s ukončením a novou hrou |
+| M | vypne a zapne všechen zvuk |
+| Esc | zavře okno, vstane od počítače, jinak pauza s hlasitostí, novou hrou a ukončením |
 
-Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery.
+Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery, `zvuk.json` hlasitosti.
 
 | Složka | Obsah |
 |---|---|
@@ -91,6 +92,7 @@ Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.js
 | `godot/hra` | pravidla: čas, potřeby, zakázky, rozhovory a noc, bez grafiky |
 | `godot/pohyb`, `godot/postavy` | chůze po bytě a postavy s pohyby |
 | `godot/hud`, `godot/pocitac` | rozhraní a obrazovka počítače |
+| `godot/zvuk` | hudba, prostředí a zvuky dějů; poslouchá signály ostatních částí, ty o něm nevědí |
 | `godot/svet`, `godot/mesto`, `godot/zivot` | povrchy a světlo bytu, město za oknem, kamera, pára a prach |
 | `most`, `godot/most` | spojení se simulací v `src/engine`, která běží vedle v Node |
 | `smer/scena.json`, `smer/blender` | rozmístění věcí a skripty, které z něj postaví byt, postavy a světlo |
@@ -128,6 +130,8 @@ godot --headless --path godot --import
 godot --headless --path godot -s res://nastroje/prekazky.gd                            # kudy se dá chodit
 ```
 
+Zvuky a hudba v Gitu jsou (asi 27 MB) a vyrábí je `python3 smer/zvuk/vyrob.py` s ffmpeg a numpy, trvá to dvě minuty. Čeká stažené originály v `.dilna/zvuk/bsb/<číslo>.wav` a `.dilna/zvuk/holizna/<skladba>.mp3`, odkazy na ně jsou v [ZDROJE.md](godot/zvuk/ZDROJE.md). Hlasitost souborů srovnává skript, poměr mezi nimi se ladí v tabulce `DEJE` v `godot/zvuk/zvuk.gd`. Jak bude celý večer, noc a ráno znít, nahraje do souboru `godot/nastroje/nahraj_zvuk.gd`.
+
 Scénu jde vyfotit i bez hry: `blender -b .dilna/blend/byt.blend -P smer/blender/shot.py -- nahled.png`.
 
 ## Testy
@@ -142,13 +146,14 @@ godot/nastroje/vsechny.sh                   # všechny zkoušky bytu, asi čtvrt
 godot/nastroje/zkus.sh nastroje/zkouska_hry # jen první večer a noc skutečnými kliky
 ```
 
-Zkoušky v bytě běží mimo obrazovku přes [gamescope](https://github.com/ValveSoftware/gamescope) a s vlastním uloženým postupem.
+Zkoušky v bytě běží mimo obrazovku přes [gamescope](https://github.com/ValveSoftware/gamescope) a s vlastním uloženým postupem. Zvuk při nich jde do prázdna, takže nic nezahraje do reproduktorů.
 
 ## Cizí části
 
 - Písma Anton, IBM Plex Sans a JetBrains Mono, licence SIL OFL 1.1 (`public/fonts`)
 - Modely a textury bytu: [Poly Haven](https://polyhaven.com), licence CC0
 - Postavy: [MakeHuman a MPFB](https://static.makehumancommunity.org), základní síť a doplňky CC0; pohyby [Mesh2Motion](https://mesh2motion.org), CC0
+- Hudba [HoliznaCC0](https://opengameart.org/content/chill-beats-collection) a zvuky [BigSoundBank](https://bigsoundbank.com), licence CC0; původ každého souboru je v [ZDROJE.md](godot/zvuk/ZDROJE.md)
 - Ikony [Lucide](https://lucide.dev), licence ISC (`godot/ikony`); písmo Caveat, licence SIL OFL 1.1 (`godot/pisma`)
 - [Godot Engine](https://godotengine.org), licence MIT
 - [js-yaml](https://github.com/nodeca/js-yaml), licence MIT (`vendor`)

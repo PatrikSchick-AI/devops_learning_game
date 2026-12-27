@@ -1,0 +1,33 @@
+[gd_resource type="AudioBusLayout" load_steps=3 format=3]
+
+[sub_resource type="AudioEffectHardLimiter" id="strop"]
+resource_name = "Strop"
+ceiling_db = -1.0
+
+[sub_resource type="AudioEffectLowPassFilter" id="perina"]
+resource_name = "Pod peřinou"
+cutoff_hz = 20000.0
+
+[resource]
+bus/0/effect/0/effect = SubResource("strop")
+bus/0/effect/0/enabled = true
+bus/1/name = &"Hudba"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/2/name = &"Prostredi"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"Master"
+bus/2/effect/0/effect = SubResource("perina")
+bus/2/effect/0/enabled = false
+bus/3/name = &"Zvuky"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Master"

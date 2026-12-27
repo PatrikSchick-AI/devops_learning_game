@@ -7,7 +7,7 @@ var hud: CanvasLayer
 
 
 func _initialize() -> void:
-	for cast: Callable in [_propadnuti, _spodni_lista, _odpovedi, _dalsi_replika, _panel, _panel_kolecko, _nabidka, _report, _budik, _tma, _oznameni, _popisek, _napoveda, _znacky_a_h]:
+	for cast: Callable in [_propadnuti, _spodni_lista, _odpovedi, _dalsi_replika, _panel, _panel_kolecko, _nabidka, _hlasitost, _report, _budik, _tma, _oznameni, _popisek, _napoveda, _znacky_a_h]:
 		s = (load("res://hud/zkouska_hud.tscn") as PackedScene).instantiate()
 		root.add_child(s)
 		await cekej(4)  # uzly jsou připravené až s prvním snímkem
@@ -218,6 +218,38 @@ func _nabidka() -> void:
 	s.nabidka()
 	s.posta()
 	over("panel nabídku zavře", not _u("Nabidka").otevreno)
+
+
+func _hlasitost() -> void:
+	s.hlasitost()
+	await cekej(12)
+	var radek: Control = _u("Hlasitost")._radky[0]
+	var y := _stred_uzlu(radek).y
+	var x := func(procent: float) -> float: return radek.global_position.x + lerpf(hud.Hlasitost.DRAHA.x, hud.Hlasitost.DRAHA.y, procent / 100.0)
+	await _klik(Vector2(x.call(50.0), y))
+	_ceka("klik do dráhy nastaví hudbu", ["hlasitost_zmenena %s" % {"hudba": 50, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
+	# Tažení smí utéct mimo okno, hodnota se zastaví na kraji.
+	posli_tlacitko(Vector2(x.call(50.0), y), true)
+	await process_frame
+	posli_pohyb(Vector2(1900, y + 300.0), MOUSE_BUTTON_MASK_LEFT)
+	await process_frame
+	posli_tlacitko(Vector2(1900, y + 300.0), false)
+	await cekej(2)
+	_ceka("tažení mimo okno skončí na stovce", ["hlasitost_zmenena %s" % {"hudba": 100, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
+	await mys(Vector2(x.call(10.0), y))
+	_ceka("bez stisku myš nic nemění", [], [])
+	await _klik(Vector2(x.call(50.0), y), MOUSE_BUTTON_WHEEL_UP)
+	_ceka("kolečko nad oknem neproletí do bytu", [], [])
+	for k: Key in [KEY_W, KEY_2, KEY_H, KEY_F1]: await _klavesa(k)
+	_ceka("ostatní klávesy do bytu ani do lišty neprojdou", [], [])
+	await _klavesa(KEY_ENTER)
+	_ceka("W přešlo na tlačítko a Enter všechno vypne", ["hlasitost_zmenena %s" % {"hudba": 100, "prostredi": 35, "zvuky": 100, "vypnuto": true}], [])
+	await _klavesa(KEY_DOWN)
+	await _klavesa(KEY_LEFT)
+	_ceka("změna hlasitosti zvuk zase zapne", ["hlasitost_zmenena %s" % {"hudba": 95, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
+	await _klavesa(KEY_ESCAPE)
+	_ceka("Esc okno zavře", ["hlasitost_zavrena"], [])
+	over("klávesy zase patří bytu", not hud.bere_klavesy())
 
 
 func _report() -> void:

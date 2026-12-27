@@ -789,6 +789,8 @@ test('git reset --hard vrátí programu spustitelnost, i když se jeho obsah nez
   // Co má v commitu právo ke spuštění, tomu ho reset nechá.
   run(S, 'echo ls > nasad.sh', 'chmod +x nasad.sh', 'git add nasad.sh', 'git commit -m skript', 'echo pwd > nasad.sh', 'git reset --hard');
   assert.match(run(S, 'ls -l nasad.sh', 'cat nasad.sh'), /^-rwxr-xr-x[^]*\nls\n$/);
+  run(S, 'git push', "ssh vps-01 'cd ~/apps/server && git pull'", 'cd', 'git clone https://git.example.com/krypta/server.git kopie');
+  assert.match(run(S, 'ls -l kopie/nasad.sh', "ssh vps-01 'ls -l apps/server/nasad.sh'"), /^-rwxr-xr-x[^]*\n-rwxr-xr-x/);
 });
 
 test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku', () => {
@@ -802,6 +804,7 @@ test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku',
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');
+  assert.equal(run(S, 'mkdir prazdna', 'git add prazdna prazdna/ && echo proslo', 'git add prazdna/nic && echo proslo'), "proslo\nfatal: pathspec 'prazdna/nic' did not match any files\n");
   for (const command of ['git commit -m', 'git log -n', 'git clone https://git.example.com/krypta/server.git x -b']) assert.match(run(S, `${command} && echo proslo`), /^error: option `\w' requires a value\n$/, command);
   assert.match(run(S, 'git remote remove origin; echo $?', 'git commit -am "   "; echo $?', 'cd; git clone -b neni https://git.example.com/krypta/server.git jinam; echo $?', 'ls'), /nic se nezměnilo\n1\n[^]*empty commit message[^]*\n1\n[^]*Remote branch neni not found[^]*\n128\n(?![^]*jinam)/);
 });

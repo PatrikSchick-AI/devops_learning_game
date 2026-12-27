@@ -86,7 +86,7 @@ export function cloneRepo(S, host, path, user) {
   const head = remoteHead(S);
   if (!host.fs[path]) vfs.mkdir(host.fs, path, user, true);
   host.fs[`${path}/.git`] = vfs.dir(user);
-  for (const [name, content] of Object.entries(head.files)) place(host.fs, `${path}/${name}`, content, user);
+  for (const [name, content] of Object.entries(head.files)) place(host.fs, `${path}/${name}`, content, user, executable(head, name));
   host.git[path] = { base: head.hash, ahead: [], index: {} };
 }
 
@@ -216,7 +216,7 @@ export function pullRepo(S, host, path, user) {
   for (const name of touched) {
     const content = get(target.files, name);
     if (content === undefined) delete host.fs[`${path}/${name}`];
-    else place(host.fs, `${path}/${name}`, content, user);
+    else place(host.fs, `${path}/${name}`, content, user, executable(target, name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
   }
   repo.base = target.hash;
   return { ok: true, changed: true, text: `Updating ${from}..${target.hash}\nFast-forward\n${touched.map((n) => ` ${n.padEnd(14)} | ${diffStat(get(before, n), get(target.files, n))}\n`).join('')} ${touched.length} files changed\n` };
@@ -346,7 +346,7 @@ const VERBS = {
         ctx.err(`The following paths are ignored by one of your .gitignore files:\n${inside[0]}\n`);
         return 1;
       }
-      if (!inside.length && word !== '.') {
+      if (!inside.length && !(word && ctx.fs[ctx.path(word)]?.t === 'd')) { // prázdná složka není chyba
         ctx.err(`fatal: pathspec '${word}' did not match any files\n`);
         return 128;
       }

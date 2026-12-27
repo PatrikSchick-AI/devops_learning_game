@@ -46,6 +46,7 @@ func _initialize() -> void:
 	over("lampička jde zhasnout", await az(func() -> bool: return is_zero_approx(h.get("lampy_sviti"))))
 	await cekej(40)
 	await snimek("tma")
+	await _nova_hra()
 	konec()
 
 
@@ -61,3 +62,31 @@ func _tah(o: Vector2, kolikrat: int) -> void:
 				Input.parse_input_event(m)
 				await process_frame
 	await cekej(60)
+
+
+## Nová hra se ptá dvakrát a smaže obojí: život v bytě i servery.
+func _nova_hra() -> void:
+	var most: Most = h.get("most")
+	await az(func() -> bool: return most.bezi)
+	await most.zeptej_se({"co": "start"})
+	await most.zeptej_se({"co": "radek", "text": "mkdir zbytek"})
+	var pred := await most.zeptej_se({"co": "radek", "text": "ls"})
+	over("v terminálu je co mazat", "zbytek" in JSON.stringify(pred), pred)
+	(h.get("hra") as Hra).penize = 1
+	h.call("uloz")
+	await klavesa(KEY_ESCAPE)
+	await cekej(10)
+	await klavesa(KEY_2)
+	await cekej(10)
+	over("nová hra se ještě jednou zeptá", h.get("hra").penize == 1 and h.get("hud").get("_nabidka").otevreno)
+	await klavesa(KEY_2)
+	var puvodni := h.get_instance_id()
+	over("nová hra se rozjede", await az(func() -> bool: return current_scene and current_scene.get_instance_id() != puvodni))
+	h = current_scene
+	await cekej(40)
+	over("peníze jsou zase na začátku", h.get("hra").penize > 1, h.get("hra").penize)
+	most = h.get("most")
+	over("servery taky naběhnou", await az(func() -> bool: return most.bezi))
+	await most.zeptej_se({"co": "start"})
+	var o := await most.zeptej_se({"co": "radek", "text": "ls"})
+	over("po starých souborech nic nezbylo", o.ok and not "zbytek" in JSON.stringify(o), o)

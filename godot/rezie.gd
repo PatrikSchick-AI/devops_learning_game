@@ -68,7 +68,8 @@ func zacni() -> void:
 	pocitac.chce_spat.connect(func() -> void: ovladani.jdi_k(&"postel"); _spat_po_prichodu = true)
 	pocitac.napsano.connect(func() -> void: _pise_do = 0.9)
 	hrac.dohrano.connect(func(pohyb: StringName) -> void:
-		if pohyb == _pohyb_cinnosti: hrac.hraj(pohyb))
+		if pohyb == _pohyb_cinnosti: hrac.hraj(pohyb)
+		elif pohyb == &"bere" and rezim == Rezim.BYT: hrac.hraj(&"stoji"))
 	_postav_karla()
 	_zmena()
 	if not hra.hovor.is_empty(): _zacni_rozhovor()
@@ -243,6 +244,9 @@ func _proved(id: StringName) -> void:
 func _prehraj(v: Dictionary) -> void:
 	rezim = Rezim.CINNOST
 	var doba := clampf(v.minut / 14.0, 2.0, 6.0)
+	# Pohyb s koncem se dohraje celý, sousto se nesmí utnout napůl cesty k puse.
+	var delka := hrac.delka(v.pohyb)
+	if v.pohyb not in Postava.SMYCKY and delka > 0.0: doba = delka * maxf(1.0, roundf(doba / delka))
 	var od := cas
 	_pohyb_cinnosti = v.pohyb
 	hrac.hraj(v.pohyb)

@@ -113,11 +113,8 @@ npm install
 npx playwright install chromium
 npm run e2e                       # celá hra v prohlížeči
 
-godot/nastroje/zkus.sh zkouska_hry          # první večer a noc v bytě skutečnými kliky
-godot/nastroje/zkus.sh zkouska_ovladani     # kamera, okna a klávesy
-godot --headless --path godot -s res://hra/zkouska_hra.gd
-godot --headless --path godot -s res://pohyb/zkouska_pohybu.gd
-godot --headless --path godot -s res://most/zkouska_most.gd
+godot/nastroje/vsechny.sh                   # všechny zkoušky bytu, asi pět minut
+godot/nastroje/zkus.sh zkouska_hry          # jen první večer a noc skutečnými kliky
 ```
 
 Zkoušky v bytě běží mimo obrazovku přes [gamescope](https://github.com/ValveSoftware/gamescope) a s vlastním uloženým postupem.

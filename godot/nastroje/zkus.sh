@@ -10,4 +10,4 @@ XDG_DATA_HOME=$data timeout -k 5 "${LIMIT:-400}" gamescope --backend headless -W
 	godot --path "$p" --resolution "$v" -s "res://nastroje/$1.gd" -- ${2:+"$(realpath "$2")"} >"$zaznam" 2>&1 </dev/null || kod=$?
 grep "^HRA " "$zaznam" || true
 grep -E "SCRIPT ERROR|^ERROR|nemá pohyb" "$zaznam" | sort | uniq -c | sort -rn | head -20 || true
-grep -q "^HRA chyb: 0" "$zaznam" && ! grep -q "SCRIPT ERROR" "$zaznam" || { echo "ZKOUŠKA NEPROŠLA (kód $kod)"; exit 1; }
+[ "$kod" = 0 ] && grep -q "^HRA chyb: 0" "$zaznam" && ! grep -q "SCRIPT ERROR" "$zaznam" || { echo "ZKOUŠKA NEPROŠLA (kód $kod)"; exit 1; }

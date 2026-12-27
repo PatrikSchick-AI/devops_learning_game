@@ -2,6 +2,8 @@
 // Město se nesvítí žádným světlem ze scény, všechno se počítá tady, aby na bytě nezáviselo.
 // "Městské" souřadnice jsou v metrech, počátek je v oku výchozí kamery, y = 0 je obzor.
 
+#include "nahoda.gdshaderinc"
+
 global uniform float noc;	// 0 den, 0.7 soumrak v 19:42, 1 hluboká noc
 global uniform float dest;	// 0 sucho, 1 plný déšť
 
@@ -30,15 +32,6 @@ vec3 do_mesta(vec3 svet) {
 vec3 smer_do_mesta(vec3 v) {
 	v.y -= sklon * v.z;
 	return v;
-}
-
-float nahoda(vec2 p) {
-	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
-	uint n = (q.x ^ q.y) * 1597334673u;
-	n ^= n >> 15u;
-	n *= 2246822519u;
-	n ^= n >> 13u;
-	return float(n) * (1.0 / 4294967295.0);
 }
 
 // Přesný průměr obdélníkové funkce přes šířku pixelu: drobná okna v dálce pak neblikají.

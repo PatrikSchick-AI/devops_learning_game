@@ -59,6 +59,10 @@ func _spodni_lista() -> void:
 	_ceka("klik na tlačítko 4", ["akce 4"], [])
 	await _klik(_stred_uzlu(_u("HorniLista").get_child(3)))
 	_ceka("klik na rychlost", ["rychlost_zmenena 2"], [])
+	hud.skryj_rozhovor()
+	await _klavesa(KEY_SPACE)
+	_ceka("mezerník těsně po rozhovoru čas nezastaví", [], [])
+	await create_timer(hud.DOZVUK_MS / 1000.0 + 0.1).timeout
 	await _klavesa(KEY_SPACE)
 	_ceka("mezerník bez rozhovoru zastaví čas", ["rychlost_zmenena 0"], [])
 

@@ -2,7 +2,7 @@ extends "res://nastroje/vstupy.gd"
 ## Kamera, rozhraní a pauza skutečnými vstupy. Spuštění: nastroje/zkus.sh zkouska_ovladani [složka na snímky]
 
 
-func _initialize() -> void:
+func zkouska() -> void:
 	await spust()
 	var kam: Camera3D = h.get("kamera")
 	var hud: Node = h.get("hud")

@@ -587,7 +587,7 @@ function pass(d, where) {
 function included(host, list, depth = 0) {
   return list.flatMap((d) => {
     if (d.name !== 'include') return [d];
-    const pattern = vfs.resolve('/etc/nginx', single(d, 1)[0]);
+    const pattern = vfs.resolve('/etc/nginx', single(d, 1)[0], '/', { fs: host.fs, user: 'root' });
     if (depth > 9) throw new NginxError('simulátor: include se zanořuje moc hluboko', d);
     const folder = vfs.parent(pattern);
     const found = vfs.children(host.fs, folder).filter((name) => vfs.matches(vfs.base(pattern), name) && host.fs[`${folder}/${name}`].t === 'f');

@@ -3,6 +3,8 @@ render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;
 // Mokré sklo přes celý okenní otvor. Vše se počítá v metrech na rovině skla, takže kapky
 // drží velikost při přiblížení. Obraz města se bere ze snímku obrazovky a láme se v kapkách.
 
+#include "nahoda.gdshaderinc"
+
 global uniform float noc;
 global uniform float dest;
 
@@ -25,15 +27,6 @@ varying vec3 svet;
 
 void vertex() {
 	svet = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-
-float nahoda(vec2 p) {
-	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
-	uint n = (q.x ^ q.y) * 1597334673u;
-	n ^= n >> 15u;
-	n *= 2246822519u;
-	n ^= n >> 13u;
-	return float(n) * (1.0 / 4294967295.0);
 }
 
 vec3 nahoda3(vec2 p) {

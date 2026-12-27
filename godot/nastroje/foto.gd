@@ -1,8 +1,8 @@
-extends SceneTree
-## Vyfotí scénu: godot --path <projekt> -s res://nastroje/foto.gd -- <scéna> <obrázek> [snímků před fotkou] [metoda kořene k zavolání]
+extends "res://nastroje/vstupy.gd"
+## Vyfotí scénu: XDG_DATA_HOME=$(mktemp -d) godot --path <projekt> -s res://nastroje/foto.gd -- <scéna> <obrázek> [snímků před fotkou] [metoda kořene k zavolání]
 ## Na konec vypíše průměrnou dobu snímku na procesoru a grafice.
 
-func _initialize() -> void:
+func zkouska() -> void:
 	var a := OS.get_cmdline_user_args()
 	var scene: Node = (load(a[0]) as PackedScene).instantiate()
 	root.add_child(scene)

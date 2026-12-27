@@ -26,9 +26,13 @@ var foto_hodina := -1.0
 var _posledni_minuta := -1
 var _ulozit_za := UKLADAT_PO
 var _zmeneno := false
+var _chyba_ohlasena := false
+## Hráč už ví, že se při zavření okna nic neuložilo.
+var _varovan := false
 
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false  # o zavření okna rozhoduje _skonci()
 	get_viewport().size_changed.connect(_ostrost)
 	_ostrost()
 	mesto = _pridej("res://mesto/mesto.tscn")
@@ -113,16 +117,39 @@ func _svetlo(cas: float) -> void:
 
 # ---------------------------------------------------------------- ukládání
 
-func uloz() -> void:
-	_zmeneno = false
+## Vrátí, jestli je postup opravdu na disku. Když není, zkouší to hra dál sama a hráči to jednou řekne.
+func uloz() -> bool:
 	_ulozit_za = UKLADAT_PO
+	var chyba := _zapis(JSON.stringify({"hra": hra.uloz(), "misto": String(ovladani.kde) if ovladani.kde else "pocitac"}))
+	_zmeneno = chyba != OK
+	if not _zmeneno:
+		_chyba_ohlasena = false
+		_varovan = false
+	elif hud.visible and not _chyba_ohlasena:
+		_chyba_ohlasena = true
+		hud.oznam("Postup v bytě se nepodařilo uložit (%s). Není plný disk?" % error_string(chyba), "spatne")
+	return not _zmeneno
+
+
+## Zápis vedle a přejmenování: výpadek uprostřed nechá buď starý, nebo nový soubor.
+func _zapis(text: String) -> Error:
 	var docasny := ULOZENO + ".nove"
 	var f := FileAccess.open(docasny, FileAccess.WRITE)
-	if not f: return push_error("Hru nejde uložit: %s" % error_string(FileAccess.get_open_error()))
-	f.store_string(JSON.stringify({"hra": hra.uloz(), "misto": String(ovladani.kde) if ovladani.kde else "pocitac"}))
+	if not f: return FileAccess.get_open_error()
+	var zapsano := f.store_string(text)
+	f.flush()  # plný disk se pozná až tady
+	var chyba := f.get_error()
 	f.close()
-	# Přejmenování je najednou, takže výpadek uprostřed nechá buď starý, nebo nový soubor.
-	DirAccess.rename_absolute(docasny, ULOZENO)
+	if chyba or not zapsano: return chyba if chyba else ERR_FILE_CANT_WRITE
+	return DirAccess.rename_absolute(docasny, ULOZENO)
+
+
+## Skončí, jen když je postup uložený. Jinak se zeptá, a kdo zavře okno podruhé, toho už nezdržuje.
+func _skonci() -> void:
+	if uloz() or _varovan: return get_tree().quit()
+	_varovan = true
+	if pocitac.je_otevreny: pocitac.zavri()
+	_pauza([["konec", "Zkusit uložit znovu a skončit"], ["pokracovat", "Hrát dál"], ["bez_ulozeni", "Skončit bez uložení"]], "Postup nejde uložit")
 
 
 func _nacti() -> Dictionary:
@@ -134,7 +161,7 @@ func _nacti() -> Dictionary:
 
 
 func _notification(co: int) -> void:
-	if co == NOTIFICATION_WM_CLOSE_REQUEST and hra: uloz()
+	if co == NOTIFICATION_WM_CLOSE_REQUEST and hra: _skonci()
 
 
 func _nova_hra() -> void:
@@ -158,10 +185,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			if rezie.rezim == Rezie.Rezim.BYT: _pauza([["pokracovat", "Hrát dál"], ["znovu", "Začít celou hru znovu"], ["konec", "Uložit a skončit"]])
 
 
-func _pauza(moznosti: Array) -> void:
+func _pauza(moznosti: Array, nadpis := "Pauza") -> void:
 	var radky: Array[Dictionary] = []
 	for m: Array in moznosti: radky.append({"id": StringName(m[0]), "nazev": m[1], "minut": 0, "jde": true, "duvod": ""})
-	hud.nabidka("Pauza", radky, get_viewport().get_visible_rect().size * Vector2(0.42, 0.45))
+	hud.nabidka(nadpis, radky, get_viewport().get_visible_rect().size * Vector2(0.42, 0.45))
 
 
 func _nabidka_pauzy(id: Variant) -> void:
@@ -169,8 +196,9 @@ func _nabidka_pauzy(id: Variant) -> void:
 		&"znovu": _pauza([["pokracovat", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
 		&"opravdu": _nova_hra()
 		&"konec":
-			uloz()
-			get_tree().quit()
+			_varovan = false  # tady se hráč nerozhodl skončit za každou cenu
+			_skonci()
+		&"bez_ulozeni": get_tree().quit()
 
 
 # ---------------------------------------------------------------- focení

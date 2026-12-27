@@ -158,21 +158,6 @@ func nastav_hodiny(text: String) -> void:
 	_hodiny.text = text
 
 
-## Co ukázat na monitoru v bytě: posledních pár řádků terminálu, výzva a server.
-func nahled() -> Dictionary:
-	if _stav.is_empty(): return {"server": "", "radky": [], "vyzva": "", "drzi": false}
-	var t: Dictionary = _stav.terminal
-	var radky: Array[Dictionary] = []
-	for i in range(maxi(0, t.radky.size() - 14), t.radky.size()):
-		var r: Dictionary = t.radky[i]
-		for cast: Dictionary in r.casti: radky.append({"text": (_text_vyzvy(r.vyzva) if r.vyzva else "") + cast.text, "ton": cast.ton})
-	return {"server": t.server, "radky": radky.slice(-14), "vyzva": t.otazka if t.otazka else _text_vyzvy(t.vyzva) if t.vyzva else "", "drzi": t.rezim == "app"}
-
-
-static func _text_vyzvy(v: Dictionary) -> String:
-	return "%s@%s:%s$ " % [v.user, v.host, v.place]
-
-
 # ---------------------------------------------------------------- spojení s hrou
 
 func _nastav_most(m: Most) -> void:
@@ -194,20 +179,6 @@ func _posli(dotaz: Dictionary, zpet := Callable()) -> void:
 		if je_otevreny and dotaz.co not in ["stav", "dopln", "pohled"]: _vrat_fokus())
 
 
-## Příkaz spat se nesmí dostat až do hry: noc by proběhla, i když postava sedí u stolu.
-func _z_terminalu(dotaz: Dictionary, zpet: Callable) -> void:
-	if dotaz.co == "radek" and _stav.muze_spat and _je_spat(dotaz.text):
-		if zpet.is_valid(): zpet.call({"ok": true})
-		_jdi_spat()
-	else: _posli(dotaz, zpet)
-
-
-static func _je_spat(text: String) -> bool:
-	for cast in text.replace("&", ";").replace("|", ";").replace("\n", ";").split(";"):
-		if cast.strip_edges().get_slice(" ", 0) == "spat": return true
-	return false
-
-
 func _jdi_spat() -> void:
 	zavri()
 	chce_spat.emit()
@@ -222,7 +193,8 @@ func _zmena(stav: Dictionary) -> void:
 
 func _udalosti(seznam: Array) -> void:
 	for u: Dictionary in seznam:
-		if OZNAMENI.has(u.type): _prubeh.oznam(OZNAMENI[u.type], u.title)
+		if u.type == "chce_spat": _jdi_spat()  # příkaz spat z terminálu, ať ho hráč napsal jakkoli
+		elif OZNAMENI.has(u.type): _prubeh.oznam(OZNAMENI[u.type], u.title)
 
 
 func _ukaz_pad(duvod: String) -> void:
@@ -310,7 +282,7 @@ func _postav_okna() -> void:
 	_okna["mapa"].obsah.add_child(_mapa)
 	_okna["chat"].obsah.add_child(_chat)
 	for okno: Okno in _okna.values(): _plocha.add_child(okno)
-	_terminal.posli = _z_terminalu
+	_terminal.posli = _posli
 	_terminal.zkopirovano.connect(_prubeh.oznam.bind("Schránka", "Označený text je zkopírovaný."))
 	_mise.prikaz.connect(_posli)
 	_mise.vloz.connect(_terminal.vloz)

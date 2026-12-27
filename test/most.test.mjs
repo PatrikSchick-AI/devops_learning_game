@@ -153,6 +153,33 @@ test('program na popředí odmítne běžný příkaz a pustí Ctrl+C', () => {
   assert.equal(rekni(most, 'preruseni').stav.terminal.rezim, null);
 });
 
+test('spat v terminálu si o noc jen řekne, ať ho hráč napíše jakkoli', () => {
+  const most = new Most(soubor(), 1);
+  assert.deepEqual(rekni(most, 'radek', { text: 'spat' }).udalosti, [], 'před první misí se nespí');
+  dohraj(most);
+  assert.deepEqual(rekni(most, 'radek', { text: 'spat' }).udalosti, [{ type: 'chce_spat' }], 'i když terminál drží hra');
+  rekni(most, 'preruseni');
+  for (const text of ['spat', '"spat"', "'spat'", 'sp""at', '\\spat', 'ls; spat', 'kam=spat; $kam', 'true && spat']) {
+    const { udalosti, stav } = rekni(most, 'radek', { text });
+    assert.deepEqual(udalosti, [{ type: 'chce_spat' }], text);
+    assert.equal(stav.den, 1, text);
+  }
+  for (const text of ['echo spat', 'false && spat', 'grep spat poznamky.txt', '# spat']) assert.deepEqual(rekni(most, 'radek', { text }).udalosti, [], text);
+  assert.equal(rekni(most, 'spat').stav.den, 2, 'noc spustí až postel');
+});
+
+test('postup, který nejde ukázat, zůstane vedle a hra začne znovu', () => {
+  const kam = soubor();
+  rekni(new Most(kam, 1), 'start');
+  const ulozeno = JSON.parse(readFileSync(kam, 'utf8'));
+  const S = JSON.parse(ulozeno.hra);
+  S.hosts['vps-01'].procs = [null];
+  writeFileSync(kam, JSON.stringify({ ...ulozeno, hra: JSON.stringify(S) }));
+  const { stav } = rekni(new Most(kam, 1), 'stav');
+  assert.equal(stav.mise.faze, 'intro');
+  assert.equal(readdirSync(join(kam, '..')).filter((jmeno) => jmeno.includes('.necitelny-')).length, 1);
+});
+
 test('proces mluví po řádcích, přežije nesmysl a skončí, když se vstup zavře', async (t) => {
   const proces = spawn(process.execPath, [fileURLToPath(new URL('../most/spust.js', import.meta.url)), soubor()]);
   t.after(() => proces.kill()); // když zkouška selže dřív, nesmí na proces čekat navěky

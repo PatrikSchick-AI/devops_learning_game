@@ -68,8 +68,8 @@ export const accepts = (S, line) => !S.mode || (S.mode.type === 'app' && gameVer
 /** Dva vykřičníky znamenají předchozí příkaz, i uvnitř dvojitých uvozovek. V apostrofech a za zpětným lomítkem zůstanou, jak jsou. */
 const recall = (input, before) => input.replace(/'[^']*'|\\.|"(?:[^"\\]|\\.)*"|!!/gs, (part) => (/^['\\]/.test(part) ? part : part.replaceAll('!!', () => before)));
 
-/** Spustí jeden řádek terminálu. */
-export function run(S, input) {
+/** Spustí jeden řádek terminálu. `sleep` je, co udělá příkaz spat: v 3D bytě musí postava nejdřív dojít do postele. */
+export function run(S, input, sleep = goToSleep) {
   if (!accepts(S, input)) return [];
   const frame = S.shell.at(-1);
   const line = recall(input, S.history.at(-1) ?? '').trim();
@@ -81,7 +81,7 @@ export function run(S, input) {
   if (S.mode) {
     const [verb, arg = ''] = line.split(/\s+/);
     S.term.push({ k: 'ask', s: input });
-    return perform(S, { verb, arg });
+    return perform(S, { verb, arg }, sleep);
   }
   S.term.push({ k: 'cmd', s: input, p: prompt(S) });
   if (!line) return [];
@@ -101,11 +101,11 @@ export function run(S, input) {
   void [HOME, USER, SHELL, PATH];
   settle(S, ctx.mode);
   noteScripts(S, ctx.budget.scripts);
-  return [...(ctx.mode?.type === 'game' ? perform(S, ctx.mode) : []), ...progress(S)];
+  return [...(ctx.mode?.type === 'game' ? perform(S, ctx.mode, sleep) : []), ...progress(S)];
 }
 
 /** Příkazy hry dělají totéž co tlačítka, takže celá hra jde dohrát jen z terminálu. */
-function perform(S, { verb, arg }) {
+function perform(S, { verb, arg }, sleep) {
   const tell = (text) => {
     print(S, 'out', `${text}\n`);
     return [];
@@ -124,7 +124,7 @@ function perform(S, { verb, arg }) {
     return events;
   }
   if (verb === 'spat') {
-    const night = goToSleep(S);
+    const night = sleep(S);
     return night ? night.events : tell('Spát můžeš jít až po první misi. Teď by se nemělo o co starat ani bez tebe.');
   }
   const step = currentStep(S);
@@ -238,7 +238,7 @@ export function complete(S, line) {
   else if (/^(sudo )?systemctl\s+\S+$/.test(before) && Object.keys(host.units).length) options = [...Object.keys(host.units).map((n) => n.replace('.service', '')), ...(host.nginx ? ['nginx'] : [])];
   else {
     const slash = word.lastIndexOf('/') + 1;
-    const folder = vfs.resolve(frame.cwd, word.slice(0, slash) || '.', `/home/${frame.user}`);
+    const folder = vfs.resolve(frame.cwd, word.slice(0, slash) || '.', `/home/${frame.user}`, { fs: host.fs, user: frame.user });
     const visible = new Set(vfs.walk(host.fs, '/', frame.user).found);
     options = vfs.children(host.fs, folder).filter((n) => visible.has(vfs.resolve(folder, n)))
       .filter((n) => word.slice(slash).startsWith('.') || !n.startsWith('.'))
@@ -387,6 +387,11 @@ function upgradeLogs(S) {
   S.v = 3;
 }
 
+const kind = (value) => (Array.isArray(value) ? 'array' : typeof value);
+/** Má uložený objekt všechno, co má předloha, a stejného druhu? Kde má předloha null, smí být null nebo objekt. */
+const sameShape = (model, saved) => kind(saved) === 'object' && saved !== null
+  && Object.entries(model).every(([key, value]) => kind(saved[key]) === kind(value) && (saved[key] !== null || value === null));
+
 /** Načte uložený stav. Cizí nebo poškozená data vrátí null. */
 export function restore(text) {
   let S;
@@ -394,8 +399,10 @@ export function restore(text) {
     S = JSON.parse(text);
     if (S?.v === 1) upgrade(S);
     if (S?.v === 2) upgradeLogs(S);
-    if (S?.v !== SAVE_VERSION || !S.hosts?.notebook?.fs || !Array.isArray(S.shell) || !S.shell.length) return null;
-    if (!S.shell.every((frame) => S.hosts[frame.host]) || !Array.isArray(S.term) || !Array.isArray(S.discord)) return null;
+    const model = newWorld();
+    if (S?.v !== SAVE_VERSION || !sameShape(model, S) || !S.shell.length) return null;
+    if (!S.hosts.notebook || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
+    if (!S.shell.every((frame) => S.hosts[frame.host])) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;
   } catch {
     return null;

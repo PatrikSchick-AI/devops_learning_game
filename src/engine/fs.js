@@ -12,15 +12,23 @@ export const file = (content = '', owner = 'root', mode = 0o644, extra = {}) => 
   t: 'f', o: owner, m: mode, c: content, ...extra,
 });
 
-export function resolve(cwd, path, home = '/') {
-  let full = path;
-  if (path === '~' || path.startsWith('~/')) full = home + path.slice(1);
-  else if (!path.startsWith('/')) full = `${cwd}/${path}`;
-  const out = [];
-  for (const part of full.split('/')) {
+/**
+ * Celá cesta bez `.` a `..`. Když je známý disk a uživatel (`on`), smí `..` vést jen ze složky, do které uživatel
+ * smí. Z jiné v cestě zůstane, takže na ní nic neleží: `rm chybi/../plan` nesmí smazat `plan`.
+ */
+export function resolve(cwd, path, home = '/', on = null) {
+  const [from, rest] = path === '~' || path.startsWith('~/') ? [home, path.slice(1)] : [path.startsWith('/') ? '/' : cwd, path];
+  const out = from.split('/').filter(Boolean);
+  let start = out.length; // složka, ze které se vychází, už být nemusí: `cd ..` z ní musí vést pryč
+  const closed = () => {
+    const node = on.fs[`/${out.join('/')}`];
+    return node?.t !== 'd' || !can(node, on.user, 1);
+  };
+  for (const part of rest.split('/')) {
     if (!part || part === '.') continue;
-    if (part === '..') out.pop();
-    else out.push(part);
+    if (part !== '..' || (on && out.length > start && closed())) out.push(part);
+    else out.pop();
+    start = Math.min(start, out.length);
   }
   return `/${out.join('/')}`;
 }
@@ -163,6 +171,15 @@ export function mkdir(fs, path, user, parents = false) {
   if (parents && !fs[parent(path)]) mkdir(fs, parent(path), user, true);
   writableParent(fs, path, user);
   fs[path] = dir(user);
+}
+
+/** `mkdir -p` pro cestu, ve které mohlo zůstat `..`: založí i složku, ze které se cesta hned zase vrací. Vrací skutečnou cestu. */
+export function mkdirs(fs, path, user) {
+  const on = { fs, user };
+  for (const { index } of path.matchAll(/\/\.\.(?=\/|$)/g)) mkdir(fs, resolve('/', path.slice(0, index), '/', on), user, true);
+  const full = resolve('/', path, '/', on);
+  mkdir(fs, full, user, true);
+  return full;
 }
 
 export function remove(fs, path, user) {

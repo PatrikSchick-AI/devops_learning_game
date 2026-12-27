@@ -66,3 +66,13 @@ export function reach(S, stepId) {
   for (let i = 0; i < 20 && game.currentStep(S)?.id !== stepId; i += 1) solve(S);
   return S;
 }
+
+/** Krok mise s terminálem zpátky na notebooku. */
+export function at(mission, id) {
+  const S = id ? reach(startOf(mission), id) : startOf(mission);
+  while (S.shell.length > 1) {
+    if (S.mode) game.interrupt(S);
+    output(S, 'exit');
+  }
+  return S;
+}

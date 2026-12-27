@@ -49,7 +49,7 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, e
       this.emit('out', text);
     },
     err(text) { this.emit('err', text); },
-    path(text) { return vfs.resolve(this.cwd, text, this.home); },
+    path(text) { return vfs.resolve(this.cwd, text, this.home, this); },
     read(text) {
       vfs.named(this.fs, this.path(text), text, this.user);
       const content = vfs.read(this.fs, this.path(text), this.user);

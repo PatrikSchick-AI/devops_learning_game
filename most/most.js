@@ -13,6 +13,9 @@ const PRVNI_PULNOC = Math.floor(START_CLOCK / DEN) * DEN;
 /** První den hry má číslo 1 a mění se o půlnoci, stejně jako v bytě. */
 const denPodle = (clock) => Math.floor((clock - PRVNI_PULNOC) / DEN) + 1;
 
+/** Noc patří bytu: příkaz spat v terminálu si o ni jen řekne a postava nejdřív dojde do postele. */
+const chceSpat = (S) => (game.canSleep(S) ? { events: [{ type: 'chce_spat' }] } : null);
+
 export class Most {
   constructor(soubor, seminko = Math.floor(Math.random() * 1e6) + 1) {
     this.soubor = soubor;
@@ -34,8 +37,11 @@ export class Most {
     try {
       const data = JSON.parse(text);
       S = game.restore(data.hra);
+      pohled(S); // co nejde ukázat, to nejde ani hrát
       this.zacatek = typeof data.zacatek === 'string' ? data.zacatek : null;
-    } catch { /* nečitelný soubor řeší další řádky */ }
+    } catch {
+      S = null; // nečitelný soubor řeší další řádky
+    }
     if (S) this.S = S;
     else {
       const stranou = `${this.soubor}.necitelny-${Date.now()}`;
@@ -68,7 +74,7 @@ export class Most {
     const { S } = this;
     switch (co) {
       case 'stav': return {};
-      case 'radek': return game.accepts(S, text) ? { udalosti: game.run(S, text) } : { odmitnuto: true };
+      case 'radek': return game.accepts(S, text) ? { udalosti: game.run(S, text, chceSpat) } : { odmitnuto: true };
       case 'odpoved': return { udalosti: game.answer(S, text) };
       case 'preruseni': return { udalosti: ['app', 'hostkey'].includes(S.mode?.type) ? game.interrupt(S) : [] };
       case 'vycisti': S.term = []; return {};

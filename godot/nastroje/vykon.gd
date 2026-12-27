@@ -1,11 +1,9 @@
-extends SceneTree
-## Změří, kolik stojí jednotlivé efekty: godot --path <projekt> -s res://nastroje/vykon.gd
+extends "res://nastroje/vstupy.gd"
+## Změří, kolik stojí jednotlivé efekty: XDG_DATA_HOME=$(mktemp -d) godot --path <projekt> -s res://nastroje/vykon.gd
 
-func _initialize() -> void:
-	var h: Node = (load("res://hlavni.tscn") as PackedScene).instantiate()
-	root.add_child(h)
-	h.set("_ulozit_za", INF)  # měření nesmí přepsat rozehraný život
-	h.call_deferred("na_fotku")
+func zkouska() -> void:
+	await spust()
+	h.call("na_fotku")
 	var e: Environment = h.get_node("Prostredi").environment
 	var vp := root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp, true)

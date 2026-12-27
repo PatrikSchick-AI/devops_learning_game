@@ -743,9 +743,10 @@ export const COMMANDS = {
         return 1;
       }
       return each(ctx, 'mkdir', found.words, (word) => {
-        const path = ctx.path(word);
+        let path = ctx.path(word);
         const known = ctx.fs[path];
-        vfs.mkdir(ctx.fs, path, ctx.user, found.flags.has('p'));
+        if (found.flags.has('p')) path = vfs.mkdirs(ctx.fs, path, ctx.user);
+        else vfs.mkdir(ctx.fs, path, ctx.user);
         if (mode !== null && !known) ctx.fs[path].m = mode;
       }, (word) => `cannot create directory '${word}'`);
     },

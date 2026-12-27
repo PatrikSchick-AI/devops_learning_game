@@ -9,7 +9,7 @@ var rezie: Rezie
 var hud: Node
 
 
-func _initialize() -> void:
+func zkouska() -> void:
 	do_prvni_chyby = true
 	await spust()
 	_zname()
@@ -105,7 +105,7 @@ func _pocitac() -> void:
 	await klavesa(KEY_ENTER)
 	over("příkaz z klávesnice dojde na server", await az(func() -> bool: return "ls" in most.stav.terminal.historie), most.stav.terminal.historie)
 	over("písmena z terminálu nedojdou do bytu", rezie.rezim == R.POCITAC and hud.get("_panel").cislo == 0)
-	await _dohraj_misi(most)
+	over("mise je dohraná", await dohraj_misi(most), most.stav.mise.faze)
 	await cekej(30)
 	await snimek("08-mise-hotova")
 	over("mise se propíše do života", hra.mise.size() == 1 and hra.cas > cas + 30.0, [hra.mise, hra.cas - cas])
@@ -115,25 +115,6 @@ func _pocitac() -> void:
 		await cekej(10)
 	over("Esc vrátí postavu do bytu", await az(_v_byte) and hud.visible)
 	await cekej(90)  # kamera se vrací od monitoru, do té doby by klik mířil jinam
-
-
-## Řešení bere z pátého stupně nápovědy, tedy z toho, co vidí i hráč.
-func _dohraj_misi(most: Most) -> void:
-	for i in 60:
-		var m: Dictionary = most.stav.mise
-		if m.faze != "run": break
-		if m.ted.stupen < 5:
-			await most.zeptej_se({"co": "napoveda", "id": m.ted.id})
-			continue
-		for akce: Dictionary in m.ted.reseni:
-			if akce.get("klavesy"): await most.zeptej_se({"co": "preruseni"})
-			elif most.stav.terminal.otazka: await most.zeptej_se({"co": "odpoved", "text": akce.prikaz})
-			else: await most.zeptej_se({"co": "radek", "text": akce.prikaz})
-			if akce.get("soubor"):
-				await most.zeptej_se({"co": "uloz_soubor", "text": akce.obsah})
-				await most.zeptej_se({"co": "zavri_editor"})
-			if most.stav.mise.faze != "run" or most.stav.mise.ted.id != m.ted.id: break
-	over("mise je dohraná", most.stav.mise.faze == "done", most.stav.mise.faze)
 
 
 func _noc() -> void:

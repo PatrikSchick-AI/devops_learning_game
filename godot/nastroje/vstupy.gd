@@ -1,11 +1,24 @@
 extends SceneTree
-## Společný základ zkoušek celé hry: skutečné klávesy a kliky, snímky a sčítání chyb.
-## Zkouška běží s vlastní složkou dat (XDG_DATA_HOME), aby nepřepsala hráčův postup. Spouští ji zkus.sh.
+## Společný základ všeho, co si samo spustí celou hru: skutečné klávesy a kliky, snímky a sčítání chyb.
+## Běží jen s vlastní složkou dat (XDG_DATA_HOME), aby nepřepsala hráčův postup. Zkoušky pouští zkus.sh.
 
 var chyby := 0
 ## Když na sebe kroky navazují, další by po chybě jen čekaly na něco, co nenastane.
 var do_prvni_chyby := false
 var h: Node
+
+
+func _initialize() -> void:
+	var data := OS.get_environment("XDG_DATA_HOME").simplify_path()
+	if not data.is_absolute_path() or data == OS.get_environment("HOME").path_join(".local/share").simplify_path():
+		printerr("Tohle by přepsalo tvůj rozehraný postup. Pusť to s vlastní složkou dat: XDG_DATA_HOME=$(mktemp -d) godot …")
+		return quit(2)
+	zkouska()
+
+
+## Přepíše ji každá zkouška i každé měření.
+func zkouska() -> void:
+	pass
 
 
 func spust() -> void:
@@ -78,6 +91,23 @@ func klik(kam: Vector2, b := MOUSE_BUTTON_LEFT) -> void:
 ## Klikne na bod ve světě tam, kde ho vidí kamera. Vstup chce body okna, kamera počítá v bodech rozhraní.
 func klik_svet(bod: Vector3) -> void:
 	await klik(root.get_final_transform() * (h.get("kamera") as Camera3D).unproject_position(bod))
+
+
+## Dohraje rozehranou misi podle pátého stupně nápovědy, tedy podle toho, co vidí i hráč. Vrátí, jestli je hotová.
+func dohraj_misi(most: Most) -> bool:
+	for i in 60:
+		if most.stav.mise.faze != "run": break
+		var ted: Dictionary = most.stav.mise.ted
+		if ted.stupen < 5:
+			await most.zeptej_se({"co": "napoveda", "id": ted.id})
+			continue
+		for akce: Dictionary in ted.reseni:
+			await most.zeptej_se({"co": "preruseni"} if akce.get("klavesy") else {"co": "odpoved" if most.stav.terminal.otazka else "radek", "text": akce.prikaz})
+			if akce.get("soubor"):
+				await most.zeptej_se({"co": "uloz_soubor", "text": akce.obsah})
+				await most.zeptej_se({"co": "zavri_editor"})
+			if most.stav.mise.faze != "run" or most.stav.mise.ted.id != ted.id: break
+	return most.stav.mise.faze == "done"
 
 
 func texty(koren: Node) -> String:

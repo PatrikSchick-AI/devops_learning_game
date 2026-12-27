@@ -14,11 +14,11 @@ var karel: Node3D
 var pocitac: Node
 
 
-func _initialize() -> void:
+func zkouska() -> void:
 	root.size = Vector2i(1920, 1080)
 	var chci := OS.get_cmdline_user_args()
 	for z: Callable in [tri_odpovedi, pauza_za_chuze, klik_vedle_nabidky, karel_cekal_az_do_noci, klepani_pri_zrychleni, rozmyslena_postel, vycerpani_za_chuze,
-			pad_pred_noci, zaseknuty_proces, dny_a_navrat_mise, nova_hra_po_padu]:
+			pad_pred_noci, zaseknuty_proces, dny_a_navrat_mise, nova_hra_po_padu, spat_z_terminalu, plny_disk]:
 		if not chci.is_empty() and z.get_method() not in chci: continue
 		await _cista_hra()
 		await z.call()
@@ -195,6 +195,38 @@ func nova_hra_po_padu() -> void:
 	over("po pádu nová hra smaže byt i servery", hra.mise.is_empty() and most.stav.mise.faze == "intro" and int(most.stav.den) == 1, [hra.mise, most.stav.get("mise", {}).get("faze")])
 
 
+func spat_z_terminalu() -> void:
+	await _bez_karla()
+	await _prvni_mise()
+	await _dojdi(&"pocitac")
+	await cekej(5)
+	await klavesa((KEY_1 + _nabidka().find(&"terminal")) as Key)
+	await az(func() -> bool: return pocitac.je_otevreny)
+	await most.zeptej_se({"co": "preruseni"})  # po první misi drží terminál hra
+	var den := int(most.stav.den)
+	await napis("\"spat\"")
+	await klavesa(KEY_ENTER)
+	over("spat v uvozovkách pošle postavu do postele", await az(func() -> bool: return rezie.rezim == R.NOC, 40.0) and ovladani.kde == &"postel", [rezie.rezim, ovladani.kde])
+	await _prospi()
+	over("a noc proběhne v bytě i na serverech", int(most.stav.den) == den + 1 and hra.den() == den + 1, [most.stav.den, hra.den()])
+
+
+func plny_disk() -> void:
+	await _bez_karla()
+	h.uloz()
+	var na_disku := FileAccess.get_file_as_string("user://zivot.json")
+	DirAccess.make_dir_absolute("user://zivot.json.nove")  # do složky se zapsat nedá, stejně jako na plný disk
+	hra.tik(30.0)
+	await _otevri_pauzu()
+	await klavesa((KEY_1 + _nabidka().find(&"konec")) as Key)
+	await cekej(5)
+	over("co se neuložilo, to hra hned nezavře", &"bez_ulozeni" in _nabidka() and "nepodařilo uložit" in texty(hud), _nabidka())
+	over("starý postup na disku zůstal", FileAccess.get_file_as_string("user://zivot.json") == na_disku)
+	DirAccess.remove_absolute("user://zivot.json.nove")
+	await klavesa(KEY_ESCAPE)
+	over("a jakmile to jde, uloží se sám", await az(func() -> bool: return FileAccess.get_file_as_string("user://zivot.json") != na_disku, 20.0))
+
+
 # ---------------------------------------------------------------- pomůcky
 
 func _cista_hra() -> void:
@@ -245,17 +277,7 @@ func _bez_karla(odpoved := 1) -> void:
 
 func _prvni_mise() -> void:
 	await most.zeptej_se({"co": "start"})
-	while most.stav.mise.faze == "run":
-		var ted: Dictionary = most.stav.mise.ted
-		if ted.stupen < 5:
-			await most.zeptej_se({"co": "napoveda", "id": ted.id})
-			continue
-		for akce: Dictionary in ted.reseni:
-			await most.zeptej_se({"co": "preruseni"} if akce.get("klavesy") else {"co": "odpoved" if most.stav.terminal.otazka else "radek", "text": akce.prikaz})
-			if akce.get("soubor"):
-				await most.zeptej_se({"co": "uloz_soubor", "text": akce.obsah})
-				await most.zeptej_se({"co": "zavri_editor"})
-			if most.stav.mise.faze != "run" or most.stav.mise.ted.id != ted.id: break
+	await dohraj_misi(most)
 
 
 func _jdi_spat() -> void:
@@ -273,11 +295,16 @@ func _prospi() -> void:
 	await cekej(5)
 
 
-func _zacni_znovu() -> void:
+## První Esc může jen zavřít nabídku místa, u kterého postava stojí.
+func _otevri_pauzu() -> void:
 	for i in 3:
 		if &"znovu" in _nabidka(): break
 		await klavesa(KEY_ESCAPE)
 		await cekej(10)
+
+
+func _zacni_znovu() -> void:
+	await _otevri_pauzu()
 	await klavesa(KEY_2)
 	await cekej(5)
 	await klavesa(KEY_2)

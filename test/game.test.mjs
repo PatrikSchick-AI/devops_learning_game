@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as game from '../src/engine/game.js';
 import { MISSIONS } from '../src/content/missions.js';
 import { BRANCHES, SKILLS } from '../src/content/skills.js';
-import { appOf, inventory, serves, traffic } from '../src/engine/world.js';
+import { appOf, inventory, newWorld, serves, traffic } from '../src/engine/world.js';
 import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
 
 const starsOf = (S) => Object.fromEntries(MISSIONS.map((m) => [m.id, S.stars[m.id]?.got.filter(Boolean).length ?? 0]));
@@ -159,6 +159,22 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
   solve(copy);
   assert.equal(game.currentStep(copy).id, 'again', 'po načtení se dá pokračovat');
   for (const bad of ['', 'null', '{}', '[]', '{"v":1}', 'nesmysl', JSON.stringify({ ...S, v: 99 }), JSON.stringify({ ...S, mission: 'x' }), JSON.stringify({ ...S, shell: [{ host: 'nikde' }] })]) assert.equal(game.restore(bad), null, bad.slice(0, 30));
+  // Každá část stavu, která chybí nebo je jiného druhu, by hru shodila až později a už by nešla zachránit.
+  const saved = () => JSON.parse(game.serialize(S));
+  for (const key of Object.keys(saved())) {
+    for (const wrong of [undefined, 'x']) {
+      if (typeof S[key] === typeof wrong) continue;
+      assert.equal(game.restore(JSON.stringify({ ...saved(), [key]: wrong })), null, `${key}: ${wrong}`);
+    }
+  }
+  for (const name of ['notebook', 'vps-01', 'vps-02']) {
+    for (const key of Object.keys(newWorld().hosts['vps-01'])) {
+      const broken = saved();
+      if (!(key in broken.hosts[name])) continue;
+      delete broken.hosts[name][key];
+      assert.equal(game.restore(JSON.stringify(broken)), null, `${name} bez ${key}`);
+    }
+  }
 });
 
 test('inventář sbírá soubory hráče, ale ne klíče a logy', () => {

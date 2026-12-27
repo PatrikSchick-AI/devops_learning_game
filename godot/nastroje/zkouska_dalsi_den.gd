@@ -10,7 +10,7 @@ var hud: Node
 var ovladani: Ovladani
 
 
-func _initialize() -> void:
+func zkouska() -> void:
 	do_prvni_chyby = true
 	await spust()
 	hra = h.get("hra")

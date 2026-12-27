@@ -9,7 +9,7 @@ import { newer } from '../src/engine/git.js';
 import { parent } from '../src/engine/fs.js';
 import { growLogs } from '../src/engine/night.js';
 import { logProtected, unitFile } from '../src/engine/services.js';
-import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, at, finish, output, reach, solve, startOf } from './helpers.mjs';
 
 const UNIT = '/etc/systemd/system/krypta.service';
 const LOGS = '/home/deploy/apps/server/logs';
@@ -18,15 +18,6 @@ const orphans = ({ fs }) => Object.keys(fs).filter((path) => path !== '/' && fs[
 const step = (S) => game.currentStep(S)?.id ?? S.stage;
 const nudge = (S) => game.currentStep(S).nudge(S);
 const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
-/** Krok mise s terminálem zpátky na notebooku. */
-function at(mission, id) {
-  const S = id ? reach(startOf(mission), id) : startOf(mission);
-  while (S.shell.length > 1) {
-    if (S.mode) game.interrupt(S);
-    output(S, 'exit');
-  }
-  return S;
-}
 const rule = (S, options, file = 'test') => run(S, `printf '${LOGS}/*.log {\\n${options.join('\\n')}\\n}\\n' | sudo tee /etc/logrotate.d/${file}`);
 const release = (S, version) => run(S, `cd ~/krypta-server; echo ${version} > VERSION; git add .; git commit -m x; git push; cd`);
 /** Dohraje misi 03, na load balanceru pustí `setup` a začne misi 04. */
@@ -37,6 +28,31 @@ function nextStart(S, setup) {
   game.startMission(S);
   return S;
 }
+
+// ---------------------------------------------------------------- dvě tečky ze složky, která není
+
+test('přes složku, která není nebo kam uživatel nesmí, cesta nevede', () => {
+  for (const [line, complaint] of [
+    ['rm chybi/../plan', /No such file/], ['rm -r ./chybi/../plan', /No such file/], ['mv chybi/../plan jinam', /No such file/], ['cp plan chybi/../kopie', /No such file/],
+    ['echo jine > chybi/../plan', /No such file/], ['cat poznamky.txt/../plan', /No such file|Not a directory/], ['cd chybi/..', /No such file/], ['rm /root/../home/dev/plan', /Permission denied/],
+  ]) {
+    const S = game.newGame(1);
+    run(S, 'echo dulezite > plan');
+    assert.match(run(S, line), complaint, line);
+    assert.equal(run(S, 'cat plan'), 'dulezite\n', line);
+    assert.equal(run(S, 'ls'), 'plan  poznamky.txt\n', line);
+  }
+});
+
+test('přes složku, která je, cesta vede a mkdir -p si ji založí', () => {
+  const S = game.newGame(1);
+  run(S, 'echo dulezite > plan; mkdir slozka');
+  for (const path of ['slozka/../plan', '../dev/plan', '~/../dev/plan', '/home/../home/dev/plan', '../../../home/dev/plan']) assert.equal(run(S, `cat ${path}`), 'dulezite\n', path);
+  run(S, 'cd slozka; rmdir ../slozka');
+  assert.equal(run(S, 'cd ..; pwd'), '/home/dev\n', 'ze smazané složky jde odejít');
+  assert.equal(run(S, 'mkdir -p nova/../vedle/a/../b; ls; ls vedle'), 'nova/  plan  poznamky.txt  vedle/\na/  b/\n');
+  assert.deepEqual(orphans(S.hosts.notebook), []);
+});
 
 // ---------------------------------------------------------------- koncové lomítko a tečka
 

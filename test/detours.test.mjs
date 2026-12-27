@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as game from '../src/engine/game.js';
 import { logProtected } from '../src/engine/services.js';
 import { trouble } from '../src/content/missions.js';
-import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, at, finish, output, reach, solve, startOf } from './helpers.mjs';
 
 const UNIT = '/etc/systemd/system/krypta.service';
 const CONF = '/etc/nginx/conf.d/krypta.conf';
@@ -14,15 +14,6 @@ const nudge = (S) => game.currentStep(S).nudge?.(S) ?? trouble(S);
 const run = (S, ...lines) => lines.map((line) => output(S, line)).join('');
 const write = (S, path, text) => act(S, { edit: path, text, cmd: `sudo nano ${path}` });
 
-/** Krok mise s terminálem zpátky na notebooku. */
-function at(mission, id) {
-  const S = id ? reach(startOf(mission), id) : startOf(mission);
-  while (S.shell.length > 1) {
-    if (S.mode) game.interrupt(S);
-    output(S, 'exit');
-  }
-  return S;
-}
 function login(S, host) {
   output(S, `ssh ${host}`);
   if (S.mode?.type === 'hostkey') game.answer(S, 'yes');

@@ -181,7 +181,7 @@ export function scp(ctx, args) {
     if (found.error || found.denied) return { error: found.error ?? found.denied };
     if (!found.host.known && acceptsNew(policy ?? found.strict)) trust(ctx.S, found.host);
     if (!found.host.known) return { error: 'Host key verification failed.' };
-    return { fs: found.host.fs, user: found.user, path: vfs.resolve(`/home/${found.user}`, match[2] || '.', `/home/${found.user}`), text: match[2], host: found.host };
+    return { fs: found.host.fs, user: found.user, path: vfs.resolve(`/home/${found.user}`, match[2] || '.', `/home/${found.user}`, { fs: found.host.fs, user: found.user }), text: match[2], host: found.host };
   };
   const [from, to] = words.map(side);
   if (from.error || to.error) {

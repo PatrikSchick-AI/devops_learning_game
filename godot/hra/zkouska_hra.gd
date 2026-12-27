@@ -575,6 +575,9 @@ func _poskozeny_stav() -> void:
 		var bez := dobry.duplicate(true)
 		bez.erase(klic)
 		_over("chybí %s" % klic, H.nacti(bez) == null)
+		var prazdny := dobry.duplicate(true)
+		prazdny[klic] = {}
+		if klic not in H.NEMUSI_BYT and not (H.TVAR.get(klic) is Dictionary): _over("prázdné %s neprojde" % klic, H.nacti(prazdny) == null)
 		for spatne: Variant in [null, "x", NAN, -7, 99999, [], [null], [{}], {"a": {}}, true]:
 			var jiny := dobry.duplicate(true)
 			jiny[klic] = spatne

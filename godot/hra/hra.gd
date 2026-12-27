@@ -21,6 +21,9 @@ const POTREBY: Array[String] = ["energie", "hlad", "nalada", "stres"]
 ## Co postava zrovna dělá: sama od sebe, činnost, spánek, nebo učení, při kterém nikdy neusne.
 enum Jak { BDI, CINNOST, SPI, UCI_SE }
 
+## Co může v uloženém stavu chybět: návštěva, rozhovor ani zakázka nemusí zrovna být.
+const NEMUSI_BYT: Array[String] = ["navsteva", "hovor", "zakazka"]
+
 ## Uložený stav: jména proměnných a tvar hodnot. Prázdný slovník znamená libovolný obsah.
 const TVAR := {
 	"cas": 0.0, "energie": 0.0, "hlad": 0.0, "nalada": 0.0, "stres": 0.0,
@@ -639,8 +642,7 @@ static func nacti(d: Variant) -> Hra:
 	var h: Hra = new()
 	for klic: String in TVAR:
 		var v: Variant = _prevezmi(TVAR[klic], d.get(klic))
-		# Návštěva, rozhovor a zakázka nemusí zrovna být.
-		if v == null and d.get(klic) is Dictionary and d[klic].is_empty(): v = {}
+		if v == null and klic in NEMUSI_BYT and d.get(klic) is Dictionary and d[klic].is_empty(): v = {}
 		if v == null: return null
 		h.set(klic, v)
 	return h if h._dava_smysl() else null

@@ -128,7 +128,7 @@ function runContext(task) {
   const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, stdin: '', muted: task.muted, emit: (kind, text) => { made[kind] += text; } });
   return { ctx, made };
 }
-const onServer = (path) => vfs.resolve('/home/deploy', path, '/home/deploy');
+const onServer = ({ host, user }, path) => vfs.resolve('/home/deploy', path, '/home/deploy', { fs: host.fs, user });
 
 function putFile(task, path, content, args) {
   const { host, user } = task;
@@ -154,13 +154,13 @@ const copyLike = (folder) => (task, args) => {
   if (content === undefined) {
     if (!args.src) return { failed: 'src (or content) is required' };
     const here = task.S.hosts.notebook.fs;
-    const source = [`${task.folder}/${folder}/${args.src}`, vfs.resolve(task.folder, args.src, '/home/dev')].map((p) => vfs.resolve('/', p)).find((p) => here[p]?.t === 'f');
+    const source = [`${task.folder}/${folder}/${args.src}`, vfs.resolve(task.folder, args.src, '/home/dev', { fs: here, user: 'dev' })].map((p) => vfs.resolve('/', p)).find((p) => here[p]?.t === 'f');
     if (!source) return { failed: `Could not find or access '${args.src}' on the Ansible Controller.` };
     content = vfs.read(here, source, 'dev');
     name = vfs.base(source);
     if (folder === 'templates') content = task.render(content);
   }
-  let dest = onServer(args.dest);
+  let dest = onServer(task, args.dest);
   if (args.dest.endsWith('/') || task.host.fs[dest]?.t === 'd') {
     if (!name) return { failed: 'can not use content with a dir as dest' };
     dest = vfs.resolve(dest, name);
@@ -216,7 +216,7 @@ function fileState(task, args) {
   const target = args.path ?? args.dest ?? args.name;
   if (!target) return { failed: 'missing required arguments: path' };
   const { host, user } = task;
-  const path = onServer(target);
+  let path = onServer(task, target);
   const node = vfs.named(host.fs, path, target, user);
   const state = args.state ?? 'file';
   if (!['absent', 'directory', 'file', 'touch'].includes(state)) return { failed: `value of state must be one of: absent, directory, file, touch, got: ${state} (víc simulátor neumí)` };
@@ -228,7 +228,7 @@ function fileState(task, args) {
   }
   if (!node && state === 'file') return { failed: `file (${path}) is absent, cannot continue` };
   if (node && (state === 'directory') !== (node.t === 'd') && state !== 'touch') return { failed: `${path} already exists as a ${node.t === 'd' ? 'directory' : 'file'}` };
-  if (!node && state === 'directory') vfs.mkdir(host.fs, path, user, true);
+  if (!node && state === 'directory') path = vfs.mkdirs(host.fs, path, user);
   if (!node && state === 'touch') vfs.write(host.fs, vfs.writable(host.fs, path, target, user), '', user);
   let changed = !node || state === 'touch';
   for (const key of yes(args.recurse) ? vfs.subtree(host.fs, path) : [path]) {
@@ -246,7 +246,7 @@ function checkout(task, args) {
   if (!args.repo || !args.dest) return { failed: 'missing required arguments: repo, dest' };
   if (args.version !== undefined && !['main', 'HEAD', 'origin/main'].includes(args.version)) return { failed: `Failed to checkout ${args.version}: hra má jen větev main` };
   const { S, host, user } = task;
-  const dest = onServer(args.dest);
+  const dest = onServer(task, args.dest);
   const { ctx, made } = runContext(task);
   if (!host.git[dest] || !host.fs[`${dest}/.git`]) {
     if (git(ctx, ['clone', args.repo, dest])) return { failed: made.err.trim() };

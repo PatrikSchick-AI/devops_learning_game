@@ -1,14 +1,12 @@
-extends SceneTree
+extends "res://nastroje/vstupy.gd"
 ## Kolik snímků za sekundu hra zvládne bez čekání na monitor, a nejdelší snímek z deseti sekund:
-##   gamescope --backend headless -W 5120 -H 1440 -r 1000 -- godot --disable-vsync --path godot --resolution 5120x1440 -s res://nastroje/snimky.gd
+##   XDG_DATA_HOME=$(mktemp -d) gamescope --backend headless -W 5120 -H 1440 -r 1000 -- godot --disable-vsync --path godot --resolution 5120x1440 -s res://nastroje/snimky.gd
 ## Čas GPU z vykon.gd závisí na taktu karty, který klesá, když hra čeká na monitor. Tady jede karta naplno.
 
-func _initialize() -> void:
+func zkouska() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var h: Node = (load("res://hlavni.tscn") as PackedScene).instantiate()
-	root.add_child(h)
-	h.set("_ulozit_za", INF)  # měření nesmí přepsat rozehraný život
-	for i in 200: await process_frame
+	await spust()
+	await cekej(160)
 	var casy: Array[float] = []
 	var minule := Time.get_ticks_usec()
 	var konec := minule + 10_000_000

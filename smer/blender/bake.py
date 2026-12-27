@@ -1,19 +1,26 @@
 """Spočítá světlo do atlasů a vyveze scénu pro Godot.
-Spuštění: blender -b byt.blend -P bake.py -- <složka pro Godot> [vzorků] [strana atlasu]
+Spuštění: blender -b byt.blend -P bake.py -- <složka pro Godot> [vzorků] [strana atlasu] [jen tyhle atlasy, třeba objem]
 
-Světlo se peče ve třech vrstvách (okno, lampy, chodba), aby šlo ve hře zhasínat a střídat den s nocí."""
+Světlo se peče ve třech vrstvách (okno, lampy, chodba), aby šlo ve hře zhasínat a střídat den s nocí.
+Postavy v něm nejsou, ve hře chodí. Světlo na nich a na dveřích se čte z objemu (objem.py)."""
 import sys, os, time, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from lib import *
-import room, scene
+import room, scene, objem
 
 A = sys.argv[sys.argv.index('--') + 1:]
 OUT, SPP, SIDE = A[0], int(A[1]) if len(A) > 1 else 256, int(A[2]) if len(A) > 2 else 4096
 LAYERS = {'okno': ('obloha', 'paprsky'), 'lampy': ('lampička', 'linka', 'stolní lampa', 'monitor', 'světýlka', 'pokoj', 'stojací lampa'), 'chodba': ('chodba',)}
-ATLAS = {'a': ['byt'], 'b': ['podlaha', 'dveře', 'židle', 'hráč', 'Karel'], 'c': ['drobnosti']}
+ATLAS = {'objem': ['objem'], 'a': ['byt'], 'b': ['podlaha', 'židle', 'chodba'], 'c': ['drobnosti']}
+ONLY = A[3:] or list(ATLAS)
 CAM = Vector(room.S['kamera']['poloha']); T0 = time.time()
 log = lambda *a: print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
+
+
+def root(o):
+    while o.parent: o = o.parent
+    return o.name
 
 
 def owner(o):
@@ -23,19 +30,18 @@ def owner(o):
     if role == 'sklo': return 'sklo'
     if o.get('bake') == 'none' or role in ('svítí', 'obrazovka', 'ledka'): return 'obrazovka' if role == 'obrazovka' else ('sklenice' if any(m and m.name.startswith('sklenice') for m in o.data.materials) else 'svítí')
     if role == 'podlaha': return 'podlaha'
-    p = o
-    while p.parent: p = p.parent
-    if p.name.startswith('hráč'): return 'hráč'
-    if p.name.startswith('Karel'): return 'Karel'
-    if p.name.startswith('dveře pant'): return 'dveře'
-    if p.name.startswith('židle'): return 'židle'
+    if root(o).startswith('dveře pant'): return 'dveře'
+    if root(o).startswith('židle'): return 'židle'
+    # Chodba je zvlášť, protože v ní svítí i za zavřenými dveřmi.
+    # Zeď s dveřmi začíná v rohu D0. Nalevo od něj je i za její rovinou ještě byt (kout s regálem u okna).
+    stred = o.matrix_world @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)
+    if (stred - room.D0).dot(room.DN) < -0.1 and stred.x > room.D0.x + 0.05: return 'chodba'
     return 'byt' if max(o.dimensions) > 0.6 else 'drobnosti'
 
 
-def density(o, group):
+def density(o):
     """Metry na bod světelné mapy: velké plochy hrubší, drobnosti jemnější."""
     d = max(o.dimensions)
-    if group in ('hráč', 'Karel'): return 0.0032
     return 0.0058 if d > 2.2 else 0.0046 if d > 0.6 else 0.0034 if d > 0.15 else 0.0028
 
 
@@ -143,7 +149,7 @@ def write_uv(parts, side):
     return k
 
 
-def bake(objs, img):
+def bake(objs, img, margin=3, passes={'DIRECT', 'INDIRECT'}):
     s = bpy.context.scene
     mats = {m for o in objs for m in o.data.materials if m}
     for m in mats:
@@ -159,7 +165,7 @@ def bake(objs, img):
     for o in objs: o.select_set(True)
     bpy.context.view_layer.objects.active = objs[0]
     s.render.bake.use_pass_direct = s.render.bake.use_pass_indirect = True; s.render.bake.use_pass_color = False
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=3, margin_type='EXTEND', use_clear=True, uv_layer='LM')
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter=passes, margin=margin, margin_type='EXTEND', use_clear=True, uv_layer='LM')
 
 
 def denoise(px):
@@ -189,79 +195,58 @@ def fill(px, mask):
     return up
 
 
-def strands(o, px, cell=0.008, keep=(0.55, 1.6)):
-    """Vyhladí světlo ve vlasech a vousech. Pramen má v atlase pár bodů, takže by sousední prameny náhodně svítily a zhasínaly.
-    Světlo se zprůměruje v prostoru kolem hlavy a z původního zůstane jen mírný rozdíl mezi prameny."""
-    me = o.data; side = px.shape[0]; hair = [i for i, m in enumerate(me.materials) if m and any(k in m.name for k in ('vlasy', 'vousy'))]
-    me.calc_loop_triangles(); nt = len(me.loop_triangles); tl = np.empty(nt * 3, np.int32); tm = np.empty(nt, np.int32); tv = np.empty(nt * 3, np.int32)
-    me.loop_triangles.foreach_get('loops', tl); me.loop_triangles.foreach_get('material_index', tm); me.loop_triangles.foreach_get('vertices', tv)
-    pick = np.isin(tm, hair)
-    if not pick.any(): return px
-    uv = np.empty(len(me.loops) * 2, np.float32); me.uv_layers['LM'].data.foreach_get('uv', uv); co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co)
-    uv = uv.reshape(-1, 2)[tl.reshape(-1, 3)[pick]] * side; co = co.reshape(-1, 3)[tv.reshape(-1, 3)[pick]]
-    # Každý trojúhelník se pokryje hustou sítí vzorků, každý vzorek zná své místo v prostoru i bod v atlase.
-    n = int(min(24, np.ceil(np.linalg.norm(uv - uv[:, [1, 2, 0]], axis=2).max()) * 1.5 + 1)); g = [(a / n, b / n) for a in range(n + 1) for b in range(n + 1 - a)]
-    w = np.array([(a, b, 1 - a - b) for a, b in g], np.float32); P = np.einsum('sk,tkd->tsd', w, co).reshape(-1, 3); T = np.einsum('sk,tkd->tsd', w, uv).reshape(-1, 2)
-    ij = np.clip(np.floor(T).astype(np.int64), 0, side - 1); key, first = np.unique(ij[:, 1] * side + ij[:, 0], return_index=True); P = P[first]; y, x = key // side, key % side
-    val = px[y, x]; lum = val.mean(1); val = val * np.minimum(1, np.percentile(lum, 97) / np.maximum(lum, 1e-6))[:, None]
-    lo = P.min(0) - cell * 4; c = np.floor((P - lo) / cell).astype(int); dim = c.max(0) + 5; S = np.zeros((*dim, 3)); W = np.zeros(dim)
-    np.add.at(S, tuple(c.T), val); np.add.at(W, tuple(c.T), 1)
-    for _ in range(3):
-        for ax in range(3): S = (np.roll(S, 1, ax) + S * 2 + np.roll(S, -1, ax)) / 4; W = (np.roll(W, 1, ax) + W * 2 + np.roll(W, -1, ax)) / 4
-    # Trojlineární čtení, aby na vlasech nebyly vidět hranice buněk.
-    f = (P - lo) / cell - 0.5; b = np.floor(f).astype(int); f -= b; out = np.zeros_like(val, np.float64); ww = np.zeros(len(P))
-    for d in np.ndindex(2, 2, 2):
-        q = np.prod(np.where(np.array(d), f, 1 - f), axis=1); at = tuple((b + d).T); out += S[at] * q[:, None]; ww += W[at] * q
-    out /= np.maximum(ww, 1e-9)[:, None]; ratio = np.clip(val.mean(1) / np.maximum(out.mean(1), 1e-6), *keep) ** 0.5
-    new = np.zeros_like(px); have = np.zeros(px.shape[:2], np.float32); new[y, x] = out * ratio[:, None]; have[y, x] = 1
-    # Okraj o jeden bod navíc, protože hra při čtení mísí sousední body.
-    num = sum(np.roll(new, (a, b_), (0, 1)) for a in (-1, 0, 1) for b_ in (-1, 0, 1)); den = sum(np.roll(have, (a, b_), (0, 1)) for a in (-1, 0, 1) for b_ in (-1, 0, 1))
-    rim = (den > 0) & (have == 0); px = px.copy(); px[have > 0] = new[have > 0]; px[rim] = num[rim] / den[rim][:, None]
-    return px
+def save(px, path):
+    """Uloží světlo jako EXR s poloviční přesností. První řádek pole je dole."""
+    h, w, channels = px.shape; img = bpy.data.images.new('výstup', w, h, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
+    full = np.ones((h, w, 4), np.float32); full[..., :channels] = px; img.pixels.foreach_set(full.ravel()); img.update()
+    q = bpy.context.scene.render.image_settings; q.file_format = 'OPEN_EXR'; q.color_depth = '16'; q.exr_codec = 'ZIP'; q.color_mode = 'RGBA' if channels == 4 else 'RGB'
+    img.save_render(path, scene=bpy.context.scene); bpy.data.images.remove(img)
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    for o in [o for o in bpy.data.objects if root(o).startswith(('hráč', 'Karel'))]: bpy.data.objects.remove(o)
     groups = {}
     src = [o for o in bpy.data.objects if o.type == 'MESH' and len(o.data.polygons)]
     for o in src:
         g = owner(o)
         if g is None: continue
-        o['_h'] = density(o, g); groups.setdefault(g, []).append(o)
+        o['_h'] = density(o); groups.setdefault(g, []).append(o)
     log({g: len(v) for g, v in groups.items()})
     joined = {g: join(v, g) for g, v in groups.items()}
     for o in src:
         if owner(o) is not None: bpy.data.objects.remove(o)
+    joined['dveře']['pant'] = bpy.data.objects['dveře pant'].matrix_world.translation
     for o in [o for o in bpy.data.objects if o.type == 'EMPTY']: bpy.data.objects.remove(o)
     for g, o in joined.items(): o.name = o.data.name = g
     for g in ('sklo',): joined[g].visible_shadow = joined[g].visible_diffuse = False
     if 'sklenice' in joined: joined['sklenice'].visible_shadow = False
     log('spojeno', {g: len(o.data.polygons) for g, o in joined.items()})
-    atlas = ATLAS
-    for name, gs in atlas.items():
+    for name, gs in ATLAS.items():
+        if name == 'objem': continue
         parts = [islands(joined[g]) for g in gs]; k = write_uv(parts, SIDE); log('atlas', name, 'ostrovů', sum(p['n'] for p in parts), 'měřítko', round(k, 3))
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(DATA, 'blend', 'byt-lm.blend'))
+    if 'objem' in ONLY: free = objem.volno(); log('mřížka objemu'); joined['objem'] = objem.teliska(1024)
     scene.setup(SPP, (64, 64)); s = bpy.context.scene; s.cycles.use_denoising = False; s.cycles.diffuse_bounces = 6; s.cycles.max_bounces = 8
     lamps = [o for o in bpy.data.objects if o.type == 'LIGHT']; bg = s.world.node_tree.nodes['Background']; sky = bg.inputs['Strength'].default_value
     glow = [(n.inputs['Emission Strength'], n.inputs['Emission Strength'].default_value) for m in bpy.data.materials if m.node_tree for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED' and n.inputs['Emission Strength'].default_value > 0]
-    for name, gs in atlas.items():
-        raw = {}
-        for layer, names in LAYERS.items():
+    for name in ONLY:
+        gs = ATLAS[name]; raw = {}; probes = name == 'objem'; side = 1024 if probes else SIDE; s.cycles.samples = SPP * 8 if probes else SPP
+        for layer, names in (LAYERS | objem.PRIMO if probes else LAYERS).items():
             for o in lamps: o.hide_render = o.name.split('.')[0] not in names
+            # Křídlo dveří se otáčí, jeho stín proto patří jen ke světlu z chodby, které se zavřením dveří zmizí.
+            joined['dveře'].hide_render = layer != 'chodba'
             bg.inputs['Strength'].default_value = sky if layer == 'okno' else 0
             for inp, v in glow: inp.default_value = v if layer == 'lampy' else 0
-            img = bpy.data.images.new(f'svetlo_{layer}_{name}', SIDE, SIDE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
-            bake([joined[g] for g in gs], img)
-            px = np.empty(SIDE * SIDE * 4, np.float32); img.pixels.foreach_get(px); raw[layer] = px.reshape(SIDE, SIDE, 4)[..., :3].copy(); bpy.data.images.remove(img); log('upečeno', layer, name)
+            img = bpy.data.images.new(f'svetlo_{layer}_{name}', side, side, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
+            bake([joined[g] for g in gs], img, *((0, {'DIRECT'}) if layer in objem.PRIMO else (0,) if probes else ()))
+            px = np.empty(side * side * 4, np.float32); img.pixels.foreach_get(px); raw[layer] = px.reshape(side, side, 4)[..., :3].copy(); bpy.data.images.remove(img); log('upečeno', layer, name)
+        to = os.path.join(DATA, 'svetlo')
+        if probes:
+            save(objem.sloz(raw, free)[::-1], os.path.join(to, 'objem.exr')); json.dump(objem.popis(), open(os.path.join(to, 'objem.json'), 'w'))
+            log('uloženo objem'); continue
         mask = sum(r.sum(2) for r in raw.values()) > 0
-        for layer, r in raw.items():
-            img = bpy.data.images.new('výstup', SIDE, SIDE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
-            px = np.ones((SIDE, SIDE, 4), np.float32); clean = np.maximum(denoise(fill(r, mask)), 0)
-            for g in gs:
-                if g in ('hráč', 'Karel'): clean = strands(joined[g], clean)
-            px[..., :3] = clean; img.pixels.foreach_set(px.ravel()); img.update()
-            q = s.render.image_settings; q.file_format = 'OPEN_EXR'; q.color_depth = '16'; q.exr_codec = 'ZIP'; q.color_mode = 'RGB'
-            img.save_render(os.path.join(DATA, 'svetlo', f'{layer}_{name}.exr'), scene=s); bpy.data.images.remove(img)
+        for layer, r in raw.items(): save(np.maximum(denoise(fill(r, mask)), 0), os.path.join(to, f'{layer}_{name}.exr'))
         log('uloženo', name, 'využití', round(float(mask.mean()), 3))
     for inp, v in glow: inp.default_value = v
 

@@ -4,15 +4,15 @@
 global uniform vec3 svetlo_okno;
 global uniform vec3 svetlo_lampy;
 global uniform vec3 svetlo_chodba;
+global uniform float dvere; // 0 zavřené, 1 otevřené: kolik světla z chodby pustí dovnitř
+#include "res://svet/zastin.gdshaderinc"
+#include "res://svet/objem.gdshaderinc"
 
 uniform sampler2D t_barva : source_color, hint_default_white, filter_linear_mipmap_anisotropic;
 uniform sampler2D t_normala : hint_normal, filter_linear_mipmap_anisotropic;
 uniform sampler2D t_arm : hint_default_white, filter_linear_mipmap_anisotropic;
 uniform sampler2D t_alfa : hint_default_white, filter_linear_mipmap;
 uniform sampler2D t_svit : source_color, hint_default_white, filter_linear_mipmap;
-uniform sampler2D lm_okno : hint_default_black, filter_linear;
-uniform sampler2D lm_lampy : hint_default_black, filter_linear;
-uniform sampler2D lm_chodba : hint_default_black, filter_linear;
 uniform vec3 barva = vec3(0.8);
 uniform float vrcholy = 0.0;
 uniform float sila_normaly = 0.0;
@@ -26,25 +26,21 @@ uniform float kuze = 0.0;
 uniform vec3 svit = vec3(0.0);
 uniform float s_lampami = 0.0; // 1 = svítí jen se zapnutými lampami
 
-#ifdef DYCHA
-uniform float faze = 0.0;
-uniform float pata = 0.0;
-uniform float hlava = 1.8;
-uniform vec2 osa = vec2(0.0);
+#ifdef OBJEM
+uniform float vlasy = 0.0; // 1 = pramen svítí podle hlavy, ne podle toho, jak je zrovna natočený
+uniform float vlastni_stin = 0.0; // 1 = průhlednost barvy vrcholů je zastínění tělem samotným (podpaží, kapuce)
+#else
+uniform sampler2D lm_okno : hint_default_black, filter_linear;
+uniform sampler2D lm_lampy : hint_default_black, filter_linear;
+uniform sampler2D lm_chodba : hint_default_black, filter_linear;
+uniform float na_chodbe = 0.0; // 1 = plocha za dveřmi, zavření dveří jí světlo nebere (kromě kousku stěny, který přesahuje do bytu)
 #endif
 
 // Odrazová kamera se dívá zpod podlahy, takže nesmí vidět nic, co je pod ní.
 const uint VRSTVA_ZRCADLA = 524288u;
 varying vec3 misto;
 
-vec3 svetlo_v_miste(vec2 uv2) {
-	return texture(lm_okno, uv2).rgb * svetlo_okno + texture(lm_lampy, uv2).rgb * svetlo_lampy + texture(lm_chodba, uv2).rgb * svetlo_chodba;
-}
-
 void vertex() {
-#ifdef DYCHA
-	VERTEX = dychej(VERTEX, osa, TIME, faze, pata, hlava);
-#endif
 	misto = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -62,7 +58,29 @@ void fragment() {
 	ALBEDO = zaklad;
 	METALLIC = m;
 	ROUGHNESS = clamp(mix(r, 0.12, lak * 0.8), 0.06, 1.0);
-	vec3 sv = svetlo_v_miste(UV2);
+	vec3 kolmice = NORMAL;
+#ifdef OBJEM
+	// Z atlasu by vystoupila i kresba látky, tady ji do světla musí dostat normála. Rub pramene vlasů svítí jako jeho líc, jinak by vlasy zrnily.
+	if (vlasy > 0.5) kolmice = FRONT_FACING ? NORMAL : -NORMAL;
+	else if (sila_normaly > 0.0) {
+		vec2 t = NORMAL_MAP.xy * 2.0 - 1.0;
+		kolmice = normalize(mix(NORMAL, TANGENT * t.x + BINORMAL * t.y + NORMAL * sqrt(max(0.0, 1.0 - dot(t, t))), sila_normaly));
+	}
+#endif
+	kolmice = (INV_VIEW_MATRIX * vec4(kolmice, 0.0)).xyz;
+	vec3 k_oknu = normalize(objem_paprsky - misto);
+	vec3 k_lampe = normalize(objem_lampa_chodby - misto);
+#ifdef OBJEM
+	vec3 stin = zastin(misto, kolmice, 1.0, k_oknu, k_lampe);
+	vec3 sv = svetlo_z_objemu(misto, kolmice, k_oknu, stin) * mix(1.0, COLOR.a, vlastni_stin);
+#else
+	vec3 stin = zastin(misto, kolmice, 0.0, k_oknu, k_lampe);
+	vec3 okno = texture(lm_okno, UV2).rgb;
+	// V atlasu jsou paprsky smíchané se světlem oblohy. Kolik jich tu je, ví objem, a jen o ně smí postava plochu připravit.
+	if (stin.y < 0.99) okno = max(okno - paprsky_z_okna(v_mrizce(misto), kolmice, k_oknu, 0.0) * (1.0 - stin.y), okno * 0.4);
+	vec3 chodba = texture(lm_chodba, UV2).rgb * mix(dvere, 1.0, na_chodbe * step(objem_roh, misto.x)) * mix(1.0, stin.z, PRIMO_Z_CHODBY);
+	vec3 sv = (okno * svetlo_okno + texture(lm_lampy, UV2).rgb * svetlo_lampy + chodba * svetlo_chodba) * stin.x;
+#endif
 	float okraj = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	EMISSION = zaklad * (1.0 - m) * sv + svit * texture(t_svit, UV).rgb * mix(vec3(1.0), svetlo_lampy, s_lampami);
 	// Chlupatá látka má na okrajích světlejší lem, kůže teplejší přechod.

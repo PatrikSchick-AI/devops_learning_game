@@ -1,5 +1,5 @@
 shader_type spatial;
 render_mode cull_disabled;
-#define DYCHA
-#include "res://zivot/dychani.gdshaderinc"
+#define OBJEM
+#define VYREZ
 #include "res://svet/povrch.gdshaderinc"

@@ -75,9 +75,9 @@ func klik(kam: Vector2, b := MOUSE_BUTTON_LEFT) -> void:
 		await cekej(2)
 
 
-## Klikne na bod ve světě tam, kde ho vidí kamera.
+## Klikne na bod ve světě tam, kde ho vidí kamera. Vstup chce body okna, kamera počítá v bodech rozhraní.
 func klik_svet(bod: Vector3) -> void:
-	await klik((h.get("kamera") as Camera3D).unproject_position(bod))
+	await klik(root.get_final_transform() * (h.get("kamera") as Camera3D).unproject_position(bod))
 
 
 func texty(koren: Node) -> String:

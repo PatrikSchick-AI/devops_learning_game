@@ -101,22 +101,21 @@ def surface(m):
     return r
 
 
-if os.path.isdir(OUT): shutil.rmtree(OUT)
+# Postavy vyváží ziva.py, jejich složka se tady nemaže.
+for f in os.listdir(OUT) if os.path.isdir(OUT) else []:
+    if f != 'postavy': shutil.rmtree(p) if os.path.isdir(p := os.path.join(OUT, f)) else os.remove(p)
 os.makedirs(TEXDIR)
 lamps = []
 for o in bpy.data.objects:
     if o.type != 'LIGHT': continue
     fwd = o.matrix_world.to_quaternion() @ Vector((0, 0, -1)); l = o.data
     lamps.append({'jmeno': o.name.split('.')[0], 'druh': l.type, 'misto': G(o.matrix_world.translation), 'smer': G(fwd), 'barva': [round(x, 4) for x in l.color], 'vykon': l.energy, 'uhel': round(math.degrees(l.spot_size), 1) if l.type == 'SPOT' else 0})
-heads = {}
 for o in bpy.data.objects:
     if o.type == 'MESH': o.name = o.data.name = o.name.split('.')[0]
 for o in list(bpy.data.objects):
     if o.type != 'MESH' or o.get('role') == 'pomocné' or o.name == 'sklo': bpy.data.objects.remove(o); continue
     for a in ('hustota', 'plan'):
         if a in o.data.attributes: o.data.attributes.remove(o.data.attributes[a])
-    if o.name in ('hráč', 'Karel'):
-        top = max((o.matrix_world @ v.co for v in o.data.vertices), key=lambda c: c.z); heads[slug(o.name)] = G(top)
     if o.data.color_attributes: o.data.color_attributes.active_color_index = 0
 names = {m.name for o in bpy.data.objects for m in o.data.materials if m}
 surfaces = {}
@@ -125,7 +124,8 @@ for i, name in enumerate(sorted(names)):
     if n: m.node_tree.nodes.remove(n)
     key = f'p{i:03d}'; surfaces[key] = {'nazev': name, **surface(m)}
     m.node_tree.nodes.clear(); m.name = key
-json.dump({'povrchy': surfaces, 'svetla': lamps, 'hlavy': heads, 'postavy': {k: [p['x'], -p['y']] for k, p in room.S['postavy'].items()}}, open(os.path.join(OUT, 'povrchy.json'), 'w'), ensure_ascii=False, indent=1)
+hinge = {'misto': G(bpy.data.objects['dveře']['pant']), 'uhel': room.R['dvere']['otevreno']}
+json.dump({'povrchy': surfaces, 'svetla': lamps, 'pant': hinge}, open(os.path.join(OUT, 'povrchy.json'), 'w'), ensure_ascii=False, indent=1)
 
 path = os.path.join(OUT, 'byt.glb')
 props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}
@@ -154,12 +154,18 @@ meshes/force_disable_compression=true
 animation/import=false
 ''')
 for f in sorted(os.listdir(os.path.join(DATA, 'svetlo'))):
+    if f == 'objem.json': shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
     if not f.endswith('.exr'): continue
     shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
+    if f == 'objem.exr':
+        # Bez komprese: ta by smíchala sousední řezy textury.
+        depth = 2 * json.load(open(os.path.join(DATA, 'svetlo', 'objem.json')))['pocet'][1]; kind, cls = '3d_texture', 'CompressedTexture3D'
+        params = f'compress/mode=3\nmipmaps/generate=false\nslices/horizontal=1\nslices/vertical={depth}'
+    else: kind, cls = 'texture', 'CompressedTexture2D'; params = 'compress/mode=2\ncompress/high_quality=true\ncompress/hdr_compression=1\nmipmaps/generate=false\ndetect_3d/compress_to=0'
     open(os.path.join(OUT, f + '.import'), 'w').write(f'''[remap]
 
-importer="texture"
-type="CompressedTexture2D"
+importer="{kind}"
+type="{cls}"
 
 [deps]
 
@@ -167,11 +173,7 @@ source_file="res://podklady/{f}"
 
 [params]
 
-compress/mode=2
-compress/high_quality=true
-compress/hdr_compression=1
-mipmaps/generate=false
-detect_3d/compress_to=0
+{params}
 ''')
 print('vlastnosti vynechané', set(want) - props, 'neznámé uzly', set(unknown))
-print('vyvezeno', sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 2**20, 'MB,', len(surfaces), 'povrchů,', len(used), 'textur', heads)
+print('vyvezeno', sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 2**20, 'MB,', len(surfaces), 'povrchů,', len(used), 'textur')

@@ -725,7 +725,7 @@ test('grep a sed čtou vzor jako skutečné, ne jako JavaScript', () => {
   };
   for (const [command, expected] of Object.entries(cases)) assert.equal(run(S, command), `${expected}\n`, command);
   assert.match(run(S, "echo a | sed 's/a/\\U&/'"), /simulátor umí jen nahrazení/);
-  for (const bad of ["sed -i 's/a/\\1/' f", "sed -i 's/\\(a\\)/\\2/' f", "sed -i 's/[[:toString:]]/x/' f", "sed -E -i 's/a+?/x/' f"]) assert.match(run(S, 'echo aa > f', `${bad} && echo proslo`, 'cat f'), /^sed: [^]*\naa\n$/, bad);
+  for (const bad of ["sed -i 's/a/\\1/' f", "sed -i 's/\\(a\\)/\\2/' f", "sed -i 's/[[:toString:]]/x/' f", "sed -i 's/a\\{2}/X/' f", "sed -i 's/\\(a\\1\\)/X/' f", "sed -i 's/a/X/gg' f", "sed -E -i 's/a|(b)|\\1/X/' f"]) assert.match(run(S, 'echo aa > f', `${bad} && echo proslo`, 'cat f'), /^sed: [^]*\naa\n$/, bad);
 });
 
 test('sed s prázdným vzorem soubor nechá být', () => {
@@ -752,6 +752,30 @@ test('cat a echo zapíšou přesně to, co skutečné', () => {
   assert.equal(run(S, 'echo ahoj | wc -c -', 'echo A | cat - -'), '5 -\nA\n');
   run(S, 'echo b > b', 'echo a | cat - b > n', 'echo -n x > x', 'cat x x > dve', 'echo -ne "1\\n2\\n" > e');
   assert.deepEqual(['n', 'dve', 'e'].map((name) => S.hosts.notebook.fs[`/home/dev/${name}`].c), ['a\nb\n', 'xx', '1\n2\n']);
+});
+
+test('sed a grep berou nejdelší shodu, česká písmena i oddělovač ve vzoru a co neumí, odmítnou beze změny souboru', () => {
+  const S = startOf('m1');
+  const cases = {
+    "echo 'a b a|b' | sed 's|a\\|b|X|g'": 'a b X', "echo 'a b a|b' | sed -E 's|a\\|b|X|g'": 'X X X|X', "echo a,b | sed 's,a\\,b,X,'": 'X',
+    "echo kůň | sed 's/[^[:alpha:]]//g'": 'kůň', "echo 'Kůň 1' | sed 's/\\w/x/g'": 'xxx x', "echo 'kůň' | grep -ow '[[:lower:]]*'": 'kůň', "echo 'ŮŇ' | grep -ic 'ůň'": '1',
+    "echo xabcabcd | grep -oE '(abc|abcabcd)'": 'abcabcd', "echo aabb | sed -E 's/(a|b)+/<\\1>/'": '<b>', "echo ab | sed -E 's/(a?)(ab)?/<\\1,\\2>/'": '<,ab>',
+    "echo abab-abab | sed -E 's/(ab)+\\1/x/g'": 'x-x', "echo '10.0.0.1 x' | grep -oE '([0-9]{1,3}\\.){3}[0-9]{1,3}'": '10.0.0.1',
+  };
+  for (const [command, wanted] of Object.entries(cases)) assert.equal(run(S, command), `${wanted}\n`, command);
+  // Platný zápis, který simulátor neumí: řekne to a soubor nechá být.
+  for (const limit of ["sed -E -i 's/a+?/x/' f", "sed -i 's/[a-ž]/x/' f", "sed -i 's/[[=a=]]/x/' f"]) assert.match(run(S, 'echo aa > f', `${limit} && echo proslo`, 'cat f'), /^sed: tenhle vzor simulátor nevezme: [^\n]+\naa\n$/, limit);
+  assert.equal(run(S, 'grep -e a -e b f'), "simulátor: grep bere jen jedno -e, víc možností napiš grep -E 'jedna|druhá'\n");
+  assert.equal(run(S, 'mkdir d; cd d; touch 1 a g; echo [![:xdigit:]] [[:punct:]]; cd'), 'g [[:punct:]]\n');
+});
+
+test('hledání podle vzoru ani na dlouhém řádku hru nezdrží', () => {
+  const S = startOf('m1');
+  const long = 'a'.repeat(4000);
+  const started = performance.now();
+  assert.equal(run(S, `echo ${long} | sed -E "s/(a)/b/g" | wc -c`, `echo ${long} | grep -cE '(a*)*b'`), '4001\n0\n');
+  assert.ok(performance.now() - started < 2000);
+  assert.match(run(S, `echo ${long} | grep -c '\\(.*\\)\\1b'`), /^grep: tenhle vzor simulátor nevezme: na tak dlouhém textu/);
 });
 
 test('chmod +w nedá zápis všem a chmod -R se do zavřené složky nedostane', () => {
@@ -791,6 +815,33 @@ test('git reset --hard vrátí programu spustitelnost, i když se jeho obsah nez
   assert.match(run(S, 'ls -l nasad.sh', 'cat nasad.sh'), /^-rwxr-xr-x[^]*\nls\n$/);
   run(S, 'git push', "ssh vps-01 'cd ~/apps/server && git pull'", 'cd', 'git clone https://git.example.com/krypta/server.git kopie');
   assert.match(run(S, 'ls -l kopie/nasad.sh', "ssh vps-01 'ls -l apps/server/nasad.sh'"), /^-rwxr-xr-x[^]*\n-rwxr-xr-x/);
+});
+
+test('git nese právo ke spuštění od git add až na server, i když se mezitím soubor na disku změní', () => {
+  const S = at('m4', 'release');
+  const server = (command) => `ssh vps-01 'cd ~/apps/server && ${command}'`;
+  run(S, 'cd ~/krypta-server', 'echo ls > x', 'chmod +x x', 'git add x', 'rm x', 'git commit -m a', 'git restore x', 'git push', server('git pull'));
+  assert.match(run(S, 'ls -l x', server('ls -l x')), /^-rwxr-xr-x[^]*\n-rwxr-xr-x/, 'commit bere právo z git add, restore ho vrátí');
+  run(S, 'echo pwd > x', 'chmod -x x', 'git add x', 'git commit -m b', 'git push');
+  assert.match(run(S, server('git pull && ./x')), /Permission denied/, 'odebrané právo platí i po stažení');
+  assert.match(run(S, 'chmod +x x', 'git add x', 'git diff --cached', 'git commit -m "jen prava"', 'git push', server('git pull && ./x')), /old mode 100644\nnew mode 100755\n[^]*\n\/home\/deploy\/apps\/server\n$/, 'samotná změna práv');
+  assert.match(run(S, 'chmod -x x', 'git add x', 'git restore --staged --worktree x', 'ls -l x'), /^-rwxr-xr-x/);
+  reach(S, 'playbook');
+  assert.match(run(S, 'cd', 'git clone https://git.example.com/krypta/server.git kopie', 'ls -l kopie/x'), /-rwxr-xr-x/, 'cizí hotfix práva ostatních souborů nechá být');
+});
+
+test('stažení nové verze nesebere serveru právo, které si hráč přidal sám', () => {
+  const S = at('m4', 'release');
+  run(S, "ssh vps-01 'chmod +x ~/apps/server/VERSION'", 'cd ~/krypta-server', 'git add .', 'git commit -m a', 'git push');
+  assert.match(run(S, "ssh vps-01 'cd ~/apps/server && git pull && ls -l VERSION'"), /\n-rwxr-xr-x/);
+});
+
+test('git add ignorovanou složku odmítne, ať je v ní souborů kolik chce, a zbytek přidá', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'git restore .', 'mkdir logs');
+  const refused = 'The following paths are ignored by one of your .gitignore files:\nlogs\n1\n';
+  for (const file of ['a', 'b', 'c']) assert.equal(run(S, 'git add logs; echo $?', `touch logs/${file}`), refused, file);
+  assert.equal(run(S, 'touch novy', 'git add logs/a novy; echo $?', 'git status -s'), `${refused}A  novy\n`);
 });
 
 test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku', () => {

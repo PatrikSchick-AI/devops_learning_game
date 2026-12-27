@@ -33,7 +33,11 @@ export function resolve(cwd, path, home = '/', on = null) {
   return `/${out.join('/')}`;
 }
 
-const CLASSES = { digit: /\d/, alpha: /[a-z]/i, alnum: /[a-z\d]/i, upper: /[A-Z]/, lower: /[a-z]/, space: /\s/ };
+/** Pojmenované množiny znaků `[:alpha:]`, i s českými písmeny. */
+export const CLASSES = {
+  alpha: /\p{L}/u, digit: /\d/, alnum: /[\p{L}\d]/u, upper: /\p{Lu}/u, lower: /\p{Ll}/u, space: /[ \t-\r]/, blank: /[ \t]/,
+  punct: /[\p{P}\p{S}]/u, xdigit: /[\da-f]/i, cntrl: /\p{Cc}/u, graph: /[^\s\p{C}]/u, print: /[^\p{C}]/u,
+};
 
 /** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. Znak za zpětným lomítkem nic zvláštního neznamená. */
 function charSet(pattern, at) {

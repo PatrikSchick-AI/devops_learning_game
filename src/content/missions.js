@@ -950,9 +950,9 @@ function kubaHelps(S) {
   for (const name of ['vps-07', 'vps-09']) {
     loosenUnit(S.hosts[name], unitOf(S, name), { note: '# Restart= jsem vypnul, dělalo to divný věci. Kuba\n', boot: name === 'vps-09' });
   }
-  const { files } = remoteHead(S);
+  const { files, x } = remoteHead(S);
   const news = files['CHANGELOG.md'] ?? '';
-  S.remote.commits.push({ hash: 'c0ba112', msg: 'Hotfix 1.2: duplikace zlata (Kuba)', files: { ...appFiles('1.2', news), ...files, VERSION: '1.2\n', 'CHANGELOG.md': news + NEWS_12 } });
+  S.remote.commits.push({ hash: 'c0ba112', msg: 'Hotfix 1.2: duplikace zlata (Kuba)', files: { ...appFiles('1.2', news), ...files, VERSION: '1.2\n', 'CHANGELOG.md': news + NEWS_12 }, ...(x ? { x } : {}) });
 }
 
 /** Umí poslední spuštěný playbook spravit i servery, na které někdo sáhl rukou? Zkouška běží jednou pro každé spuštění. */

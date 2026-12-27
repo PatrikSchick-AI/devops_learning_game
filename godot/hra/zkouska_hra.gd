@@ -21,7 +21,7 @@ func _initialize() -> void:
 	noci = JSON.parse_string(FileAccess.get_file_as_string("res://hra/zkouska_noci.json"))
 	for zkouska: Callable in [_obsah_drzi_pohromade, _zacatek, _prvni_hodina, _zanedbani, _nabidka_akci, _jidlo_a_kafe, _pozvolny_cas,
 			_za_penize_vcas, _za_penize_pozde, _za_pizzu, _odmitnuti, _ignorovany_karel, _klepani_a_prace,
-			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_s_rozbitou_zaplatou, _kdy_vzbudi_vypadek, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
+			_noc_bez_reportu, _noc_s_vypadkem, _noc_bez_vypadku, _noc_s_rozbitou_zaplatou, _kdy_vzbudi_vypadek, _vypadek_nikdy_nepomuze, _noc_po_pulnoci, _noc_podruhe, _vycerpani, _usnuti_u_prace,
 			_terminal, _ulozeni, _poskozeny_stav, _bez_jidla_a_penez, _nahodne_hrani, _panely, _delka_hrani]:
 		var pred := chyby
 		zkouska.call()
@@ -462,6 +462,29 @@ func _kdy_vzbudi_vypadek() -> void:
 	var v := h.spat(noci.rozbita_po_ranu)
 	var spadla: Dictionary = noci.rozbita_po_ranu.events.filter(func(u: Dictionary) -> bool: return not u.ok)[0]
 	_over("výpadek po šesté budí až po šesté (%s)" % v.kroky[1].cas, v.vzbuzen and v.kroky[1].cas.lpad(5, "0") == spadla.time)
+
+
+## Ať jde spát kdykoli a výpadek přijde kdykoli, po klidné noci je na tom vždycky líp.
+func _vypadek_nikdy_nepomuze() -> void:
+	var nejmene := INF
+	var kolik := 0
+	var hodiny := func(m: float) -> String: return "%02d:%02d" % [int(m / 60.0) % 24, int(m) % 60]
+	for usnul: int in range(20 * 60, 30 * 60, 23):
+		for za: int in range(0, 480, 37):
+			for zacatek: Array in [[100.0, 0.0], [60.0, 20.0], [12.0, 90.0], [1.0, 50.0]]:
+				var h := _nova("odmitnout")
+				h.tik(usnul - h.cas)
+				h.usina = false
+				h.energie = zacatek[0]
+				h.stres = zacatek[1]
+				var klid := H.nacti(h.uloz())
+				var v := h.spat({"day": 1, "slept": hodiny.call(usnul) + " až", "events": [{"time": hodiny.call(usnul + za), "ok": false, "outage": true}]})
+				if not v.get("vzbuzen", false) or not klid.spat().ok: continue
+				kolik += 1
+				nejmene = minf(nejmene, klid.energie - h.energie)
+				if h.energie >= klid.energie or h.stres < klid.stres or h.nalada > klid.nalada:
+					_over("usnul %s, výpadek za %d minut, začátek %s: energie %.1f proti klidným %.1f" % [hodiny.call(usnul), za, zacatek, h.energie, klid.energie], false)
+	_over("výpadek vždycky stojí energii (nejméně %.1f, %d nocí)" % [nejmene, kolik], nejmene > 0.0 and kolik > 1000)
 
 
 func _noc_po_pulnoci() -> void:

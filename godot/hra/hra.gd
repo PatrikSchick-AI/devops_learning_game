@@ -492,11 +492,12 @@ func spat(report: Dictionary = {}) -> Dictionary:
 	var strop := 40.0 + 60.0 * kvalita
 	var rano := _rano() if noc else cas + 300.0
 	var spatne := Noc.vypadky(report)
+	var klid := minf(maxf(energie, strop), energie + 10.0 * kvalita * (rano - cas) / 60.0)  # co by dal nerušený spánek
 	var kroky: Array[Dictionary] = [_krok(&"usnout", misto, &"lezi" if odpadl else &"lehni",
 		"Usnul jsi, kde jsi zrovna byl. Záda ti to ráno připomenou." if odpadl else "Spíš při rozsvíceným. Mozek si myslí, že je pořád směna." if sviti else "Hlava na polštáři. Konečně.")]
 	if not spatne.is_empty():
 		# Přerušený spánek nedobije: před výpadkem chybí ta druhá půlka noci, po něm už se spí mizerně.
-		_posun(Noc.vzbuzeni(report, cas) - cas, Jak.SPI, kvalita, minf(strop, 75.0))
+		_posun(Noc.vzbuzeni(report, cas) - cas, Jak.SPI, kvalita, minf(klid, minf(strop, 75.0)))
 		kroky.append(_krok(&"vzbudit", misto, &"vstan_z_postele", "Pepa69: Vole, spíš? Ono to nejede."))
 		kroky.append(_krok(&"zasah", &"pocitac", &"pise", "Jedno oko otevřený, nahazuješ to ručně. Drží to na izolepě, pořádná oprava čeká v terminálu."))
 		_posun(30.0 + 10.0 * mini(spatne.size(), 3), Jak.UCI_SE)
@@ -506,7 +507,7 @@ func spat(report: Dictionary = {}) -> Dictionary:
 		kroky.append(_krok(&"znovu_usnout", &"postel", &"lehni", "Zpátky do postele. Srdce ti ještě běží na produkci."))
 		misto = &"postel"
 		kvalita *= 0.5
-		strop = minf(strop, 62.0)
+		strop = minf(klid - 10.0, minf(strop, 62.0))  # i když spí déle, vyspí se hůř než v klidu
 		rano = maxf(rano, cas + 60.0)
 	_posun(rano - cas, Jak.SPI, kvalita, strop)
 	kav = 0

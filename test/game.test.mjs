@@ -4,7 +4,7 @@ import * as game from '../src/engine/game.js';
 import { MISSIONS } from '../src/content/missions.js';
 import { BRANCHES, SKILLS } from '../src/content/skills.js';
 import { appOf, inventory, newWorld, serves, traffic } from '../src/engine/world.js';
-import { act, finish, output, reach, solve, startOf } from './helpers.mjs';
+import { act, at, finish, output, reach, solve, startOf } from './helpers.mjs';
 
 const starsOf = (S) => Object.fromEntries(MISSIONS.map((m) => [m.id, S.stars[m.id]?.got.filter(Boolean).length ?? 0]));
 
@@ -171,6 +171,14 @@ test('uložený postup se načte beze ztráty, poškozený se odmítne', () => {
   const second = JSON.parse(game.serialize(reach(startOf('m3'), 'second')));
   delete second.hosts['vps-02'];
   assert.equal(game.restore(JSON.stringify(second)), null, 'mise 03 bez druhého serveru');
+  const git = (change) => {
+    const S = JSON.parse(game.serialize(at('m4', 'release')));
+    change(S, S.hosts.notebook.git['/home/dev/krypta-server']);
+    return game.restore(JSON.stringify(S));
+  };
+  assert.ok(git((S, repo) => { delete repo.modes; delete S.remote.commits[0].x; }), 'starší postup pole pro práva nemá');
+  for (const change of [(S) => { S.remote.commits.at(-1).x = null; }, (S) => { S.remote.commits = []; }, (S) => { S.remote.commits[0].files.VERSION = 1; }, (S, repo) => { repo.base = 'jiny'; },
+    (S, repo) => { repo.modes = { VERSION: 1 }; }, (S, repo) => { repo.ahead = [null]; }, (S, repo) => { repo.index = null; }]) assert.equal(git(change), null, String(change));
   for (const name of Object.keys(saved().hosts)) {
     const broken = saved();
     delete broken.hosts[name];

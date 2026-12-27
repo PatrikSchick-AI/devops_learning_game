@@ -6,6 +6,7 @@ import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, s
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
 import { git } from './git.js';
 import { ansible, ansiblePlaybook } from './ansible.js';
+import { PatternError, compile, matches, shots } from './regex.js';
 
 export const LATER = {
   docker: 'Kontejnery', podman: 'Kontejnery', 'docker-compose': 'Kontejnery', kubectl: 'Orchestrace', helm: 'Orchestrace', k9s: 'Orchestrace',
@@ -94,82 +95,6 @@ function existing(ctx, word) {
   const { node, problem } = look(ctx, word);
   if (!node) throw new vfs.FsError(problem);
   return node;
-}
-
-const CLASSES = { digit: '0-9', alpha: 'A-Za-z', alnum: 'A-Za-z0-9', upper: 'A-Z', lower: 'a-z', space: '\\s', blank: ' \\t', xdigit: '0-9A-Fa-f' };
-
-/**
- * Regulární výraz, jak ho čte grep a sed: bez -E jsou + ? | ( ) { } obyčejné znaky a zvláštní až se zpětným lomítkem.
- * Co by JavaScript pochopil jinak a převést to nejde, skončí chybou.
- */
-function regex(text, extended, flags) {
-  const branchEnd = extended ? /^(?:[|)]|$)/ : /^(?:\\[|)]|$)/;
-  let source = '';
-  let groups = 0;
-  let before = 'start'; // co je těsně před: 'start' větve, 'anchor', 'item', který jde opakovat, nebo 'many' po opakování
-  for (let i = 0; i < text.length;) {
-    const escaped = text[i] === '\\';
-    const char = escaped ? text[i + 1] : text[i];
-    const rest = text.slice(i);
-    const active = escaped !== extended && '+?|(){}'.includes(char); // znak, který tu má zvláštní význam
-    const brace = active && char === '{' ? /^\\?\{(?=[\d,])(\d*)(,?)(\d*)\\?\}/.exec(rest) : null;
-    let taken = escaped ? 2 : 1;
-    let now = 'item';
-    if (char === undefined) throw new SyntaxError('zpětné lomítko na konci');
-    if (brace || (active && '+?'.includes(char)) || (char === '*' && !escaped && (extended || !before.startsWith('start')))) {
-      if (before !== 'item') throw new SyntaxError(`není co opakovat: ${char}`);
-      source += brace ? `{${brace[1] || 0}${brace[2]}${brace[3]}}` : char;
-      if (brace) taken = brace[0].length;
-      now = 'many';
-    } else if (active && '|(){'.includes(char)) {
-      if (char === '{' && !extended) throw new SyntaxError('\\{');
-      if (char === '(') groups += 1;
-      source += char === '{' ? '\\{' : char;
-      if ('|('.includes(char)) now = 'start';
-    } else if (escaped) {
-      if (/[^\WwWsSbBnt1-9_]/.test(char) || Number(char) > groups) throw new SyntaxError(`\\${char}`);
-      source += { '<': '\\b(?=\\w)', '>': '\\b(?<=\\w)' }[char] ?? `\\${char}`;
-      if ('<>bB'.includes(char)) now = 'anchor';
-    } else if (char === '[') {
-      const [whole, not, body] = /^\[(\^?)(\]?(?:\[:\w+:\]|[^\]])*)\]/.exec(rest) ?? [];
-      if (!whole) throw new SyntaxError('chybí ]');
-      source += `[${not}${body.replace(/\[:(\w+):\]|\\(?![nt])|[\][]/g, (found, name) => {
-        if (!name) return `\\${found}`;
-        if (!Object.hasOwn(CLASSES, name)) throw new SyntaxError(found);
-        return CLASSES[name];
-      })}]`;
-      taken = whole.length;
-    } else if (char === '^' && (extended || before === 'start')) {
-      source += '^';
-      now = extended ? 'anchor' : 'start^';
-    } else if (char === '$' && (extended || branchEnd.test(rest.slice(1)))) {
-      source += '$';
-      now = 'anchor';
-    } else source += '^$*+?|(){}'.includes(char) ? `\\${char}` : char;
-    before = now;
-    i += taken;
-  }
-  return Object.assign(new RegExp(source, flags), { groups });
-}
-
-/** Všechny shody na řádku, jak je bere grep a sed: na stejném místě tu nejdelší z možností a hned za shodou žádnou prázdnou. */
-function* shots(pattern, line) {
-  const flags = pattern.flags.replace('g', '');
-  const next = new RegExp(pattern.source, `${flags}g`);
-  let end = -1;
-  for (let at = 0; at <= line.length;) {
-    next.lastIndex = at;
-    let found = next.exec(line);
-    if (!found) return;
-    for (let stop = line.length; /[|(]/.test(pattern.source) && stop > found.index + found[0].length; stop -= 1) {
-      const longer = new RegExp(`(?:${pattern.source})(?<=^[^]{${stop}})`, `${flags}y`);
-      longer.lastIndex = found.index;
-      found = longer.exec(line) ?? found;
-    }
-    if (found[0] || found.index !== end) yield found;
-    end = found.index + found[0].length;
-    at = found[0] ? end : end + 1;
-  }
 }
 
 /** Texty ze souborů, nebo ze vstupu roury. */
@@ -498,27 +423,39 @@ function test(ctx, args, name) {
   return 2;
 }
 
-/** Jedno nahrazení `s/staré/nové/g` jako funkce na řádek, nebo null, když mu simulátor nerozumí. */
+/** Jedno nahrazení `s/staré/nové/g` jako funkce na řádek, nebo null, když mu simulátor nerozumí. Oddělovač se do vzoru píše se zpětným lomítkem. */
 function substitution(text, extended) {
-  const match = /^s([/|#,])((?:\\.|(?!\1)[^\\])*)\1((?:\\.|(?!\1)[^\\])*)\1([gI]*)$/s.exec(text ?? '');
+  const match = /^s([/|#,])((?:\\.|(?!\1)[^\\])*)\1((?:\\.|(?!\1)[^\\])*)\1(g?I?|Ig)$/s.exec(text ?? '');
   if (!match) return null;
-  const [, , from, to, flags] = match;
+  const [, mark, from, to, flags] = match;
   if (/\\[a-mo-su-zA-Z]/.test(to.replace(/\\\\/g, ''))) return null; // \U, \L a další převody
-  const pattern = regex(from, extended, flags.includes('I') ? 'i' : '');
-  if ([...to.matchAll(/\\(.)/gs)].some(([, digit]) => Number(digit) > pattern.groups)) throw new SyntaxError('odkaz na skupinu, která ve vzoru není');
+  const pattern = compile(from.replace(/\\(.)/gs, (all, char) => (char === mark ? char : all)), { extended, fold: flags.includes('I'), tabs: true });
+  const missing = [...to.matchAll(/\\(.)/gs)].find(([, digit]) => Number(digit) > pattern.groups);
+  if (missing) throw new PatternError(`skupina ${missing[0]} ve vzoru není`);
   // & a \1 v náhradě znamenají nalezený text, dolar nic zvláštního.
-  const parts = (found) => to.replace(/\\(.)|&/gs, (all, letter) => (letter === undefined ? found[0] : /\d/.test(letter) ? found[letter] ?? '' : letter === 'n' ? '\n' : letter === 't' ? '\t' : letter));
+  const replaced = (shot) => to.replace(/\\(.)|&/gs, (all, char) => (char === undefined ? shot.text : /\d/.test(char) ? shot.group(char) : { n: '\n', t: '\t' }[char] ?? char));
   return (line) => {
     let made = '';
-    let end = 0;
-    for (const found of shots(pattern, line)) {
-      made += line.slice(end, found.index) + parts(found);
-      end = found.index + found[0].length;
+    let last = null;
+    for (const shot of shots(pattern, line)) {
+      made += shot.before + replaced(shot);
+      last = shot;
       if (!flags.includes('g')) break;
     }
-    return made + line.slice(end);
+    return last ? made + last.after() : line;
   };
 }
+
+/** Příkaz, který hledá podle vzoru. Vzor, který simulátor neumí, ohlásí a nic nezmění. */
+const patterned = (name, code, run) => (ctx, args) => {
+  try {
+    return run(ctx, args);
+  } catch (error) {
+    if (!(error instanceof PatternError)) throw error;
+    ctx.err(`${name}: tenhle vzor simulátor nevezme: ${error.message}\n`);
+    return code;
+  }
+};
 
 function sed(ctx, args) {
   const expressions = [];
@@ -535,13 +472,7 @@ function sed(ctx, args) {
     } else files.push(args[i]);
   }
   if (!expressions.length) expressions.push(files.shift());
-  let work;
-  try {
-    work = expressions.map((text) => substitution(text, extended));
-  } catch {
-    ctx.err('sed: -e expression #1: Invalid regular expression\n');
-    return 1;
-  }
+  const work = expressions.map((text) => substitution(text, extended));
   if (expressions.some((text) => /^s([/|#,])\1/.test(text))) {
     ctx.err('sed: -e expression #1, char 0: no previous regular expression\n');
     return 1;
@@ -558,8 +489,9 @@ function sed(ctx, args) {
   }
   return each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
+    const after = change(before);
     if (inPlace) ctx.write(file + inPlace, before);
-    ctx.write(file, change(before));
+    ctx.write(file, after);
   });
 }
 
@@ -703,7 +635,7 @@ export const COMMANDS = {
   tail: { help: 'konec souboru, u logů to nejčerstvější; -n 20', run: slice('tail') },
   grep: {
     help: 'vybere řádky s hledaným textem; -i bez ohledu na velikost, -r ve složce, -v opak',
-    run: (ctx, args) => {
+    run: patterned('grep', 2, (ctx, args) => {
       const asked = reading(ctx, 'grep', args, 'EFGivnclqrRowxhHs', 'eABCm', { '--ignore-case': 'i', '--invert-match': 'v', '--recursive': 'r', '--count': 'c', '--line-number': 'n', '--quiet': 'q', '--extended-regexp': 'E', '--fixed-strings': 'F', '--only-matching': 'o', '--word-regexp': 'w' });
       if (!asked) return 2;
       const { flags, values, words } = asked;
@@ -712,20 +644,23 @@ export const COMMANDS = {
         ctx.err(`grep: ${values[sizes[0]] ?? ''}: invalid ${sizes[0] === 'm' ? 'max count' : 'context length argument'}\n`);
         return 2;
       }
+      if (['E', 'F', 'G'].filter((flag) => flags.has(flag)).length > 1) {
+        ctx.err('grep: conflicting matchers specified\n');
+        return 2;
+      }
+      const isPattern = (arg = '') => /^-[^-]*e/.test(arg);
+      if (args.filter((arg, i) => isPattern(arg) && !(isPattern(args[i - 1]) && args[i - 1].endsWith('e'))).length > 1) {
+        ctx.err("simulátor: grep bere jen jedno -e, víc možností napiš grep -E 'jedna|druhá'\n");
+        return 2;
+      }
       const text = values.e ?? words.shift();
       if (text === undefined) {
         ctx.err('usage: grep text soubor\n');
         return 2;
       }
-      let pattern;
-      try {
-        pattern = regex(flags.has('F') ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text, flags.has('E') || flags.has('F'), flags.has('i') ? 'i' : '');
-        if (flags.has('w')) pattern = new RegExp(`(?<!\\w)(?:${pattern.source})(?!\\w)`, pattern.flags);
-        if (flags.has('x')) pattern = new RegExp(`^(?:${pattern.source})$`, pattern.flags);
-      } catch {
-        ctx.err('grep: Invalid regular expression\n');
-        return 2;
-      }
+      const pattern = compile(text, { extended: flags.has('E'), fold: flags.has('i'), plain: flags.has('F') });
+      const whole = flags.has('x') ? 'x' : flags.has('w') ? 'w' : '';
+      const fits = (line) => (whole ? !shots(pattern, line, whole).next().done : matches(pattern, line));
       const files = flags.has('r') || flags.has('R')
         ? (words.length ? words : ['.']).flatMap((w) => {
           if (!look(ctx, w).node) return [w]; // chybu vypíše čtení
@@ -738,14 +673,14 @@ export const COMMANDS = {
       for (const { name, text: content } of read.list) {
         const all = linesOf(content);
         const hits = [];
-        for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if ((all[i].search(pattern) >= 0) !== flags.has('v')) hits.push(i);
+        for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if (fits(all[i]) !== flags.has('v')) hits.push(i);
         found += hits.length;
         const label = (read.list.length > 1 && !flags.has('h')) || (flags.has('H') && name) ? name : null;
         const row = (i, text_, mark = ':') => `${label === null ? '' : label + mark}${flags.has('n') ? `${i + 1}${mark}` : ''}${text_}\n`;
         if (flags.has('q')) continue;
         if (flags.has('l')) ctx.out(hits.length ? `${name}\n` : '');
         else if (flags.has('c')) ctx.out(`${label === null ? '' : `${label}:`}${hits.length}\n`);
-        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => [...shots(pattern, all[i])].filter(([part]) => part).map(([part]) => row(i, part))).join(''));
+        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => [...shots(pattern, all[i], whole)].filter((shot) => shot.text).map((shot) => row(i, shot.text))).join(''));
         else {
           let shown = -1;
           for (const [order, i] of hits.entries()) {
@@ -759,7 +694,7 @@ export const COMMANDS = {
         }
       }
       return found ? 0 : 1;
-    },
+    }),
   },
   wc: {
     help: 'spočítá řádky (-l), slova a znaky',
@@ -797,7 +732,7 @@ export const COMMANDS = {
       return read.code;
     },
   },
-  sed: { help: "nahradí text: sed -i 's/staré/nové/' soubor", run: sed },
+  sed: { help: "nahradí text: sed -i 's/staré/nové/' soubor", run: patterned('sed', 1, sed) },
   echo: {
     help: 'vypíše text; s > soubor ho zapíše',
     run: (ctx, args) => {

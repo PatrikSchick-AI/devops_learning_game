@@ -1,5 +1,6 @@
 // Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff, restore a reset --hard.
-// host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání } }; historii drží S.remote.
+// host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání }, modes: { soubor: jde spustit? } }; historii drží S.remote.
+// Samotná změna práv se projeví až po git add, git status ji předem neukáže.
 import * as vfs from './fs.js';
 import { derive, noEntry } from './shell.js';
 import { REPO_URL, appOf, diskFull } from './world.js';
@@ -60,9 +61,11 @@ function commitOn(S, before, msg, files, x = before.x) {
 /** Jde soubor podle commitu spustit? Program hry vždycky, u ostatních si to commit pamatuje. */
 const isGame = (path) => vfs.base(path) === 'krypta-server';
 const executable = ({ x = [] }, name) => isGame(name) || x.includes(name);
+/** Totéž pro příští commit: rozhoduje, jaké právo měl soubor při git add. */
+const willRun = (S, repo, name) => isGame(name) || (get(repo.modes ?? {}, name) ?? executable(headOf(S, repo), name));
 
 /** Git píše pod právy toho, kdo ho pustil. Chybějící podsložky si založí. */
-function place(fs, path, content, user, exec = isGame(path) || Boolean(fs[path]?.m & 0o100)) {
+function place(fs, path, content, user, exec) {
   const bin = isGame(path) ? { bin: 'krypta' } : {};
   if (!fs[vfs.parent(path)]) vfs.mkdir(fs, vfs.parent(path), user, true);
   if (fs[path]) Object.assign(fs[path], { c: content, o: user, m: exec ? 0o755 : 0o644 }, bin);
@@ -109,11 +112,12 @@ const fitsPath = ([first, ...rest], path) => (first === undefined ? !path.length
   : first === '**' ? (rest.length ? path.some((_, i) => fitsPath(rest, path.slice(i))) : path.length > 0)
     : path.length > 0 && vfs.matches(first, path[0]) && fitsPath(rest, path.slice(1)));
 
-/** Pravidla z .gitignore. Poslední, které sedí, vyhrává a `!` soubor vrátí, ale ne z ignorované složky. Lomítko jinde než na konci váže pravidlo ke kořeni. */
-function ignores(rules, name) {
+/** Pravidla z .gitignore. Poslední, které sedí, vyhrává a `!` soubor vrátí, ale ne z ignorované složky. Lomítko jinde než na konci váže pravidlo ke kořeni.
+ * Vrací, co z cesty se ignoruje jako první, nebo null. */
+function ignoredBy(rules, name, isFolder = false) {
   const real = name.split('/');
-  return real.some((part, i) => {
-    const folder = i < real.length - 1;
+  const at = real.findIndex((part, i) => {
+    const folder = isFolder || i < real.length - 1;
     const rule = rules.findLast((line) => {
       const text = line.replace(/^!/, '').replace(/\/$/, '');
       if (line.endsWith('/') && !folder) return false;
@@ -121,6 +125,7 @@ function ignores(rules, name) {
     });
     return Boolean(rule) && !rule.startsWith('!');
   });
+  return at < 0 ? null : real.slice(0, at + 1).join('/');
 }
 
 /** Rozdíl pracovní složky a připravených změn proti poslednímu commitu, jak ho vidí `user`. V `locked` je, co nesmí číst. */
@@ -129,7 +134,8 @@ export function changes(S, host, path, user = 'root') {
   const committed = headOf(S, repo).files;
   const next = nextFiles(S, repo);
   const rules = (host.fs[`${path}/.gitignore`]?.c ?? '').split('\n').map((rule) => rule.trimEnd()).filter((rule) => rule && !rule.startsWith('#'));
-  const ignored = (name) => ignores(rules, name);
+  const ignored = (name, isFolder) => ignoredBy(rules, name, isFolder);
+  const last = headOf(S, repo);
   const disk = {};
   const { found, denied } = vfs.walk(host.fs, path, user);
   const visible = new Set(found);
@@ -142,11 +148,11 @@ export function changes(S, host, path, user = 'root') {
     if (!visible.has(key) || !vfs.can(host.fs[key], user, 4)) locked.push(name);
   }
   return {
-    staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name)),
+    staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name) || (Object.hasOwn(next, name) && willRun(S, repo, name) !== executable(last, name))),
     modified: Object.keys(next).filter((name) => get(disk, name) !== next[name]),
     untracked: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && !ignored(name)),
     ignored: Object.keys(disk).filter((name) => !Object.hasOwn(next, name) && ignored(name)),
-    committed, next, disk, locked, closed: denied.map((folder) => folder.slice(path.length + 1)),
+    committed, next, disk, locked, ignoredBy: ignored, closed: denied.map((folder) => folder.slice(path.length + 1)),
   };
 }
 
@@ -205,7 +211,8 @@ export function pullRepo(S, host, path, user) {
   if (diskFull(host)) return refuse('fatal: write error: No space left on device\n');
   const local = changes(S, host, path);
   const before = local.committed;
-  const touched = Object.keys({ ...before, ...target.files }).filter((name) => get(before, name) !== get(target.files, name));
+  const last = headOf(S, repo);
+  const touched = Object.keys({ ...before, ...target.files }).filter((name) => get(before, name) !== get(target.files, name) || executable(last, name) !== executable(target, name));
   const edited = touched.filter((name) => local.modified.includes(name) || local.staged.includes(name));
   if (edited.length) return refuse(`error: Your local changes to the following files would be overwritten by merge:\n${names(edited)}Please commit your changes or stash them before you merge.\nAborting\n`);
   const untracked = touched.filter((name) => get(before, name) === undefined && inTheWay(host, path, name));
@@ -216,7 +223,8 @@ export function pullRepo(S, host, path, user) {
   for (const name of touched) {
     const content = get(target.files, name);
     if (content === undefined) delete host.fs[`${path}/${name}`];
-    else place(host.fs, `${path}/${name}`, content, user, executable(target, name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
+    // Právo, které si hráč na serveru přidal sám, stažení nesebere. To z předchozího commitu platí, jen dokud ho má i nový.
+    else place(host.fs, `${path}/${name}`, content, user, executable(target, name) || (!executable(last, name) && Boolean(host.fs[`${path}/${name}`]?.m & 0o100)));
   }
   repo.base = target.hash;
   return { ok: true, changed: true, text: `Updating ${from}..${target.hash}\nFast-forward\n${touched.map((n) => ` ${n.padEnd(14)} | ${diffStat(get(before, n), get(target.files, n))}\n`).join('')} ${touched.length} files changed\n` };
@@ -281,6 +289,13 @@ const refuse = (ctx, why) => {
   return 1;
 };
 
+/** Řádky o změně práv, když se příštím commitem mění. */
+function modeDiff(S, repo, name) {
+  const last = headOf(S, repo);
+  const [old, now] = [executable(last, name), willRun(S, repo, name)].map((runs) => (runs ? '100755' : '100644'));
+  return old === now || !Object.hasOwn(last.files, name) ? '' : `old mode ${old}\nnew mode ${now}\n`;
+}
+
 const VERBS = {
   status(ctx, { repo, state }, { flags }) {
     const { committed, next, disk } = state;
@@ -307,13 +322,13 @@ const VERBS = {
   'rev-parse': (ctx, { repo }) => void ctx.out(`${headOf(ctx.S, repo).hash}\n`),
   remote: (ctx, _, { flags, words }) => (words.length ? refuse(ctx, 'git remote adresu jen vypíše: git remote -v') : void ctx.out(flags.has('-v') ? `origin\t${REPO_URL} (fetch)\norigin\t${REPO_URL} (push)\n` : 'origin\n')),
   /** Bez voleb ukáže, co ještě není připravené, s --cached přesně to, co uloží příští commit, a s HEAD obojí. */
-  diff(ctx, { path, state }, { flags, words }) {
+  diff(ctx, { path, repo, state }, { flags, words }) {
     const cached = flags.has('--staged') || flags.has('--cached');
     const head = words[0] === 'HEAD';
     const old = cached || head ? state.committed : state.next;
     const now = cached ? state.next : state.disk;
     const known = Object.keys({ ...state.committed, ...state.next, ...state.disk });
-    let names = known.filter((name) => get(old, name) !== get(now, name) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
+    let names = known.filter((name) => (get(old, name) !== get(now, name) || (cached && state.staged.includes(name))) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
     const wanted = [];
     for (const word of words.slice(head ? 1 : 0)) {
       const inside = select(ctx, path, word, known);
@@ -326,7 +341,7 @@ const VERBS = {
     }
     if (wanted.length) names = names.filter((name) => wanted.includes(name));
     if (!cached && refuseLocked(ctx, state, names)) return 128;
-    for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
+    for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${cached ? modeDiff(ctx.S, repo, name) : ''}${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
     return 0;
   },
   add(ctx, { path, repo, state }, { flags, words }) {
@@ -337,24 +352,30 @@ const VERBS = {
       ctx.err('Nothing specified, nothing added.\n');
       return 0;
     }
+    const named = words.length ? [] : Object.keys(state.next);
     const wanted = new Set(words.length ? [] : pool);
+    const skipped = [];
     for (const word of words) {
-      const names = Object.keys({ ...state.next, ...state.disk });
-      const inside = select(ctx, path, word, names);
+      const inside = select(ctx, path, word, Object.keys({ ...state.next, ...state.disk }));
       if (!inside) return 128;
-      if (inside.length === 1 && state.ignored.includes(inside[0])) {
-        ctx.err(`The following paths are ignored by one of your .gitignore files:\n${inside[0]}\n`);
-        return 1;
+      const full = ctx.path(word);
+      const isFolder = ctx.fs[full]?.t === 'd';
+      const ignored = full !== path && state.ignoredBy(full.slice(path.length + 1), isFolder);
+      if (ctx.fs[full] && ignored && !inside.some((name) => Object.hasOwn(state.next, name))) {
+        skipped.push(ignored);
+        continue;
       }
-      if (!inside.length && !(word && ctx.fs[ctx.path(word)]?.t === 'd')) { // prázdná složka není chyba
+      if (!inside.length && !isFolder) { // prázdná složka není chyba
         ctx.err(`fatal: pathspec '${word}' did not match any files\n`);
         return 128;
       }
+      named.push(...inside);
       for (const name of inside) if (pool.includes(name)) wanted.add(name);
     }
     if (refuseLocked(ctx, state, [...wanted])) return 128;
-    for (const name of wanted) repo.index[name] = get(state.disk, name) ?? null;
-    return 0;
+    stage(ctx, path, repo, state, [...wanted], named);
+    if (skipped.length) ctx.err(`The following paths are ignored by one of your .gitignore files:\n${[...new Set(skipped)].join('\n')}\n`);
+    return skipped.length ? 1 : 0;
   },
   commit(ctx, { path, repo, state }, { flags, values, words }) {
     const { S, H: host } = ctx;
@@ -369,7 +390,7 @@ const VERBS = {
     }
     if (flags.has('-a') || flags.has('--all')) {
       if (refuseLocked(ctx, state, state.modified)) return 128;
-      for (const name of state.modified) repo.index[name] = get(state.disk, name) ?? null;
+      stage(ctx, path, repo, state, state.modified, Object.keys(state.next));
     }
     const { staged, next } = changes(S, host, path);
     if (!staged.length) {
@@ -377,10 +398,9 @@ const VERBS = {
       return 1;
     }
     const last = headOf(S, repo);
-    const x = Object.keys(next).filter((name) => (Object.hasOwn(repo.index, name) && host.fs[`${path}/${name}`] ? host.fs[`${path}/${name}`].m & 0o100 : executable(last, name)));
-    const made = commitOn(S, last, message, next, x);
+    const made = commitOn(S, last, message, next, Object.keys(next).filter((name) => !isGame(name) && willRun(S, repo, name)));
     repo.ahead.push(made);
-    repo.index = {};
+    Object.assign(repo, { index: {}, modes: {} });
     ctx.out(`[main ${made.hash}] ${message}\n ${staged.length} file(s) changed\n`);
     return 0;
   },
@@ -424,7 +444,7 @@ const VERBS = {
       ctx.err(`error: unable to unlink old '${blocked}': Permission denied\nfatal: Could not reset index file to revision '${to}'.\n`);
       return 1;
     }
-    Object.assign(repo, { ahead, index: {} });
+    Object.assign(repo, { ahead, index: {}, modes: {} });
     for (const name of extra) delete ctx.fs[`${path}/${name}`];
     for (const name of changed) place(ctx.fs, `${path}/${name}`, files[name], ctx.user, executable(target, name));
     ctx.out(`HEAD is now at ${hash} ${msg}\n`);
@@ -439,6 +459,8 @@ const VERBS = {
     const index = flags.has('-S') || flags.has('--staged');
     const disk = !index || flags.has('-W') || flags.has('--worktree');
     const source = index ? state.committed : state.next;
+    const last = headOf(ctx.S, repo);
+    const runs = Object.fromEntries(Object.keys(source).map((name) => [name, index ? executable(last, name) : willRun(ctx.S, repo, name)]));
     // Napřed všechna jména, teprve pak první změna: kvůli překlepu v druhém jméně se nesmí vrátit soubor z prvního.
     const wanted = [];
     for (const word of words) {
@@ -451,7 +473,10 @@ const VERBS = {
       wanted.push(names);
     }
     for (const names of wanted) {
-      if (index) for (const name of names) delete repo.index[name];
+      if (index) for (const name of names) {
+        delete repo.index[name];
+        delete repo.modes?.[name];
+      }
       if (!disk) continue;
       for (const name of names.filter((n) => get(source, n) !== undefined)) {
         if (!writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user)) {
@@ -462,12 +487,23 @@ const VERBS = {
           ctx.err(`error: unable to create file ${name}: Is a directory\n`);
           return 1;
         }
-        place(ctx.fs, `${path}/${name}`, source[name], ctx.user);
+        place(ctx.fs, `${path}/${name}`, source[name], ctx.user, runs[name]);
       }
     }
     return 0;
   },
 };
+
+/** Připraví pro commit obsah souborů `wanted` a u sledovaných z `named` i to, jestli jdou spustit. */
+function stage(ctx, path, repo, state, wanted, named) {
+  for (const name of wanted) repo.index[name] = get(state.disk, name) ?? null;
+  repo.modes ??= {};
+  for (const name of new Set([...wanted, ...named])) {
+    const node = ctx.fs[`${path}/${name}`];
+    if (node?.t === 'f' && (Object.hasOwn(state.next, name) || wanted.includes(name))) repo.modes[name] = Boolean(node.m & 0o100);
+    else delete repo.modes[name];
+  }
+}
 
 /** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. */
 function refuseLocked(ctx, state, names) {

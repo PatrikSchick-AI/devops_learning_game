@@ -392,6 +392,14 @@ const kind = (value) => (Array.isArray(value) ? 'array' : typeof value);
 const sameShape = (model, saved) => kind(saved) === 'object' && saved !== null
   && Object.entries(model).every(([key, value]) => kind(saved[key]) === kind(value) && (saved[key] !== null || value === null));
 
+const isTable = (value, fits) => kind(value) === 'object' && value !== null && Object.values(value).every(fits);
+const isText = (value) => typeof value === 'string';
+const isCommit = (commit) => isTable(commit, () => true) && isText(commit.hash) && isText(commit.msg) && isTable(commit.files, isText) && (commit.x === undefined || (Array.isArray(commit.x) && commit.x.every(isText)));
+/** Historie Gitu: commity mají obsah, složky na ně navazují. Pole, která starší verze neukládala, smí chybět. */
+const soundGit = ({ hosts, remote }) => remote.commits.length > 0 && remote.commits.every(isCommit) && Object.values(hosts).every((host) => isTable(host.git, (repo) => isTable(repo, () => true)
+  && remote.commits.some(({ hash }) => hash === repo.base) && Array.isArray(repo.ahead) && repo.ahead.every(isCommit)
+  && isTable(repo.index, (content) => content === null || isText(content)) && (repo.modes === undefined || isTable(repo.modes, (runs) => typeof runs === 'boolean'))));
+
 /** Servery přibývají po řadě a žádný nemizí. Druhý přijde s výběrem v misi 03 a s ním balancer, po startu mise 04 jich je deset. */
 function allServers({ hosts, mission, stage, steps }) {
   const ten = mission === 'boss' || stage === 'free' || (mission === 'm4' && stage !== 'intro');
@@ -410,6 +418,7 @@ export function restore(text) {
     const model = newWorld();
     if (S?.v !== SAVE_VERSION || !sameShape(model, S) || !S.shell.length) return null;
     if (!allServers(S) || !Object.entries(S.hosts).every(([name, host]) => sameShape(model.hosts[name] ?? model.hosts['vps-01'], host))) return null;
+    if (!soundGit(S)) return null;
     if (!S.term.every(({ k, s }) => typeof k === 'string' && typeof s === 'string')) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host])) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;

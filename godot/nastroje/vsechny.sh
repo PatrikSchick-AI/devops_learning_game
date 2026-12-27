@@ -12,6 +12,8 @@ for z in hra/zkouska_hra pohyb/zkouska_pohybu most/zkouska_most postavy/zkouska_
 	if ven=$(timeout 300 godot --headless --path "$p" -s "res://$z.gd" 2>&1 </dev/null) && ! grep -q "SCRIPT ERROR" <<<"$ven"; then vysledek "$z" OK
 	else vysledek "$z" CHYBA; tail -15 <<<"$ven"; spatne=1; fi
 done
+if ven=$("$p/nastroje/zkouska_pojistky.sh" 2>&1); then vysledek nastroje/zkouska_pojistky OK
+else vysledek nastroje/zkouska_pojistky CHYBA; grep CHYBA <<<"$ven"; spatne=1; fi
 for z in zkouska_hry zkouska_dalsi_den zkouska_ovladani; do
 	if ven=$("$p/nastroje/zkus.sh" "$z" ${1:+"$1/$z"} 2>&1); then vysledek "nastroje/$z" OK
 	else vysledek "nastroje/$z" CHYBA; grep -v "HRA OK" <<<"$ven"; spatne=1; fi

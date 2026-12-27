@@ -12,13 +12,13 @@ const slozka = mkdtempSync(join(tmpdir(), 'spusteni-'));
 after(() => rmSync(slozka, { recursive: true }));
 let kolik = 0;
 
-/** Pustí skript s podstrčeným Godotem a gamescopem. Vrátí návratový kód, výpis a s jakou složkou dat se Godot spustil. */
+/** Pustí skript s podstrčeným Godotem a gamescopem. Vrátí návratový kód, výpis a s jakou domovskou složkou a složkou dat se Godot spustil. */
 function pust(skript, { godot, promenne = {}, args = [] }) {
   const kde = join(slozka, `${kolik += 1}`);
   mkdirSync(kde);
   const zaznam = join(kde, 'zaznam');
   for (const jmeno of ['godot', 'gamescope']) {
-    writeFileSync(join(kde, jmeno), `#!/usr/bin/env bash\necho "$XDG_DATA_HOME" >>'${zaznam}'\n${godot}\n`);
+    writeFileSync(join(kde, jmeno), `#!/usr/bin/env bash\necho "$HOME|$XDG_DATA_HOME" >>'${zaznam}'\n${godot}\n`);
     chmodSync(join(kde, jmeno), 0o755);
   }
   const { status, stdout, stderr } = spawnSync('bash', [join(nastroje, skript), ...args], { env: { ...process.env, PATH: `${kde}:${process.env.PATH}`, ...promenne }, encoding: 'utf8' });
@@ -31,10 +31,15 @@ test('bez vlastní složky na data se žádná zkouška nespustí', () => {
   assert.deepEqual(data, []);
 });
 
-test('všechny zkoušky dostanou vlastní složku na data', () => {
-  const { data } = pust('vsechny.sh', { godot: 'exit 1' });
-  assert.ok(data.length >= 11, `${data.length} spuštění`);
-  assert.ok(data.every((kam) => kam.startsWith('/') && !kam.includes('.local/share')), data.join(' '));
+test('žádná zkouška se nespustí nad postupem hráče', () => {
+  const domov = join(slozka, 'domov');
+  mkdirSync(domov);
+  const { data } = pust('vsechny.sh', { godot: 'exit 1', promenne: { HOME: domov } });
+  assert.ok(data.length > 11, `${data.length} spuštění`);
+  for (const radek of data) {
+    const [doma, kam] = radek.split('|');
+    assert.ok(doma !== domov || (kam && !kam.startsWith(domov)), radek);
+  }
 });
 
 test('zkouška projde, jen když proces skončí dobře a hra nehlásí chybu', () => {

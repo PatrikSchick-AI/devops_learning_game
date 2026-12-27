@@ -206,7 +206,8 @@ export function parse(text) {
     expect('then');
     const yes = list('else', 'elif', 'fi');
     let no = null;
-    if (wordText(peek()) === 'elif') return { type: 'if', test, yes, no: [{ node: { commands: [condition()], negate: false }, op: ';' }] };
+    // Přesměrování za `fi` patří celému bloku, vnořená podmínka za elif žádné vlastní nemá.
+    if (wordText(peek()) === 'elif') return { type: 'if', test, yes, no: [{ node: { commands: [{ ...condition(), redirects: [] }], negate: false }, op: ';' }] };
     if (wordText(peek()) === 'else') {
       at += 1;
       no = list('fi');

@@ -1,7 +1,7 @@
 // Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff a restore.
 // host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání } }; historii drží S.remote.
 import * as vfs from './fs.js';
-import { derive } from './shell.js';
+import { derive, noEntry } from './shell.js';
 import { REPO_URL, appOf, diskFull } from './world.js';
 
 export const remoteHead = (S) => S.remote.commits.at(-1);
@@ -14,6 +14,15 @@ export function runsLatest(S, host) {
   return app?.ver === remoteVersion(S) && Object.entries(remoteHead(S).files)
     .every(([name, content]) => content === first.files[name] || content === vfs.textAt(host.fs, `${app.cwd}/${name}`));
 }
+
+/** Je verze `a` novější než `b`? Porovnávají se čísla, takže 1.10 je víc než 1.9. Text bez čísel verze není. */
+export function newer(a, b) {
+  const [x, y] = [a, b].map((text) => (text.match(/\d+/g) ?? []).map(Number));
+  const at = x.findIndex((number, i) => number !== (y[i] ?? 0));
+  return at >= 0 && x[at] > (y[at] ?? 0);
+}
+/** Je ve společném repozitáři aktualizace? Vrátit ho na první nebo ještě starší verzi aktualizace není. */
+export const updated = (S) => newer(remoteVersion(S), S.remote.commits[0].files.VERSION);
 
 const nextVersion = (text) => {
   const [, major, minor, patch = 0] = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(text) ?? [];
@@ -82,6 +91,13 @@ export function dubious(host, path, user) {
   const owner = host.fs[`${path}/.git`]?.o;
   if (owner === user || (user === 'root' && owner === host.user)) return null;
   return `fatal: detected dubious ownership in repository at '${path}' (složka patří uživateli ${owner})\n`;
+}
+
+/** Proč se uživatel nedostane do složky .git, nebo null. Všechno kromě prohlížení do ní i zapisuje. */
+export function sealed(ctx, path, writes) {
+  const folder = `${path}/.git`;
+  const problem = noEntry(ctx, folder) ?? (writes && !vfs.can(ctx.fs[folder], ctx.user, 2) ? 'Permission denied' : null);
+  return problem && `cannot open '${folder}': ${problem}`;
 }
 
 /** Rozdíl pracovní složky a připravených změn proti poslednímu commitu, jak ho vidí `user`. V `locked` je, co nesmí číst. */
@@ -407,7 +423,7 @@ function select(ctx, path, word, names) {
     return null;
   }
   const name = full.slice(path.length + 1);
-  return names.filter((n) => n === name || n.startsWith(`${name}/`));
+  return names.filter((n) => (n === name && !word.endsWith('/')) || n.startsWith(`${name}/`));
 }
 
 /** `git push origin main`: jiné úložiště ani větev tahle hra nemá. */
@@ -422,12 +438,12 @@ export function git(outer, argv) {
   let ctx = outer;
   while (args[0] === '-C' || args[0] === '-c') {
     if (args[0] === '-C') {
-      const cwd = ctx.path(args[1] ?? '.');
-      if (ctx.fs[cwd]?.t !== 'd') {
-        ctx.err(`fatal: cannot change to '${args[1] ?? ''}': No such file or directory\n`);
+      const problem = noEntry(ctx, args[1] ?? '.');
+      if (problem) {
+        ctx.err(`fatal: cannot change to '${args[1] ?? ''}': ${problem}\n`);
         return 128;
       }
-      ctx = derive(ctx, { cwd }); // i cesty k souborům platí odsud
+      ctx = derive(ctx, { cwd: ctx.path(args[1] ?? '.') }); // i cesty k souborům platí odsud
     }
     args = args.slice(2);
   }
@@ -457,6 +473,12 @@ export function git(outer, argv) {
   if (!Object.hasOwn(VERBS, verb)) {
     ctx.err(`git: '${verb}' is not a git command. See 'git --help'.\n`);
     return 1;
+  }
+  // Do složky, ve které hráč stojí, už nemusí smět: někdo ji mezitím mohl zavřít.
+  const shut = sealed(ctx, path, !['status', 'log', 'diff'].includes(verb));
+  if (shut) {
+    ctx.err(`fatal: ${shut}\n`);
+    return 128;
   }
   const foreign = dubious(host, path, ctx.user);
   if (foreign) {

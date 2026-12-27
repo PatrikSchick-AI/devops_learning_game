@@ -1,10 +1,10 @@
 // Ansible: inventář v INI, příkaz `ansible` a playbooky. YAML čte skutečný parser js-yaml.
 import yaml from '../../vendor/js-yaml.mjs';
 import * as vfs from './fs.js';
-import { derive, makeContext, runText } from './shell.js';
+import { derive, look, makeContext, noEntry, runText } from './shell.js';
 import { hostByAddress, rehearsal } from './world.js';
 import { acceptsNew, sshConfig, trust } from './net.js';
-import { changes, dubious, git, pullRepo } from './git.js';
+import { changes, dubious, git, pullRepo, sealed } from './git.js';
 import { erase, systemctl } from './services.js';
 
 class AnsibleError extends Error {}
@@ -125,7 +125,7 @@ function fileOwner(value, now, { host, user }) {
 
 function runContext(task) {
   const made = { out: '', err: '' };
-  const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, stdin: '', emit: (kind, text) => { made[kind] += text; } });
+  const ctx = makeContext(task.S, { host: task.host.name, user: task.user, budget: task.budget, stdin: '', muted: task.muted, emit: (kind, text) => { made[kind] += text; } });
   return { ctx, made };
 }
 const onServer = (path) => vfs.resolve('/home/deploy', path, '/home/deploy');
@@ -202,9 +202,11 @@ const command = (shell) => (task, args) => {
   if (!shell && /[|&;<>]/.test(text)) return { failed: `modul command nejde přes shell, takže roury a && nezná. Použij modul shell: ${text}` };
   if (task.check) return { skipped: true };
   const { ctx, made } = runContext(task);
+  const shut = args.chdir && noEntry(ctx, args.chdir);
+  if (shut) return { failed: `Unable to change directory before execution: ${args.chdir}: ${shut}` };
   if (args.chdir) ctx.cwd = ctx.path(args.chdir);
-  if (args.creates && ctx.fs[ctx.path(args.creates)]) return { changed: false };
-  if (args.removes && !ctx.fs[ctx.path(args.removes)]) return { changed: false };
+  if (args.creates && look(ctx, args.creates).node) return { changed: false };
+  if (args.removes && !look(ctx, args.removes).node) return { changed: false };
   const code = runText(ctx, text);
   if (code) return { failed: `non-zero return code (${code}): ${(made.err || made.out).trim()}` };
   return { changed: true, out: made.out };
@@ -215,7 +217,7 @@ function fileState(task, args) {
   if (!target) return { failed: 'missing required arguments: path' };
   const { host, user } = task;
   const path = onServer(target);
-  const node = vfs.at(host.fs, path, user);
+  const node = vfs.named(host.fs, path, target, user);
   const state = args.state ?? 'file';
   if (!['absent', 'directory', 'file', 'touch'].includes(state)) return { failed: `value of state must be one of: absent, directory, file, touch, got: ${state} (víc simulátor neumí)` };
   if (state === 'absent') {
@@ -227,7 +229,7 @@ function fileState(task, args) {
   if (!node && state === 'file') return { failed: `file (${path}) is absent, cannot continue` };
   if (node && (state === 'directory') !== (node.t === 'd') && state !== 'touch') return { failed: `${path} already exists as a ${node.t === 'd' ? 'directory' : 'file'}` };
   if (!node && state === 'directory') vfs.mkdir(host.fs, path, user, true);
-  if (!node && state === 'touch') vfs.write(host.fs, path, '', user);
+  if (!node && state === 'touch') vfs.write(host.fs, vfs.writable(host.fs, path, target, user), '', user);
   let changed = !node || state === 'touch';
   for (const key of yes(args.recurse) ? vfs.subtree(host.fs, path) : [path]) {
     const item = host.fs[key];
@@ -252,6 +254,8 @@ function checkout(task, args) {
   }
   const foreign = dubious(host, dest, user);
   if (foreign) return { failed: `${foreign.trim()}, úloze dej become: ${host.fs[`${dest}/.git`]?.o === 'root'}` };
+  const shut = sealed(ctx, dest, true);
+  if (shut) return { failed: shut };
   const local = changes(S, host, dest);
   const edited = [...new Set([...local.modified, ...local.staged])];
   if (edited.length && !yes(args.force)) return { failed: `Local modifications exist in the destination: ${dest} (force=no).` };
@@ -304,7 +308,7 @@ function callModule(name, task, given) {
     }
     return run(task, args);
   } catch (error) {
-    if (error instanceof vfs.FsError) return { failed: `${error.message} (chybí become: true?)` };
+    if (error instanceof vfs.FsError) return { failed: `${error.message}${error.message === 'Permission denied' ? ' (chybí become: true?)' : ''}` };
     if (error instanceof AnsibleError) return { failed: error.message };
     throw error;
   }
@@ -462,7 +466,7 @@ function playRun(S, plays, inventory, { out, folder, limit, check, become, login
           try {
             const args = render({ ...moduleArgs(name, task[key]), ...task.args });
             if (!['root', link.host.user].includes(user)) throw new AnsibleError(`become_user: uživatel ${user} na serveru není`);
-            result = callModule(name, { S, host: link.host, user, folder, render, check, budget }, args);
+            result = callModule(name, { S, host: link.host, user, folder, render, check, budget, muted: true }, args); // výstup příkazů playbook neukazuje
           } catch (error) {
             if (!(error instanceof AnsibleError)) throw error;
             result = { failed: error.message };
@@ -564,9 +568,9 @@ function guarded(ctx, work) {
   }
 }
 
-/** Podoba serverů mimo logy. Když je před během a po něm stejná, playbook opravdu nic nezměnil, ať o sobě hlásí cokoliv. */
-const shapeOf = (S) => JSON.stringify(Object.values(S.hosts).filter(({ role }) => role).map(({ fs, procs, units, nginx }) => [
-  Object.entries(fs).filter(([path]) => !path.includes('/logs/')), procs.map(({ pid }) => pid), Object.entries(units).map(([name, { active, enabled }]) => [name, active, enabled]), nginx,
+/** Podoba serverů. Když je před během a po něm stejná, playbook opravdu nic nezměnil, ať o sobě hlásí cokoliv. Hra sama během příkazu do logu nepíše. */
+const shapeOf = (S) => JSON.stringify(Object.values(S.hosts).filter(({ role }) => role).map(({ fs, git: repos, procs, units, nginx }) => [
+  fs, repos, procs.map(({ pid }) => pid), Object.entries(units).map(([name, { active, enabled }]) => [name, active, enabled]), nginx,
 ]));
 
 /** S --check běží všechno nad kopií světa, takže se na serverech opravdu nic nezmění. */
@@ -596,7 +600,7 @@ export function ansible(ctx, args) {
       const vars = inventory.hosts.get(alias);
       const { host, error } = connect(S, alias, vars, opts.login, isRelaxed(ctx));
       if (host) ctx.budget.reached.push(host.name);
-      const task = host && { S, host, user: opts.become || yes(vars.ansible_become) ? vars.ansible_become_user ?? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget };
+      const task = host && { S, host, user: opts.become || yes(vars.ansible_become) ? vars.ansible_become_user ?? 'root' : host.user, folder: ctx.cwd, render: renderer(vars, alias), check: opts.check, budget: ctx.budget, muted: ctx.muted };
       const result = host ? callModule(name, task, given) : null;
       if (!result) {
         ctx.err(`${alias} | UNREACHABLE! => ${error}\n`);

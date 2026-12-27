@@ -143,7 +143,7 @@ export function snapshot(S, from, name, number) {
 }
 
 /** Verze uloženého postupu. Zvedne se, když starý postup nejde načíst do nové podoby světa. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export function newWorld(seed = 1) {
   const S = {
@@ -182,14 +182,14 @@ export const listensOutside = (host) => hears(host, host.ip) || hears(host, host
 export const serves = (host) => host.up && listensOutside(host) && appOf(host).port === PORT && !diskFull(host);
 
 /**
- * Soubory, které hráč napsal. Čtou se rovnou z disků, takže nezastarají. Klíče a logy sem nepatří.
+ * Soubory, které hráč napsal. Čtou se rovnou z disků, takže nezastarají. Klíče a logy hry sem nepatří.
  * Co je na víc strojích na stejném místě a stejné, je v seznamu jednou; `hosts` říká, kde všude.
  */
 export function inventory(S) {
   const found = new Map();
   for (const host of Object.values(S.hosts)) {
     for (const [path, node] of Object.entries(host.fs)) {
-      if (!node.mine || node.t !== 'f' || node.size !== undefined || /\/(\.ssh|logs)\//.test(path)) continue;
+      if (!node.mine || node.t !== 'f' || node.size !== undefined || node.log !== undefined || path.includes('/.ssh/')) continue;
       const key = `${path}\n${node.c}`;
       if (found.has(key)) found.get(key).hosts.push(host.name);
       else found.set(key, { host: host.name, hosts: [host.name], path, name: base(path), content: node.c });
@@ -199,14 +199,15 @@ export function inventory(S) {
 }
 
 export function hostByAddress(S, address) {
-  return Object.values(S.hosts).find((h) => h.name === address || h.ip === address || (h.priv && h.priv === address));
+  return Object.values(S.hosts).find((h) => h.name === address.toLowerCase() || h.ip === address || (h.priv && h.priv === address));
 }
 
 /** Adresa, na kterou teď hráče posílá DNS: z cache, dokud nevyprší TTL. */
 export function resolveName(S, name) {
-  const cached = Object.hasOwn(S.dns.cache, name) ? S.dns.cache[name] : null;
+  const key = name.toLowerCase();
+  const cached = Object.hasOwn(S.dns.cache, key) ? S.dns.cache[key] : null;
   if (cached && cached.until > S.clock) return { ip: cached.ip, ttl: cached.until - S.clock, cached: true };
-  const record = Object.hasOwn(S.dns.records, name) ? S.dns.records[name] : null;
+  const record = Object.hasOwn(S.dns.records, key) ? S.dns.records[key] : null;
   return record ? { ip: record.ip, ttl: record.ttl, cached: false } : null;
 }
 
@@ -219,7 +220,7 @@ export const listening = (host) => Object.values(host.nginx.loaded).flatMap((con
 export function siteOn(host, port, address) {
   const fits = (at) => at.port === port && ['*', address].includes(at.ip);
   const all = Object.values(host.nginx.loaded).flatMap((conf) => conf.servers).filter((site) => listensOn(site).some(fits));
-  return all.find((site) => site.names?.includes(GAME_NAME)) ?? all.find((site) => listensOn(site).some((at) => fits(at) && at.first)) ?? all[0] ?? null;
+  return all.find((site) => site.names?.some((name) => name.toLowerCase() === GAME_NAME)) ?? all.find((site) => listensOn(site).some((at) => fits(at) && at.first)) ?? all[0] ?? null;
 }
 
 /** Herní servery, kterým load balancer předává hráče, i s adresou, na kterou se k nim připojuje. */
@@ -235,7 +236,7 @@ export function balancerBackends(S, host, port = PORT, at = host?.ip) {
     const [address, own] = target.split(':');
     const backend = hostByAddress(S, address);
     if (backend?.role !== 'app' || Number(own ?? 80) !== PORT) return null;
-    return { host: backend, address: address === backend.name ? backend.priv : address, backup }; // jména zná datacentrum jako vnitřní adresy
+    return { host: backend, address: /^[\d.]+$/.test(address) ? address : backend.priv, backup }; // jména zná datacentrum jako vnitřní adresy
   }).filter(Boolean);
   return found.filter((one, index) => found.findIndex((other) => other.host === one.host) === index);
 }

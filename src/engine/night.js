@@ -3,7 +3,7 @@ import { GB, NIGHT_LOG, appOf, clockText, diskFull, gameHosts, hears, rehearsal,
 import { crash, logProtected, loosenUnit, reboot } from './services.js';
 import { makeContext, runText, runWords } from './shell.js';
 import { dropSessions } from './net.js';
-import { publishNext, runsLatest } from './git.js';
+import { newer, publishNext, runsLatest } from './git.js';
 
 const NIGHT = 480;
 const [MORNING, BEDTIME] = [6 * 3600, 22 * 3600];
@@ -82,7 +82,7 @@ export function settles(S, { cwd, cmd }) {
 /** Skončil běh playbooku bez jediné změny? Co o sobě úlohy hlásí, se dá přepsat přes changed_when, proto rozhodují i servery. */
 export const isQuiet = (playbook) => Boolean(playbook?.ok) && playbook.changed === 0 && !playbook.touched;
 
-const debugLog = (host) => Boolean(appOf(host)) && !['1.0', '1.1'].includes(appOf(host).ver);
+const debugLog = (host) => Boolean(appOf(host)) && newer(appOf(host).ver, '1.1');
 
 /** Verze 1.2 píše ladicí log. Přidá do něj zadané množství dat, pokud ho nic nehlídá. */
 export function growLogs(S, bytes) {

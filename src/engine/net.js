@@ -176,12 +176,12 @@ export function scp(ctx, args) {
   }
   const side = (text) => {
     const match = /^([^/:]+):(.*)$/.exec(text);
-    if (!match) return { fs: ctx.fs, user: ctx.user, path: ctx.path(text) };
+    if (!match) return { fs: ctx.fs, user: ctx.user, path: ctx.path(text), text };
     const found = sshTarget(ctx, match[1]);
     if (found.error || found.denied) return { error: found.error ?? found.denied };
     if (!found.host.known && acceptsNew(policy ?? found.strict)) trust(ctx.S, found.host);
     if (!found.host.known) return { error: 'Host key verification failed.' };
-    return { fs: found.host.fs, user: found.user, path: vfs.resolve(`/home/${found.user}`, match[2] || '.', `/home/${found.user}`), host: found.host };
+    return { fs: found.host.fs, user: found.user, path: vfs.resolve(`/home/${found.user}`, match[2] || '.', `/home/${found.user}`), text: match[2], host: found.host };
   };
   const [from, to] = words.map(side);
   if (from.error || to.error) {
@@ -189,8 +189,8 @@ export function scp(ctx, args) {
     return 255;
   }
   try {
-    if (from.fs[from.path]?.t === 'd') throw new vfs.FsError('not a regular file');
-    const target = to.fs[to.path]?.t === 'd' ? `${to.path === '/' ? '' : to.path}/${vfs.base(from.path)}` : to.path;
+    if (vfs.named(from.fs, from.path, from.text, from.user)?.t === 'd') throw new vfs.FsError('not a regular file');
+    const target = to.fs[to.path]?.t === 'd' ? `${to.path === '/' ? '' : to.path}/${vfs.base(from.path)}` : vfs.writable(to.fs, to.path, to.text, to.user);
     const content = vfs.read(from.fs, from.path, from.user);
     noteLog(ctx.S, from.host ?? ctx.H, from.path);
     vfs.copyFile(from.fs[from.path] ?? vfs.file(content), to.fs, target, to.user, args.some((a) => /^-\w*p/.test(a)));
@@ -289,7 +289,9 @@ export function curl(ctx, args) {
   }
   if (scheme === 'https') return complain(35, 'OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number (tady se mluví http, ne https)');
   if (path === '/health' && target.host.role === 'app' && got.code === 200) S.facts[`curl:${ctx.host}:${target.host.name}`] = true;
-  if (path === '/health' && target.host.role === 'app' && got.code === 503) S.facts[`disk:${target.host.name}`] = true;
+  // Chybu 503 hráč zjistí z výpisu, nebo s -f z návratového kódu. Zahozená odpověď mu neřekla nic.
+  const seen = flags.has('f') || flags.has('v') || (ctx.muted !== true && (given.file !== '/dev/null' || given.format));
+  if (path === '/health' && target.host.role === 'app' && got.code === 503 && seen) S.facts[`disk:${target.host.name}`] = true;
   if (flags.has('f') && got.code >= 400) return complain(22, `The requested URL returned error: ${got.code}`);
   const head = `HTTP/1.1 ${got.code} ${got.text}\ncontent-type: ${got.body.startsWith('{') ? 'application/json' : 'text/plain'}\n\n`;
   if (flags.has('v')) ctx.err(head);
@@ -297,7 +299,7 @@ export function curl(ctx, args) {
   if (given.file === undefined) ctx.out(text);
   else {
     try {
-      vfs.write(ctx.fs, ctx.path(given.file), text, ctx.user);
+      ctx.write(given.file, text);
     } catch (error) {
       if (!(error instanceof vfs.FsError)) throw error;
       return complain(23, `Failure writing output to destination: ${given.file}: ${error.message}`);
@@ -349,7 +351,8 @@ export function dig(ctx, args) {
     ctx.out(`;; no servers could be reached (${at})\n`);
     return 9;
   }
-  const record = !direct ? resolveName(S, name) : Object.hasOwn(S.dns.records, name) ? S.dns.records[name] : null;
+  const key = name.toLowerCase();
+  const record = !direct ? resolveName(S, name) : Object.hasOwn(S.dns.records, key) ? S.dns.records[key] : null;
   if (!record) {
     if (!short) ctx.out(`;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN\n;; QUESTION SECTION:\n;${name}.\t\tIN\tA\n`);
     return 0;
@@ -398,7 +401,7 @@ export function ss(ctx, args) {
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);
-  if (!app && host.role === 'app' && !ctx.muted) ctx.S.facts.seenDown = true;
+  if (!app && host.role === 'app' && ctx.muted !== true) ctx.S.facts.seenDown = true;
   return 0;
 }
 
@@ -420,7 +423,7 @@ export function parseZone(text) {
   let origin = DOMAIN;
   let previous = null;
   let open = ''; // rozepsaný záznam v závorkách, třeba SOA
-  const full = (name) => (name === '@' ? origin : name.endsWith('.') ? name.slice(0, -1) : `${name}.${origin}`);
+  const full = (name) => (name === '@' ? origin : name.endsWith('.') ? name.slice(0, -1) : `${name}.${origin}`).toLowerCase(); // DNS velikost písmen nerozlišuje
   for (const [index, raw] of text.split('\n').entries()) {
     const line = open + raw.replace(/;.*$/, '').trimEnd();
     const wrong = (reason) => ({ error: `řádek ${index + 1}: ${reason}` });

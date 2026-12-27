@@ -1,6 +1,6 @@
 // Příkazy terminálu. Každý má krátkou českou nápovědu a funkci, která vrací návratový kód.
 import * as vfs from './fs.js';
-import { derive, environment, execute, executeFile, look, runFile, runScript, Exit, Jump } from './shell.js';
+import { derive, environment, execute, executeFile, look, noEntry, recorded, runFile, runScript, Exit, Jump } from './shell.js';
 import { GB, PORT, START_CLOCK, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
 import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, stopProcess, systemctl } from './services.js';
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
@@ -23,6 +23,7 @@ export const INSTEAD = {
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
 
+const MISSING = 'No such file or directory';
 const servers = (host) => host !== 'notebook';
 const laptop = (host) => host === 'notebook';
 
@@ -67,19 +68,18 @@ function split(args, valued = '', long = {}) {
  * potichu přeskočené `cp -n` nebo `rm -i` by udělalo přesně to, čemu měla volba zabránit.
  */
 function strict(ctx, name, args, known, valued = '') {
-  const found = split(args, valued, { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' });
-  const strange = [...found.flags].find((flag) => !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
-  if (!strange) return found;
-  ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}, nic se nezměnilo\n`);
-  return null;
+  return understood(ctx, name, args, known, valued, { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' }, ', nic se nezměnilo');
 }
 
 /** Totéž pro příkazy, které jen čtou. Bez volby, kterou simulátor neumí, by ukázaly něco jiného, než o co si hráč řekl. */
-function reading(ctx, name, args, known, valued = '', long = {}) {
-  const found = split(args, valued, { '--color': '', '--color=auto': '', ...long });
-  const strange = [...found.flags].find((flag) => flag && !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
+const reading = (ctx, name, args, known, valued = '', long = {}) => understood(ctx, name, args, known, valued, { '--color': '', '--color=auto': '', ...long }, '');
+
+/** Rozdělené parametry, nebo null a hláška, když je mezi nimi neznámá volba. `ending` ji uzavře. */
+function understood(ctx, name, args, known, valued, long, ending) {
+  const found = split(args, valued, long);
+  const strange = [...found.flags].find((flag) => !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
   if (!strange) return found;
-  ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}\n`);
+  ctx.err(`simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}${ending}\n`);
   return null;
 }
 
@@ -125,9 +125,9 @@ const linesOf = (text) => text.replace(/\n$/, '').split('\n').filter((line, i, a
 function bigLog(ctx, node) {
   if (node?.size > GB && !ctx.muted) ctx.S.facts[`log:${ctx.host}`] = true;
 }
-/** Hráč viděl, že na herním serveru hra neběží. */
+/** Hráč viděl, že na herním serveru hra neběží. Stačí i návratový kód grepu nad seznamem procesů. */
 function sawDown(ctx) {
-  if (!ctx.muted && ctx.H.role === 'app' && !appOf(ctx.H)) ctx.S.facts.seenDown = true;
+  if (ctx.muted !== true && ctx.H.role === 'app' && !appOf(ctx.H)) ctx.S.facts.seenDown = true;
 }
 const loadOf = (ctx) => traffic(ctx.S).load[ctx.host] ?? 0;
 function sawLoad(ctx) {
@@ -174,16 +174,12 @@ function list(ctx, args) {
 
 function changeFolder(ctx, args) {
   const target = args[0] === '-' ? ctx.env.OLDPWD ?? ctx.cwd : args[0] ?? '~';
+  const problem = noEntry(ctx, target);
+  if (problem) {
+    ctx.err(`${ctx.name}: cd: ${target}: ${problem}\n`);
+    return 1;
+  }
   const path = ctx.path(target);
-  const { node, problem } = look(ctx, target);
-  if (!node || node.t !== 'd') {
-    ctx.err(`${ctx.name}: cd: ${target}: ${node ? 'Not a directory' : problem}\n`);
-    return 1;
-  }
-  if (!vfs.can(node, ctx.user, 1)) {
-    ctx.err(`${ctx.name}: cd: ${target}: Permission denied\n`);
-    return 1;
-  }
   ctx.env.OLDPWD = ctx.cwd;
   ctx.cwd = path;
   return 0;
@@ -198,10 +194,10 @@ function removeFiles(ctx, args) {
   if (!words.length && flags.has('f')) return 0;
   return each(ctx, 'rm', words, (word) => {
     const path = ctx.path(word);
+    if (/(?:^|\/)\.\.?\/*$/.test(word)) throw new vfs.FsError("refusing to remove '.' or '..' directory");
     if (vfs.essential(path)) throw new vfs.FsError(FORBIDDEN);
-    const { node, problem } = look(ctx, word);
-    if (!node && flags.has('f') && problem !== 'Permission denied') return;
-    if (node?.t === 'd' && !flags.has('r') && !flags.has('R')) throw new vfs.FsError('Is a directory');
+    if (flags.has('f') && look(ctx, word).problem === MISSING) return;
+    if (existing(ctx, word).t === 'd' && !flags.has('r') && !flags.has('R')) throw new vfs.FsError('Is a directory');
     erase(ctx.H, path, ctx.user);
   }, (word) => `cannot remove '${word}'`);
 }
@@ -219,9 +215,9 @@ const copyMove = (name) => (ctx, args) => {
     const from = ctx.path(word);
     const node = existing(ctx, word);
     let to = ctx.path(target);
-    const inside = /(?:^|\/)\.$/.test(word); // `složka/.` je její obsah, ne ona sama
+    const inside = /(?:^|\/)\.\/*$/.test(word); // `složka/.` je její obsah, ne ona sama
     if (inside && name === 'mv') throw new vfs.FsError('Device or resource busy');
-    if (target.endsWith('/') && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
+    if (/\/\.?$/.test(target) && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
     if (inside && look(ctx, target).node?.t === 'd') to = ctx.path(target);
     else if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
     else if (words.length > 1) throw new vfs.FsError('Not a directory');
@@ -286,11 +282,11 @@ function editor(ctx, args) {
   }
   const path = ctx.path(file);
   const { node, problem } = look(ctx, file);
-  if (problem === 'Permission denied') {
+  if (problem && problem !== MISSING) {
     ctx.err(`nano: ${file}: ${problem}\n`);
     return 1;
   }
-  if (node?.t === 'd') {
+  if (node?.t === 'd' || (!node && file.endsWith('/'))) {
     ctx.err(`nano: ${file} is a directory\n`);
     return 1;
   }
@@ -454,8 +450,8 @@ function sed(ctx, args) {
   }
   return each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
-    if (inPlace) vfs.write(ctx.fs, ctx.path(file) + inPlace, before, ctx.user);
-    vfs.write(ctx.fs, ctx.path(file), change(before), ctx.user);
+    if (inPlace) ctx.write(file + inPlace, before);
+    ctx.write(file, change(before));
   });
 }
 
@@ -721,7 +717,7 @@ export const COMMANDS = {
       }
       ctx.out(ctx.stdin ?? '');
       return found.words.length ? each(ctx, 'tee', found.words, (word) => {
-        vfs.write(ctx.fs, ctx.path(word), ctx.stdin ?? '', ctx.user, { append: found.flags.has('a') });
+        ctx.write(word, ctx.stdin ?? '', { append: found.flags.has('a') });
       }) : 0;
     },
   },
@@ -731,8 +727,8 @@ export const COMMANDS = {
       const found = strict(ctx, 'touch', args, '');
       return found ? each(ctx, 'touch', found.words, (word) => {
         const { node, problem } = look(ctx, word);
-        if (problem === 'Permission denied') throw new vfs.FsError(problem);
-        if (!node) vfs.write(ctx.fs, ctx.path(word), '', ctx.user);
+        if (problem && problem !== MISSING) throw new vfs.FsError(problem);
+        if (!node) ctx.write(word, '');
       }) : 1;
     },
   },
@@ -760,6 +756,7 @@ export const COMMANDS = {
       const found = strict(ctx, 'rmdir', args, 'v');
       return found ? each(ctx, 'rmdir', found.words, (word) => {
         const path = ctx.path(word);
+        if (/(?:^|\/)\.\/*$/.test(word)) throw new vfs.FsError('Invalid argument');
         if (existing(ctx, word).t !== 'd') throw new vfs.FsError('Not a directory');
         if (vfs.children(ctx.fs, path).length) throw new vfs.FsError('Directory not empty');
         vfs.remove(ctx.fs, path, ctx.user);
@@ -824,7 +821,7 @@ export const COMMANDS = {
         ctx.err('truncate: simulátor umí jen truncate -s 0 soubor\n');
         return 1;
       }
-      return each(ctx, 'truncate', found.words, (word) => void vfs.write(ctx.fs, ctx.path(word), '', ctx.user));
+      return each(ctx, 'truncate', found.words, (word) => void ctx.write(word, ''));
     },
   },
   nano: { help: 'otevře soubor v editoru', run: editor },
@@ -942,17 +939,24 @@ export const COMMANDS = {
       const at = shellOptions(ctx, 'bash', args, options, 'cls');
       if (at < 0) return 2;
       const [file, ...rest] = args.slice(at);
-      if ((!file || options.s) && ctx.stdin !== null) return runScript(derive(ctx, { stdin: '' }), ctx.stdin, 'bash', args.slice(at), options); // skript přišel rourou
+      /** Text z roury nebo z -c. Když je opsaný ze souboru, je to pořád spuštěný skript; smyčka napsaná rovnou do řádku ne. */
+      const inline = (run, text, name, own) => {
+        const work = () => runScript(run, text, name, own, options);
+        const saved = Object.values(ctx.fs).some((node) => node.t === 'f' && node.c.trim() === text.trim());
+        const flags = Object.keys(SHELL_OPTIONS).filter((flag) => flag.length === 1 && options[flag]).map((flag) => `-${flag}`);
+        return saved ? recorded(ctx, ['bash', ...flags, ...(options.pipefail ? ['-o', 'pipefail'] : []), '-c', text, name, ...own], work) : work();
+      };
+      if ((!file || options.s) && ctx.stdin !== null) return inline(derive(ctx, { stdin: '' }), ctx.stdin, 'bash', args.slice(at));
       if (!file) {
         ctx.err('bash: v shellu už jsi; na skript napiš bash skript.sh\n');
         return 1;
       }
-      if (options.c) return runScript(ctx, file, rest[0] ?? 'bash', rest.slice(1), options);
+      if (options.c) return inline(ctx, file, rest[0] ?? 'bash', rest.slice(1));
       const { node, problem } = look(ctx, file);
       const wrong = problem ?? (node.t === 'd' ? 'Is a directory' : vfs.can(node, ctx.user, 4) ? node.bin && 'cannot execute binary file' : 'Permission denied');
       if (wrong) {
         ctx.err(`bash: ${file}: ${wrong}\n`);
-        return wrong === 'No such file or directory' ? 127 : 126;
+        return wrong === MISSING ? 127 : 126;
       }
       return runFile(ctx, file, rest, options, args.slice(0, at));
     },
@@ -1102,7 +1106,7 @@ export const COMMANDS = {
       const used = host.disk ? diskUsed(host) : 180 * GB;
       const show = (bytes) => (args.join('').includes('h') ? vfs.human(bytes) : String(Math.round(bytes / 1024)));
       const percent = host.disk ? diskPercent(host) : 35;
-      if (percent >= 95 && !ctx.muted) ctx.S.facts[`disk:${ctx.host}`] = true;
+      if (percent >= 95 && ctx.muted !== true) ctx.S.facts[`disk:${ctx.host}`] = true;
       ctx.out(`Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1      ${show(total).padStart(5)} ${show(used).padStart(5)} ${show(total - used).padStart(5)} ${String(percent).padStart(3)}% /\n`);
       return 0;
     },
@@ -1193,13 +1197,19 @@ export const COMMANDS = {
     help: 'otevřené soubory; lsof +L1 najde smazané, které pořád zabírají místo',
     run: (ctx, args) => {
       const app = appOf(ctx.H);
-      const port = app?.port ?? PORT;
+      // Volba -i smí mít filtr připojený i jako další slovo: -i :8080, -iTCP:8080. Za -i bez filtru nic není.
+      const asked = args.filter((arg) => !/^-(n|P|nP|Pn|sTCP:LISTEN)$/.test(arg)).join('');
+      const [, net, port] = /^(-i)(?:tcp)?(?::(\d+))?$/i.exec(asked) ?? [];
+      if (asked && asked !== '+L1' && !net) {
+        ctx.err('simulátor: lsof umí samotné lsof, lsof +L1, lsof -i a lsof -i :8080\n');
+        return 1;
+      }
       const rows = [];
-      if (args.includes('+L1')) {
+      if (asked === '+L1') {
         if (app && ctx.H.leaked) rows.push([app.pid, app.user, ctx.H.leaked, `${app.log} (deleted)`]);
-      } else if (!args.length || args.some((arg) => ['-i', `:${port}`, `-i:${port}`].includes(arg))) {
+      } else if (!port || Number(port) === (app?.port ?? PORT)) {
         sawDown(ctx);
-        if (app && !args.length) rows.push([app.pid, app.user, ctx.H.leaked || ctx.fs[app.log]?.size, `${app.log}${ctx.H.leaked ? ' (deleted)' : ''}`]);
+        if (app && !net) rows.push([app.pid, app.user, ctx.H.leaked || ctx.fs[app.log]?.size, `${app.log}${ctx.H.leaked ? ' (deleted)' : ''}`]);
         if (app) rows.push([app.pid, app.user, 0, `TCP ${app.bind}:${app.port} (LISTEN)`]);
       }
       if (!rows.length) return 1;

@@ -1,5 +1,6 @@
 // Falešný souborový systém: obyčejný objekt { "/cesta": uzel }, aby šel celý uložit jako JSON.
 // Uzel: t = "d" složka nebo "f" soubor, o = vlastník, m = práva, c = obsah, size = předstíraná velikost v bajtech.
+// log = tenhle soubor píše hra; hodnota je její poslední slovo, tedy řádek, kterým naposledy skončila, nebo "".
 
 export class FsError extends Error {}
 
@@ -82,6 +83,19 @@ export function at(fs, path, user) {
     if (fs[up]?.t === 'd' && !can(fs[up], user, 1)) throw new FsError('Permission denied');
   }
   return fs[path];
+}
+
+const SLASH = /\/\.?$/;
+/** Uzel na cestě `text` tak, jak ji hráč napsal. Koncové lomítko smí mít jen složka: `rm soubor/` se souboru nesmí dotknout. */
+export function named(fs, path, text, user) {
+  const node = at(fs, path, user);
+  if (node && node.t !== 'd' && SLASH.test(text)) throw new FsError('Not a directory');
+  return node;
+}
+/** Totéž pro cestu, na kterou se bude zapisovat. `novy/` je složka, i když ještě neexistuje. */
+export function writable(fs, path, text, user) {
+  if (!named(fs, path, text, user) && SLASH.test(text)) throw new FsError('Is a directory');
+  return path;
 }
 
 /** Složka i s podsložkami. Kam uživatel nesmí nahlédnout, to v `found` chybí a složka je v `denied`. */

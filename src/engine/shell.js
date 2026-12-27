@@ -37,7 +37,8 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, e
     env: { __proto__: null, HOME: home, USER: user, SHELL: '/bin/bash', PATH: '/usr/local/bin:/usr/bin:/bin', ...env },
     exported: new Set([...EXPORTED, ...exported]),
     emit, tty, scripted: false, background: false, via, sid, last: 0, args: [], name: 'bash', stdin, mode: null,
-    // Smyčky, ve kterých příkaz běží. `toFile`: výstup jde do souboru nebo do roury. `muted`: výstup nikdo neuvidí.
+    // Smyčky, ve kterých příkaz běží. `toFile`: výstup jde do souboru nebo do roury.
+    // `muted`: výstup nikdo neuvidí. Hodnota "grep" říká, že ho aspoň prohledal grep a odpověděl návratovým kódem.
     loops: 0, toFile: false, muted, options: {},
     // Společné pro celý řádek hráče: limity, skripty, které z něj na notebooku běžely, a servery, na které sáhl.
     budget: budget ?? { left: STEP_LIMIT, depth: 0, size: 0, scripts: [], reached: [] },
@@ -50,10 +51,12 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, e
     err(text) { this.emit('err', text); },
     path(text) { return vfs.resolve(this.cwd, text, this.home); },
     read(text) {
+      vfs.named(this.fs, this.path(text), text, this.user);
       const content = vfs.read(this.fs, this.path(text), this.user);
       noteLog(S, this.H, this.path(text));
       return content;
     },
+    write(text, content, options) { return vfs.write(this.fs, vfs.writable(this.fs, this.path(text), text, this.user), content, this.user, options); },
   };
 }
 
@@ -171,6 +174,8 @@ function glob(ctx, pattern) {
   const folder = slash < 0 ? '' : pattern.slice(0, slash + 1);
   if (/[*?]/.test(folder)) return [pattern];
   const last = pattern.slice(slash + 1);
+  const { node } = look(ctx, folder || '.');
+  if (node?.t !== 'd' || !vfs.can(node, ctx.user, 4)) return [pattern]; // jména v zavřené složce shell nezná
   const names = vfs.children(ctx.fs, ctx.path(folder || '.'))
     .filter((name) => vfs.matches(last, name) && (last.startsWith('.') || !name.startsWith('.')));
   return names.length ? names.map((name) => folder + name) : [pattern];
@@ -284,6 +289,21 @@ function runList(ctx, items, guarded = false) {
   return code;
 }
 
+/** Příkazy, které čtou vstup z roury. Ostatním na něm nezáleží. */
+const READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'grep', 'wc', 'sort', 'sed', 'tee', 'bash', 'sh', 'ssh', 'sudo', 'env', 'nohup', 'exec']);
+const literal = (parts = []) => parts.map(({ s }) => s).join('');
+const discards = ({ redirects }) => redirects.some(({ op, parts }) => parts && op !== '<' && !op.startsWith('2') && literal(parts) === '/dev/null');
+const named = ({ words }, name) => literal(words?.[0]) === name;
+const quiet = (command) => named(command, 'grep') && command.words.some((word) => /^(-[a-zA-Z]*q[a-zA-Z]*|--quiet)$/.test(literal(word)));
+
+/** Komu dojde výstup, který jde do dalších částí roury. Vrací hodnotu pro `muted`. */
+function lost(rest) {
+  const deaf = ({ type, words }) => type === 'simple' && !/[/$]/.test(literal(words[0])) && !READERS.has(literal(words[0]));
+  const at = rest.findIndex((command) => deaf(command) || quiet(command) || (discards(command) && !named(command, 'tee')));
+  if (at < 0) return false;
+  return at === rest.length - 1 && named(rest[at], 'grep') ? 'grep' : true;
+}
+
 function runPipeline(ctx, { commands, negate }, background, guarded) {
   let code = 0;
   let failed = 0;
@@ -292,7 +312,7 @@ function runPipeline(ctx, { commands, negate }, background, guarded) {
     const lastOne = index === commands.length - 1;
     let piped = '';
     const inner = commands.length === 1 ? ctx : derive(ctx, {
-      stdin, tty: false, toFile: !lastOne || ctx.toFile,
+      stdin, tty: false, toFile: !lastOne || ctx.toFile, muted: ctx.muted || lost(commands.slice(index + 1)),
       emit: lastOne ? ctx.emit : (kind, value) => (kind === 'out' ? (piped += value) : ctx.emit(kind, value)),
     });
     try {
@@ -349,7 +369,14 @@ function loop(ctx, node, guarded) {
 }
 
 function runSimple(ctx, node, background) {
-  const words = node.words.flatMap((parts) => expandWord(ctx, parts));
+  const { muted } = ctx;
+  let words;
+  try {
+    ctx.muted ||= discards(node); // co vypíše $(…), skončí tam, kde výstup celého příkazu
+    words = node.words.flatMap((parts) => expandWord(ctx, parts));
+  } finally {
+    ctx.muted = muted;
+  }
   if (!words.length) {
     for (const { name, parts } of node.assigns) ctx.env[name] = expandSingle(ctx, parts);
     if (!node.redirects.length) return node.assigns.some(({ parts }) => parts.some((p) => p.s.includes('$('))) ? ctx.last : 0;
@@ -375,7 +402,7 @@ function redirected(ctx, redirects, work) {
   const files = { out: null, err: null };
   const collected = { out: '', err: '' };
   try {
-    for (const { op, parts } of redirects) openRedirect(ctx, run, files, op, parts && ctx.path(expandSingle(ctx, parts)));
+    for (const { op, parts } of redirects) openRedirect(ctx, run, files, op, parts && expandSingle(ctx, parts));
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;
     ctx.err(`bash: ${error.target}: ${error.message}\n`);
@@ -410,17 +437,18 @@ function redirected(ctx, redirects, work) {
   return refused ? 1 : code;
 }
 
-function openRedirect(ctx, run, files, op, path) {
+function openRedirect(ctx, run, files, op, target) {
   if (op === '2>&1') files.err = files.out ?? { stream: 'out' };
   if (op.endsWith('>&2')) files.out = files.err ?? { stream: 'err' };
-  if (!path) return;
+  if (target === undefined) return;
+  const path = ctx.path(target);
   try {
     if (op === '<') {
-      run.stdin = ctx.read(path);
+      run.stdin = ctx.read(target);
       return;
     }
     // Soubor vznikne nebo se vyprázdní hned, ještě než příkaz poběží.
-    vfs.write(ctx.fs, path, '', ctx.user, { append: op.includes('>>') });
+    ctx.write(target, '', { append: op.includes('>>') });
   } catch (error) {
     if (error instanceof vfs.FsError) error.target = path;
     throw error;
@@ -481,7 +509,7 @@ export function executeFile(ctx, name, args) {
 /** Uzel pro příkazy, které si chybu vypisují samy: { node }, nebo { problem: proč ne }. */
 export function look(ctx, text) {
   try {
-    const node = vfs.at(ctx.fs, ctx.path(text), ctx.user);
+    const node = vfs.named(ctx.fs, ctx.path(text), text, ctx.user);
     return node ? { node } : { problem: 'No such file or directory' };
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;
@@ -489,13 +517,26 @@ export function look(ctx, text) {
   }
 }
 
-/** Spustí skript ze souboru. Skripty z notebooku si zapíše i se servery, na které sáhly, aby hra poznala ten nasazovací. */
-export function runFile(ctx, name, args, options = {}, flags = []) {
-  const path = ctx.path(name);
+/** Proč uživatel nemůže vstoupit do složky, nebo null, když může. */
+export function noEntry(ctx, text) {
+  const { node, problem } = look(ctx, text);
+  if (!node) return problem;
+  if (node.t !== 'd') return 'Not a directory';
+  return vfs.can(node, ctx.user, 1) ? null : 'Permission denied';
+}
+
+/** Spustí skript a z notebooku si ho zapíše i se servery, na které sáhl, aby hra poznala ten nasazovací. `cmd` ho umí pustit znovu. */
+export function recorded(ctx, cmd, work) {
   const { scripts, reached } = ctx.budget;
-  const script = { cwd: ctx.cwd, cmd: ['bash', ...flags, path, ...args], env: environment(ctx) };
+  const script = { cwd: ctx.cwd, cmd, env: environment(ctx) };
   const before = reached.length;
-  const code = runScript(ctx, vfs.read(ctx.fs, path, ctx.user), name, args, options);
+  const code = work();
   if (ctx.host === 'notebook') scripts.push({ ...script, hosts: new Set(reached.slice(before)) });
   return code;
+}
+
+/** Spustí skript ze souboru. */
+export function runFile(ctx, name, args, options = {}, flags = []) {
+  const path = ctx.path(name);
+  return recorded(ctx, ['bash', ...flags, path, ...args], () => runScript(ctx, vfs.read(ctx.fs, path, ctx.user), name, args, options));
 }

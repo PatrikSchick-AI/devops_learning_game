@@ -3,7 +3,7 @@ import * as vfs from './fs.js';
 import { EXPORTED, makeContext, runText } from './shell.js';
 import { COMMANDS } from './commands.js';
 import { enter, syncZone, trust } from './net.js';
-import { noteLog, showsDeath, stopProcess } from './services.js';
+import { nginxTest, noteLog, showsDeath, stopProcess } from './services.js';
 import { growLogs, hardNight, rollout, sleepNight } from './night.js';
 import { GB, SAVE_VERSION, ZONE, gameHosts, newWorld } from './world.js';
 import { runsLatest } from './git.js';
@@ -367,12 +367,33 @@ function upgrade(S) {
   S.v = 2;
 }
 
+/** Druhá verze poznala log hry jen podle složky logs a ve jménech DNS rozlišovala velikost písmen. */
+function upgradeLogs(S) {
+  const spoken = /SIG(HUP|INT|TERM) received, koncim|FATAL neočekávaná chyba/;
+  for (const host of Object.values(S.hosts)) {
+    for (const [path, node] of Object.entries(host.fs)) {
+      const written = /^\w{3} \d\d [\d:]{8} (INFO|WARN|FATAL|DEBUG) /m.test(node.c ?? '');
+      if (node.t === 'f' && /\/logs\/[^/]+$/.test(path) && (written || path.endsWith('/server.log'))) node.log = node.c.split('\n').findLast((line) => spoken.test(line)) ?? '';
+    }
+    for (const line of host.journal) if (/^Main process exited, .*signal=SIG/.test(line.text)) line.death = true;
+    if (host.nginx && !host.nginx.loaded) {
+      // Začátek mise 04 spadl na konfiguraci nginxu a mise se nikdy pořádně nerozběhla. Hráč ji spustí znovu.
+      host.nginx.loaded = nginxTest(S, host).conf ?? {};
+      S.stage = 'intro';
+    }
+  }
+  const lower = (names) => Object.fromEntries(Object.entries(names).map(([name, value]) => [name.toLowerCase(), value]));
+  Object.assign(S.dns, { records: lower(S.dns.records), cache: lower(S.dns.cache) });
+  S.v = 3;
+}
+
 /** Načte uložený stav. Cizí nebo poškozená data vrátí null. */
 export function restore(text) {
   let S;
   try {
     S = JSON.parse(text);
     if (S?.v === 1) upgrade(S);
+    if (S?.v === 2) upgradeLogs(S);
     if (S?.v !== SAVE_VERSION || !S.hosts?.notebook?.fs || !Array.isArray(S.shell) || !S.shell.length) return null;
     if (!S.shell.every((frame) => S.hosts[frame.host]) || !Array.isArray(S.term) || !Array.isArray(S.discord)) return null;
     if (!missionOf(S) || !['intro', 'run', 'done', 'free'].includes(S.stage)) return null;

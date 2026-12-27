@@ -48,7 +48,7 @@ function restoreAliases(S) {
   const text = Object.values(S.hosts).filter(({ role }) => role).map(({ name, ip }) => sshEntry(name, ip)).join('').trimStart();
   const rest = textAt(fs, path) ?? '';
   // Volby nad prvním Host platí pro všechny servery. Pod zkratkami by patřily jen té poslední.
-  const loose = /^(?:\s*(?:#.*)?\n)*\s*(?!host\b)[a-z]/i.test(rest);
+  const loose = /^\s*(?!host\b)[a-z]/i.test(rest.split('\n').find((line) => /^\s*[^\s#]/.test(line)) ?? '');
   return [
     ...(fs[path] && !can(fs[path], 'dev', 2) ? [{ cmd: 'sudo chown dev ~/.ssh/config && chmod 600 ~/.ssh/config', why: 'Soubor teď nesmíš měnit. Tohle ho vrátí tobě.' }] : []),
     ...(fs['/home/dev/.ssh'] ? [] : [{ cmd: 'mkdir -p ~/.ssh', why: 'Složka s nastavením ssh chybí.' }]),

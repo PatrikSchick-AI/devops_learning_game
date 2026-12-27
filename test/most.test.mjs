@@ -246,3 +246,17 @@ test('proces mluví po řádcích, přežije nesmysl a skončí, když se vstup 
   proces.stdin.end();
   assert.equal(await konec, 0);
 });
+
+test('text se znaky, které Godot píše jinak než JSON, se vrátí celý a spojení nezastaví', async (t) => {
+  const proces = spawn(process.execPath, [fileURLToPath(new URL('../most/spust.js', import.meta.url)), soubor()]);
+  t.after(() => proces.kill());
+  let text = '';
+  proces.stdout.setEncoding('utf8').on('data', (kus) => { text += kus; });
+  // Takhle řádek pošle Godot: svislý tabulátor jako \v, ostatní řídicí znaky a U+2028 tak, jak jsou.
+  proces.stdin.write('{"cislo":1,"co":"radek","text":"echo \'a\\vb\u0001c\u2028d\\\\v\'"}\n');
+  proces.stdin.end();
+  await new Promise((hotovo) => { proces.stdout.once('end', hotovo); });
+  const { cislo, ok, stav } = JSON.parse(text.split('\n')[1]); // jako Godot: řádky dělí jen \n
+  assert.deepEqual([cislo, ok], [1, true]);
+  assert.ok(stav.terminal.radky.some(({ casti }) => casti.map(({ text }) => text).join('') === 'a\u000bb\u0001c\u2028d\\v'));
+});

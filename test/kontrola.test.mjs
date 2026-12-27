@@ -1119,6 +1119,18 @@ test('nápověda otevře jen složku s mezerou na konci a mezera za zpětným lo
   assert.equal(run(S, 'mkdir d', 'cd d', 'touch a\\ ', 'touch b\\\\   ', 'ls -Q 2>/dev/null; for f in *; do echo "[$f]"; done').split('\n').filter((line) => line.startsWith('[')).join(), '[a ],[b\\]');
 });
 
+test('prázdné řádky a komentáře na začátku ~/.ssh/config nápovědu nezdrží', () => {
+  for (const [top, loose] of [['Host neco\n', false], ['User nekdo\n', true]]) {
+    const S = at('m4', 'manual');
+    run(S, 'mkdir -p ~/.ssh', 'touch ~/.ssh/config');
+    S.hosts.notebook.fs['/home/dev/.ssh/config'].c = `${'\n'.repeat(3000)}${'  # poznámka\n'.repeat(3000)}${top}`;
+    const start = performance.now();
+    const { text } = game.currentStep(S).solution(S).find(({ edit }) => edit?.endsWith('.ssh/config'));
+    assert.ok(performance.now() - start < 1000);
+    assert.equal(/^Host \*$/m.test(text), loose);
+  }
+});
+
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');

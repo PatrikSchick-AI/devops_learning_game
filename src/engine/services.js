@@ -243,8 +243,10 @@ export function parseUnit(text) {
   return def;
 }
 
+/** Jméno, které systemd vezme: bez mezer, háčků a dalších zvláštních znaků. */
+export const unitName = (name) => /^[\w:.\\@-]+$/.test(name);
 /** Soubor služby. Složka stejného jména službou není. */
-export const unitFile = (host, name) => (host.fs[`${SYSTEMD}/${name}`]?.t === 'f' ? host.fs[`${SYSTEMD}/${name}`] : null);
+export const unitFile = (host, name) => (unitName(name) && host.fs[`${SYSTEMD}/${name}`]?.t === 'f' ? host.fs[`${SYSTEMD}/${name}`] : null);
 
 /** Někdo sáhl na server rukou: po pádu službu nikdo nezvedne a s `boot` ani po restartu serveru. */
 export function loosenUnit(host, name, { note = '', boot = false } = {}) {
@@ -388,6 +390,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     return 0;
   }
   const known = host.units[name];
+  if (!unitName(name)) ctx.err(`Invalid unit name "${name}": systemd bere jen písmena bez háčků, číslice a : - _ . @\n`);
   if (!source && (!known || (known.gone && !(known.active && ['status', 'stop', 'is-active'].includes(verb))))) {
     if (verb === 'status') ctx.err(`Unit ${name} could not be found.\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'inactive\n' : 'not-found\n');

@@ -1,6 +1,6 @@
 // Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff, restore a reset --hard.
 // host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání }, modes: { soubor: jde spustit? }, fetched: kam sahá origin/main po odmítnutém pull }; historii drží S.remote.
-// Přidané právo ke spuštění se projeví až po git add, git status ho předem neukáže. Odebrané ukáže hned a git pull ho nepřepíše.
+// Přidané právo ke spuštění se projeví až po git add, git status ho předem neukáže. Odebrané ukáže hned a git pull ho nepřepíše. Programu hry se nesleduje.
 import * as vfs from './fs.js';
 import { derive, noEntry } from './shell.js';
 import { REPO_URL, appOf, diskFull } from './world.js';
@@ -71,6 +71,9 @@ function place(fs, path, content, user, exec) {
   if (fs[path]) Object.assign(fs[path], { c: content, o: user, m: exec ? 0o755 : 0o644 }, bin);
   else fs[path] = vfs.file(content, user, exec ? 0o755 : 0o644, bin);
 }
+
+/** Leží na disku přesně to, co by tam Git zapsal? Takového souboru se nedotkne, ani kdyby ve složce psát nesměl. */
+const asWanted = (node, name, content, exec) => node?.t === 'f' && node.c === content && Boolean(node.m & 0o400) && Boolean(node.m & 0o100) === exec && (!isGame(name) || Boolean(node.bin));
 
 /** Smí uživatel do složky zapisovat? U zatím neexistující rozhoduje nejbližší, která existuje. */
 function writable(fs, folder, user) {
@@ -146,10 +149,10 @@ export function changes(S, host, path, user = 'root') {
     if (host.fs[key].t !== 'f' || name.startsWith('.git/')) continue;
     if (!visible.has(key) && !Object.hasOwn(next, name)) continue; // o obsahu zavřené složky Git neví
     disk[name] = host.fs[key].c;
-    if (!visible.has(key)) hidden.add(name);
-    if (!visible.has(key) || !vfs.can(host.fs[key], user, 4)) locked.push(name);
+    if (!vfs.reachable(host.fs, key, user)) hidden.add(name);
+    if (!vfs.readable(host.fs, key, user)) locked.push(name);
   }
-  const runs = (name) => willRun(S, repo, name) && (isGame(name) || hidden.has(name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
+  const runs = (name, wanted = willRun(S, repo, name)) => wanted && (isGame(name) || hidden.has(name) || Boolean(host.fs[`${path}/${name}`]?.m & 0o100));
   return {
     staged: Object.keys({ ...committed, ...next }).filter((name) => get(committed, name) !== get(next, name) || (Object.hasOwn(next, name) && willRun(S, repo, name) !== executable(last, name))),
     modified: Object.keys(next).filter((name) => get(disk, name) !== next[name] || runs(name) !== willRun(S, repo, name)),
@@ -341,7 +344,7 @@ const VERBS = {
     const known = Object.keys({ ...state.committed, ...state.next, ...state.disk });
     const last = headOf(ctx.S, repo);
     const oldRuns = (name) => (cached || head ? executable(last, name) : willRun(ctx.S, repo, name));
-    const nowRuns = (name) => (cached ? willRun(ctx.S, repo, name) : state.runs(name));
+    const nowRuns = (name) => (cached ? willRun(ctx.S, repo, name) : head ? state.runs(name, willRun(ctx.S, repo, name) || executable(last, name)) : state.runs(name));
     const mode = (name) => (get(old, name) === undefined || get(now, name) === undefined || oldRuns(name) === nowRuns(name) ? ''
       : [['old', oldRuns(name)], ['new', nowRuns(name)]].map(([word, runs]) => `${word} mode ${runs ? '100755' : '100644'}\n`).join(''));
     let names = known.filter((name) => (get(old, name) !== get(now, name) || mode(name)) && (Object.hasOwn(state.committed, name) || Object.hasOwn(state.next, name))).sort();
@@ -356,7 +359,11 @@ const VERBS = {
       wanted.push(...inside);
     }
     if (wanted.length) names = names.filter((name) => wanted.includes(name));
-    if (!cached && refuseLocked(ctx, state, names)) return 128;
+    if (!cached) {
+      skipHidden(ctx, state, wanted);
+      names = names.filter((name) => !state.hidden.has(name));
+      if (refuseLocked(ctx, state, names)) return 128;
+    }
     for (const name of names) ctx.out(`diff --git a/${name} b/${name}\n${mode(name)}${lineDiff(get(old, name), get(now, name)).map((line) => `${line}\n`).join('')}`);
     return 0;
   },
@@ -388,7 +395,7 @@ const VERBS = {
       named.push(...inside);
       for (const name of inside) if (pool.includes(name)) wanted.add(name);
     }
-    if (refuseLocked(ctx, state, [...wanted, ...named])) return 128;
+    if (refuseLocked(ctx, state, [...wanted, ...named.filter((name) => Object.hasOwn(state.next, name))])) return 128;
     stage(ctx, path, repo, state, [...wanted], named);
     if (skipped.length) ctx.err(`The following paths are ignored by one of your .gitignore files:\n${[...new Set(skipped)].join('\n')}\n`);
     return skipped.length ? 1 : 0;
@@ -405,6 +412,7 @@ const VERBS = {
       return 1;
     }
     if (flags.has('-a') || flags.has('--all')) {
+      skipHidden(ctx, state);
       if (refuseLocked(ctx, state, state.modified)) return 128;
       stage(ctx, path, repo, state, state.modified, Object.keys(state.next));
     }
@@ -454,8 +462,7 @@ const VERBS = {
     const target = headOf(ctx.S, { base, ahead });
     const { files, hash, msg } = target;
     const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
-    const asCommitted = ({ m, bin }, name) => Boolean(m & 0o400) && Boolean(m & 0o100) === executable(target, name) && (!isGame(name) || Boolean(bin));
-    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name] || !asCommitted(ctx.fs[`${path}/${name}`], name));
+    const changed = Object.keys(files).filter((name) => !asWanted(ctx.fs[`${path}/${name}`], name, files[name], executable(target, name)));
     // Napřed všechny překážky, ať se nevrátí jen půlka souborů.
     const blocked = [...extra, ...changed].find((name) => ctx.fs[`${path}/${name}`]?.t === 'd' || !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user));
     if (blocked) {
@@ -482,7 +489,7 @@ const VERBS = {
     // Napřed všechna jména, teprve pak první změna: kvůli překlepu v druhém jméně se nesmí vrátit soubor z prvního.
     const wanted = [];
     for (const word of words) {
-      const names = select(ctx, path, word, Object.keys({ ...source, ...repo.index }));
+      const names = select(ctx, path, word, Object.keys({ ...source, ...state.next }));
       if (!names) return 128;
       if (!names.length) {
         ctx.err(`error: pathspec '${word}' did not match any file(s) known to git\n`);
@@ -492,7 +499,7 @@ const VERBS = {
     }
     const all = [...new Set(wanted.flat())];
     // Nově přidaný soubor v commitu není, takže s --staged --worktree zmizí i z disku.
-    const placed = disk ? all.filter((name) => get(source, name) !== undefined || (index && ctx.fs[`${path}/${name}`]?.t === 'f')) : [];
+    const placed = disk ? all.filter((name) => (get(source, name) === undefined ? ctx.fs[`${path}/${name}`]?.t === 'f' : !asWanted(ctx.fs[`${path}/${name}`], name, source[name], runs[name]))) : [];
     // I překážky na disku napřed: připravený obsah je jen v indexu, po napůl hotovém návratu by nebyl odkud vzít.
     for (const name of placed) {
       const why = !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user) ? 'Permission denied' : ctx.fs[`${path}/${name}`]?.t === 'd' ? 'Is a directory' : null;
@@ -531,7 +538,12 @@ function stage(ctx, path, repo, state, all, more) {
   }
 }
 
-/** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. Zavřenou složku jen přeskočí, varování vypsal už předem. */
+/** O sledovaném souboru v zavřené složce Git jen řekne, že se k němu nedostal. `wanted` je výběr, prázdný znamená všechno. */
+function skipHidden(ctx, state, wanted = []) {
+  for (const name of state.hidden) if (!wanted.length || wanted.includes(name)) ctx.err(`${name}: Permission denied\n`);
+}
+
+/** Soubor, který uživatel nesmí číst, Git nepřidá ani neukáže. Zavřenou složku jen přeskočí. */
 function refuseLocked(ctx, state, names) {
   const name = names.find((one) => state.locked.includes(one) && !state.hidden.has(one));
   if (name) ctx.err(`error: open("${name}"): Permission denied\nfatal: soubor ${name} nejde přečíst, nic se nezměnilo\n`);

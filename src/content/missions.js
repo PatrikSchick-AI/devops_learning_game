@@ -2,7 +2,7 @@
 // Pátý stupeň nápovědy (solution) jsou skutečné akce pro terminál. Test je všechny spustí a ověří, že krok splní.
 import { APP, CHANGELOG_10, DOMAIN, GAME_NAME, GB, LOG_ROTATE, NEWS_11, NEWS_12, NGINX_CONF, NGINX_DEFAULT, NGINX_MAIN, NIGHT_LOG, PORT, REPO_URL, ZONE, addHost, appFiles, appOf, balancer, balancerBackends, diskFull, gameHosts, hears, resolveName, serves, siteOn, snapshot, sshEntry, traffic } from '../engine/world.js';
 import { base, can, children, dir, file, parent, readable, resolve, subtree, textAt } from '../engine/fs.js';
-import { appLog, boots, crash, inTime, keepsDeath, logProtected, loosenUnit, nginxTest, parseLogrotate, protectingRule, putAside, reboot, rotationProblem, showsDeath, spare, startsGame, unitFile } from '../engine/services.js';
+import { appLog, boots, crash, inTime, keepsDeath, logProtected, loosenUnit, nginxTest, parseLogrotate, protectingRule, putAside, reboot, rotationProblem, showsDeath, spare, startsGame, unitFile, unitName } from '../engine/services.js';
 import { changes, cloneRepo, remoteHead, remoteVersion, runsLatest, updated } from '../engine/git.js';
 import { dropSessions, sshConfig } from '../engine/net.js';
 import { hardNight, heals, isQuiet, reaches, settles, survives, trial, updates } from '../engine/night.js';
@@ -328,7 +328,7 @@ const m2 = {
         if (app && !app.svc) return 'Hra běží, ale pořád ručně z terminálu. Port 8080 je tím obsazený, takže ji před spuštěním služby ukonči (pkill krypta).';
         if (app?.svc && app.user !== 'deploy') return `Služba běží pod uživatelem ${app.user}. Kdyby v ní někdo našel díru, má celý server. Přidej do [Service] řádek User=deploy.`;
         if (unit?.failed) return 'Služba se pokusila naběhnout a umřela. Důvod najdeš v systemctl status nebo journalctl -u.';
-        if (Object.keys(host.fs).some((p) => p.startsWith(`${SYSTEMD}/`))) return 'Soubor služby už existuje, teď ho ještě spusť: sudo systemctl start jméno.';
+        if (Object.keys(host.fs).some((p) => p.startsWith(`${SYSTEMD}/`) && unitName(base(p)))) return 'Soubor služby už existuje, teď ho ještě spusť: sudo systemctl start jméno.';
         return null;
       },
       hints: [
@@ -794,6 +794,8 @@ const releaseSteps = (S) => [
     ...(S.hosts.notebook.fs[CODE] ? [{ cmd: `mv ~/krypta-server ~/krypta-server.${S.clock}`, why: 'Tahle složka zaostává za společným repozitářem. Odloží ji vedle.' }] : []),
     { cmd: `git clone ${REPO_URL} ~/krypta-server`, why: 'Stáhne čerstvou kopii projektu.' },
   ]),
+  ...(usableClone(S) && subtree(S.hosts.notebook.fs, CODE).some((path) => ![4, 2].every((right) => can(S.hosts.notebook.fs[path], 'dev', right)))
+    ? [{ cmd: 'sudo chown -R dev ~/krypta-server && chmod -R u+rwX ~/krypta-server', why: 'Některé soubory projektu teď nesmíš číst nebo měnit, nejspíš vznikly přes sudo. Tohle je vrátí tobě.' }] : []),
   { cmd: 'cd ~/krypta-server', why: 'Git pracuje se složkou, ve které stojíš.' },
   ...missingRelease(S),
   { cmd: 'git status', why: 'Co se změnilo od posledního uložení.' },
@@ -1199,12 +1201,19 @@ function ansibleFrom(S) {
   return { inventory, cwd, play, prepare: [...(cwd === ANSIBLE ? makeAnsible(S) : []), { cmd: `cd ${typed(cwd)}`, why: 'Složka, odkud pouštíš playbooky.' }] };
 }
 const rightRule = (node) => !node || (node.o === 'root' && !(node.m & 0o022));
+/** Hra píše do logu, který hráč nebo pravidlo přejmenovali. Nový si založí až po restartu. */
+const renamedLog = (S, name) => {
+  const app = appOf(S.hosts[name]);
+  return Boolean(app) && !logProtected(S, S.hosts[name]) && app.log !== `${app.cwd}/logs/server.log`;
+};
 /** Co na serveru brání logrotate, i když je pravidlo napsané dobře: { cmd, why }, nebo null. */
 function jammed(S, name) {
   const host = S.hosts[name];
   const { missing, folder } = rotationProblem(host) ?? {};
   if (folder) return { cmd: `sudo mv ${typed(folder)} ${typed(spare(host, folder))}`, why: `Na ${name} leží složka ${folder} přesně tam, kam má logrotate odložit starý log, takže log přeskočí. Přesuň ji jinam.` };
-  return missing ? { cmd: `${appOf(host).svc ? '' : 'sudo pkill krypta; '}sudo systemctl restart ${bare(unitOf(S, name))}`, why: `Hra na ${name} píše do logu, který už na disku nemá jméno, takže ho logrotate nenajde. Po restartu si založí nový.` } : null;
+  if (!missing && !renamedLog(S, name)) return null;
+  return { cmd: `${appOf(host).svc ? '' : 'sudo pkill krypta; '}sudo systemctl restart ${bare(unitOf(S, name))}`,
+    why: `Hra na ${name} píše do logu, který ${missing ? 'už na disku nemá jméno' : `se teď jmenuje ${short(appOf(host).log)}`}, takže ho logrotate nenajde. Po restartu si založí nový.` };
 }
 const bigLogs = (S) => Object.entries(S.hosts[EATEN].fs).filter(([, node]) => node.size > GB).map(([path]) => path);
 /** Disk Eater je po smrti: hra na vps-03 zase obsluhuje hráče a smazaný log už nic nedrží. */
@@ -1314,12 +1323,13 @@ const boss = {
         const [, rule] = rules[0];
         const { entries, error } = parseLogrotate(rule.c);
         if (error) return `Logrotate tomu pravidlu nerozumí, řádek ${error}`;
-        if (jam) return jam.why;
+        if (jam && !renamedLog(S, EATEN)) return jam.why;
         if (rule.o !== 'root') return 'Pravidlo musí patřit uživateli root, jinak ho logrotate přeskočí.';
         if (rule.m & 0o022) return 'Do pravidla smí psát kdokoliv, takže ho logrotate přeskočí. Pomůže sudo chmod 644.';
         if (!entries.some((entry) => inTime(S.hosts[EATEN], entry))) return `Tohle pravidlo log otočí pozdě, za noc v něm přibude ${NIGHT_LOG / GB} GB a disk se zaplní dřív. Dej daily bez velké hranice velikosti.`;
         if (!/copytruncate|postrotate/.test(rule.c)) return 'Pravidlo log přejmenuje, ale hra bude psát do přejmenovaného dál. Přidej copytruncate.';
         if (!/^\s*compress/m.test(rule.c)) return 'Staré logy by zůstaly v plné velikosti a disk by zaplnily stejně. Přidej compress.';
+        if (jam) return jam.why;
         return rule.c.includes('postrotate') ? 'Příkaz v postrotate hru nepřiměje otevřít log znovu. Buď ji v něm restartuj, nebo použij copytruncate.' : 'Pravidlo ještě nesedí. Zkontroluj cestu k logu a závorky: sudo logrotate -d soubor.';
       },
       hints: [

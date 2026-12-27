@@ -43,7 +43,7 @@ export const CLASSES = {
 };
 
 /** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. Znak za zpětným lomítkem nic zvláštního neznamená. */
-function charSet(pattern, at) {
+function charSet(pattern, at) { // pattern je pole znaků
   let i = at + 1;
   const not = pattern[i] === '!' || pattern[i] === '^';
   if (not) i += 1;
@@ -54,7 +54,7 @@ function charSet(pattern, at) {
   };
   const tests = [];
   for (let first = true; first || pattern[i] !== ']'; first = false) {
-    const [whole, name] = /^\[:(\w+):\]/.exec(pattern.slice(i)) ?? [];
+    const [whole, name] = /^\[:(\w+):\]/.exec(pattern.slice(i, i + 12).join('')) ?? [];
     if (whole) {
       i += whole.length;
       tests.push((char) => Object.hasOwn(CLASSES, name) && CLASSES[name].test(char));
@@ -73,7 +73,8 @@ function charSet(pattern, at) {
 }
 
 /** Vzor rozložený na znaky, kterým musí text odpovídat. Hvězdička je `null`, zpětné lomítko bere další znak doslova. */
-function wildcards(pattern) {
+function wildcards(text) {
+  const pattern = [...text];
   const made = [];
   for (let i = 0; i < pattern.length; i += 1) {
     const char = pattern[i];
@@ -96,8 +97,9 @@ function wildcards(pattern) {
  * Sedí text na vzor s hvězdičkami, otazníky a [množinami]? Regulární výraz by se u vzoru s mnoha hvězdičkami zasekl,
  * tohle se vrací vždycky jen k poslední z nich.
  */
-export function matches(pattern, text) {
+export function matches(pattern, name) {
   const wanted = wildcards(pattern);
+  const text = [...name]; // po celých znacích, i emoji je jeden
   let [p, t, star, mark] = [0, 0, -1, 0];
   while (t < text.length) {
     if (wanted[p] === null) {
@@ -192,6 +194,17 @@ export function read(fs, path, user) {
 
 /** Text souboru, nebo undefined, když tam soubor není. Místo souboru může ležet i složka stejného jména. */
 export const textAt = (fs, path) => (fs[path]?.t === 'f' ? fs[path].c : undefined);
+
+/** Dostane se uživatel k cestě přes všechny složky nad ní? */
+export function reachable(fs, path, user) {
+  try {
+    at(fs, path, user);
+    return true;
+  } catch (error) {
+    if (!(error instanceof FsError)) throw error;
+    return false;
+  }
+}
 
 /** Smí uživatel soubor přečíst? Rozhodují i práva všech složek nad ním. */
 export function readable(fs, path, user) {

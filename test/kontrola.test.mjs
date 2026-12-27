@@ -953,7 +953,7 @@ test('git restore, kterému stojí v cestě zavřená složka, nechá připraven
 test('git add ani commit -a nezjistí nic o souboru v zavřené složce, nečitelný soubor odmítnou', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server', 'mkdir d', 'echo pwd > d/x', 'git add .', 'git commit -m a', 'sudo chmod +x d/x', 'sudo chown root d', 'sudo chmod 700 d');
-  assert.match(run(S, 'git add d; echo $?; git diff --cached; git commit -am b; git status -s'), /could not open directory 'd\/'[\s\S]*\n0\nOn branch main\nno changes added to commit/);
+  assert.match(run(S, 'git add d; echo $?; git diff --cached; git commit -am b; git status -s'), /could not open directory 'd\/'[\s\S]*\n0\nd\/x: Permission denied\nOn branch main\nno changes added to commit/);
   assert.match(run(S, 'chmod 000 VERSION', 'git add VERSION; echo $?'), /open\("VERSION"\): Permission denied[\s\S]*\n128\n$/);
 });
 
@@ -1022,6 +1022,67 @@ test('grep: -e bez hodnoty je chyba a vstup z roury má jméno', () => {
   const S = startOf('m1');
   assert.match(run(S, 'echo x > f', 'grep x f -e; echo $?'), /requires an argument -- 'e'\n2\n$/);
   assert.equal(run(S, 'echo x | grep -H x; echo x | grep -l x; echo x | grep x f -'), '(standard input):x\n(standard input)\nf:x\n(standard input):x\n');
+});
+
+test('nečitelný soubor, který git nesleduje, nezastaví git add . a krok s vydáním jde splnit', () => {
+  for (const [file, ...lines] of [
+    ['config.ini', 'echo "port = 8080" > config.ini', 'chmod 600 config.ini', 'sudo chown root config.ini'],
+    ['README.md', 'chmod 600 README.md', 'sudo chown root README.md'],
+    ['VERSION', 'echo 1 > VERSION', 'sudo chown root VERSION'],
+  ]) {
+    const S = at('m4', 'release');
+    run(S, 'cd ~/krypta-server', ...lines);
+    if (file === 'config.ini') assert.equal(run(S, 'git add .; echo $?; git add -A ./; echo $?'), '0\n0\n');
+    solve(S);
+    assert.notEqual(step(S), 'release', file);
+  }
+});
+
+test('git diff neukáže obsah souboru ze zavřené složky, ale soubor ve složce, do které se dá jen vstoupit, git přidá', () => {
+  const S = twoClones();
+  run(S, 'cd ~/A', 'mkdir k', 'echo tajne > k/a', 'git add k', 'git commit -m k', 'echo nove > k/a', 'chmod 000 k');
+  for (const line of ['git diff', 'git diff HEAD', 'git diff k/a']) assert.equal(run(S, line), 'k/a: Permission denied\n', line);
+  assert.match(run(S, 'chmod 311 k', 'git add k/a; echo $?; git diff --cached'), /\n0\ndiff --git a\/k\/a b\/k\/a\n-tajne\n\+nove\n$/);
+});
+
+test('git restore: připravené smazání není známý soubor a nezměněný soubor v zamčené složce nevadí', () => {
+  const S = twoClones();
+  assert.match(run(S, 'cd ~/A', 'rm README.md', 'git add .', 'git restore README.md; echo $?'), /did not match any file\(s\) known to git\n1\n$/);
+  assert.equal(run(S, 'git restore --staged README.md && git restore README.md; echo $?; ls README.md'), '0\nREADME.md\n');
+  run(S, 'mkdir docs', 'echo a > docs/a', 'git add docs', 'git commit -m d', 'echo x > CHANGELOG.md', 'chmod a-w docs');
+  assert.equal(run(S, 'git restore .; echo $?; git status -s'), '0\n');
+});
+
+test('sed -i na /dev/null nespadne, grep -s mlčí a --color neschová -e bez hodnoty', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, 'echo x > f', "sed -i 's/x/y/' f /dev/null", 'cat f'), 'y\n');
+  assert.equal(run(S, 'mkdir d', 'echo y > d/a', 'echo y > d/b', 'chmod 000 d/b', 'grep -rs y d; echo $?; grep -s y neni; echo $?'), 'd/a:y\n2\n2\n');
+  assert.match(run(S, 'grep --color y f -e; echo $?'), /requires an argument -- 'e'\n2\n$/);
+});
+
+test('hvězdičky berou emoji jako jeden znak', () => {
+  const S = startOf('m1');
+  assert.equal(run(S, 'mkdir d', 'cd d', "touch '😀.txt' ab.txt", 'ls ?.txt'), '😀.txt\n');
+  assert.equal(run(S, 'rm [!😀]*', 'ls'), '😀.txt\n');
+});
+
+test('po přejmenování logu poradí nápověda restart hry a pravidlo pak platí', () => {
+  for (const line of ['cd ~/apps/server/logs; mv server.log server.log.old', 'mv ~/apps/server/logs/server.log ~/server.log']) {
+    const S = at('boss', 'rotate');
+    while (S.shell.length > 1) run(S, 'exit');
+    run(S, `ssh vps-03 '${line}'`);
+    assert.match(game.currentStep(S).solution(S).map(({ cmd }) => cmd).join('\n'), /systemctl restart krypta/);
+    solve(S);
+    assert.notEqual(step(S), 'rotate', line);
+  }
+});
+
+test('službu se jménem, které systemd nevezme, nejde zapnout a mise jde dohrát', () => {
+  const S = at('m2', 'service');
+  run(S, 'ssh vps-01', "printf '[Service]\\nUser=deploy\\nWorkingDirectory=/home/deploy/apps/server\\nExecStart=/home/deploy/apps/server/krypta-server\\n[Install]\\nWantedBy=multi-user.target\\n' | sudo tee '/etc/systemd/system/moje hra.service'", 'sudo systemctl daemon-reload');
+  assert.match(run(S, "sudo systemctl enable --now 'moje hra'; echo $?"), /Invalid unit name "moje hra\.service"[\s\S]*not found\.\n5\n$/);
+  finish(S, 'm2');
+  assert.equal(S.stage, 'done');
 });
 
 test('git nehlásí úspěch, když nic neudělal', () => {

@@ -82,7 +82,7 @@ const reading = (ctx, name, args, known, valued = '', long = {}) => understood(c
 function understood(ctx, name, args, known, valued, long, ending) {
   const found = split(args, valued, long);
   const strange = [...found.flags].find((flag) => !(known + valued).includes(flag)) ?? (found.values.n && !valued.includes('n') ? found.values.n : null);
-  const empty = [...found.flags].find((flag) => valued.includes(flag) && found.values[flag] === undefined);
+  const empty = [...found.flags].find((flag) => flag && valued.includes(flag) && found.values[flag] === undefined);
   if (!strange && !empty) return found;
   ctx.err(strange ? `simulátor: ${name} neumí volbu ${strange.startsWith('--') ? strange : `-${strange}`}${ending}\n` : `${name}: option requires an argument -- '${empty}'\n`);
   return null;
@@ -500,7 +500,7 @@ function sed(ctx, args) {
   const texts = new Map();
   for (const file of files) {
     const path = ctx.path(file);
-    if (!vfs.readable(ctx.fs, path, ctx.user)) continue;
+    if (!ctx.fs[path] || !vfs.readable(ctx.fs, path, ctx.user)) continue; // chybu vypíše až zápis
     const before = texts.get(path) ?? ctx.fs[path].c;
     if (inPlace) texts.set(path + inPlace, before);
     texts.set(path, change(before));
@@ -679,6 +679,7 @@ export const COMMANDS = {
       const whole = flags.has('x') ? 'x' : flags.has('w') ? 'w' : '';
       const fits = (line) => (whole ? !shots(pattern, line, whole).next().done : matches(pattern, line));
       const deep = flags.has('r') || flags.has('R');
+      const calm = flags.has('s') ? derive(ctx, { err: () => {} }) : ctx; // -s mlčí o souborech, které nejdou přečíst
       let shut = false;
       let folders = 0;
       const files = deep
@@ -689,12 +690,12 @@ export const COMMANDS = {
           // Cesta se vypisuje tak, jak ji hráč zadal.
           const shown = (path) => (path === root ? w : `${words.length ? `${w.replace(/\/+$/, '')}/` : ''}${path.slice(root === '/' ? 1 : root.length + 1)}`);
           const inside = vfs.walk(ctx.fs, root, ctx.user);
-          for (const path of inside.denied) ctx.err(`grep: ${shown(path)}: Permission denied\n`);
+          for (const path of inside.denied) calm.err(`grep: ${shown(path)}: Permission denied\n`);
           shut ||= inside.denied.length > 0;
           return inside.found.filter((path) => ctx.fs[path].t === 'f').map(shown);
         })
         : words;
-      const read = folders && !files.length ? { list: [], code: 0 } : inputs(ctx, 'grep', files); // prázdná složka není vstup z roury
+      const read = folders && !files.length ? { list: [], code: 0 } : inputs(calm, 'grep', files); // prázdná složka není vstup z roury
       const many = files.length > 1 || folders > 0;
       const naming = [...flags].filter((flag) => flag === 'h' || flag === 'H').at(-1);
       const around = { before: Number(values.B ?? values.C ?? 0), after: Number(values.A ?? values.C ?? 0) };

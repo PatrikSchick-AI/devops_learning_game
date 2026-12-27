@@ -96,7 +96,7 @@ function freePanel(S, tools) {
 }
 
 /** Úvod mise přes celou obrazovku. */
-export function briefing(S, { start }) {
+export function briefing(S, { start, learn }) {
   const mission = game.missionOf(S);
   const first = mission.id === 'm1';
   return h('section', { class: 'briefing' },
@@ -110,6 +110,7 @@ export function briefing(S, { start }) {
       h('li', {}, 'Hra se ukládá sama do tohohle prohlížeče.')) : null,
     h('h3', {}, 'Za co jsou hvězdy'), starList(S, mission),
     S.money !== 300 ? h('p', { class: 'comment' }, `Na účtu máš $${number(S.money)}.`) : null,
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'start', 'data-focus': '', onclick: start }, first ? 'Začít' : 'Jdu na to')),
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'start', 'data-focus': '', onclick: start }, first ? 'Začít' : 'Jdu na to'),
+      first ? h('button', { type: 'button', class: 'secondary', 'data-key': 'learn', onclick: learn }, 'Nejdřív se naučit SSH') : null),
     h('p', { class: 'comment' }, 'Nebo napiš do terminálu ', h('code', {}, 'start'), '.'));
 }

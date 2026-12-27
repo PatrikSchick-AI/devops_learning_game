@@ -2,6 +2,7 @@
 import { h, number, s } from './dom.js';
 import { BRANCHES, SKILLS } from '../content/skills.js';
 import { MISSIONS } from '../content/missions.js';
+import { COURSES } from '../content/courses.js';
 import { inventory } from '../engine/world.js';
 import { starList, stars } from './mission.js';
 
@@ -19,7 +20,7 @@ function places(index, count) {
   return plan.map(([ring, shift]) => at(angle + shift, ring));
 }
 
-export function treeView(S, { selected, select }) {
+export function treeView(S, { selected, select, openCourse }) {
   const skill = SKILLS.find((k) => k.id === selected) ?? SKILLS[0];
   const have = SKILLS.filter((k) => S.skills[k.id]).length;
   const lines = [];
@@ -50,10 +51,10 @@ export function treeView(S, { selected, select }) {
       h('div', { class: 'tree' },
         s('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true', class: 'tree-lines' }, lines),
         h('div', { class: 'tree-core', 'aria-hidden': 'true' }, 'PRODUCTION'), branches),
-      detail(S, skill)));
+      detail(S, skill, openCourse)));
 }
 
-function detail(S, skill) {
+function detail(S, skill, openCourse) {
   const open = S.skills[skill.id];
   return h('aside', { class: 'panel skill-detail', 'aria-live': 'polite' },
     h('p', { class: 'comment acid' }, `// ${BRANCHES.find((b) => b.id === skill.branch).name}`),
@@ -63,6 +64,7 @@ function detail(S, skill) {
     h('p', {}, skill.what),
     skill.pitfall ? h('p', { class: 'learned' }, h('b', {}, 'Na co si dát pozor: '), skill.pitfall) : null,
     skill.commands?.length ? h('dl', { class: 'commands' }, skill.commands.map(([cmd, does]) => [h('dt', {}, h('code', {}, cmd)), h('dd', {}, does)])) : null,
+    openCourse && COURSES.some((course) => course.skill === skill.id) ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'course', onclick: openCourse }, 'Projít krok za krokem')) : null,
     h('h3', {}, 'Zdroje'),
     h('ul', { class: 'sources' }, skill.sources.map(({ title, url }) => h('li', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, title)))));
 }

@@ -41,6 +41,10 @@ export const newCourse = (seed) => {
 };
 /** Otevře lekci od začátku. Rozdělaná práce v té předchozí zmizí, její výsledek ne. */
 export const openLesson = (S, id) => startLesson(id, { seed: S.seed + 1, results: S.course.results });
+/** Přehled lekcí. Rozdělaná lekce pod ním čeká, jak byla. */
+export function showOverview(S, open) {
+  S.course.opened = !open;
+}
 export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.course.lesson) + 1] ?? null;
 
 /** Před závěrečným úkolem si kurz schová svět, aby šel úkol zkusit znovu. */
@@ -165,6 +169,7 @@ export function switchWindow(S, index) {
 
 export const complete = (S, text) => (S.mode ? { line: text, options: [] } : game.complete(S, text));
 export const saveFile = (S, text) => game.saveFile(S, text);
+export const { prompt, reopenEditor } = game;
 export function closeEditor(S) {
   game.closeEditor(S);
   return settle(S);

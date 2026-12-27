@@ -1,5 +1,5 @@
 extends "res://nastroje/vstupy.gd"
-## Co hráč udělá v nevhodnou chvíli a co když terminálová hra spadne nebo se zasekne. Skutečné klávesy a kliky, obraz nepotřebuje:
+## Co hráč udělá v nevhodnou chvíli, co z každé odpovědi Karlovi vzejde druhý den a co když terminálová hra spadne nebo se zasekne. Skutečné klávesy a kliky, obraz nepotřebuje:
 ## XDG_DATA_HOME=$(mktemp -d) godot --headless --path godot -s res://nastroje/zkouska_potize.gd [-- <jméno jedné zkoušky>]
 
 const R := Rezie.Rezim
@@ -17,13 +17,35 @@ var pocitac: Node
 func _initialize() -> void:
 	root.size = Vector2i(1920, 1080)
 	var chci := OS.get_cmdline_user_args()
-	for z: Callable in [pauza_za_chuze, klik_vedle_nabidky, karel_cekal_az_do_noci, klepani_pri_zrychleni, rozmyslena_postel, vycerpani_za_chuze,
+	for z: Callable in [tri_odpovedi, pauza_za_chuze, klik_vedle_nabidky, karel_cekal_az_do_noci, klepani_pri_zrychleni, rozmyslena_postel, vycerpani_za_chuze,
 			pad_pred_noci, zaseknuty_proces, dny_a_navrat_mise, nova_hra_po_padu]:
 		if not chci.is_empty() and z.get_method() not in chci: continue
 		await _cista_hra()
 		await z.call()
 	Engine.time_scale = 1.0
 	konec()
+
+
+## Každou odpověď odehraje do sedmi večer druhého dne, čas běží jako hráči při dvanáctinásobku.
+func tri_odpovedi() -> void:
+	var konce := []
+	for odpoved in [1, 2, 3]:
+		if odpoved > 1: await _cista_hra()
+		var penize := hra.penize
+		await _bez_karla(odpoved)
+		var hned := [hra.penize - penize, hra.zakazka.get("termin", 0.0), hra.volba]
+		await _jdi_spat()
+		await _prospi()
+		Engine.time_scale = 6.0
+		var klepal: Array[int] = []  # pole, protože lambda vnější číslo jen zkopíruje
+		await az(func() -> bool:
+			if hra.kde_je_karel() == &"klepe" and klepal.is_empty(): klepal.append(int(hra.minuty() / 60.0))
+			if rezie.rychlost < 3: hud._zmen_rychlost(3)
+			return hra.den() == 2 and hra.minuty() >= 19 * 60 + 10, 900.0)
+		konce.append([hned, klepal, hra.reputace, hra.zpravy.map(func(z: Dictionary) -> String: return z.text)])
+	over("za peníze: záloha hned a druhý den v sedm stojí za dveřmi", konce[0][0] == [1500, 1440.0 + 19 * 60, "penize"] and konce[0][1] == [19], konce[0])
+	over("za pizzu: nic hned, druhý den tě Karel doporučí", konce[1][0][0] == 0 and konce[1][0][2] == "pizza" and konce[1][1].is_empty() and konce[1][2] > 0 and "Říkal jsem o tobě" in "".join(konce[1][3]), konce[1])
+	over("odmítnutí: žádná zakázka, druhý den horší pověst a Karel zpátky v pět", konce[2][0] == [0, 0.0, "odmitnout"] and konce[2][1] == [17] and konce[2][2] < 0, konce[2])
 
 
 # ---------------------------------------------------------------- co hráč udělá v nevhodnou chvíli
@@ -211,12 +233,12 @@ func _odklepej(hotovo: Callable) -> void:
 		return false, 60.0)
 
 
-## Vezme Karlovu zakázku za peníze a počká, až odejde a zavře.
-func _bez_karla() -> void:
+## Odpoví Karlovi (1 peníze, 2 pizza, 3 ne) a počká, až odejde a zavře.
+func _bez_karla(odpoved := 1) -> void:
 	await klavesa(KEY_E)
 	await az(func() -> bool: return rezie.rezim == R.ROZHOVOR)
 	await _odklepej(func() -> bool: return rezie._volby.size() == 3)
-	await klavesa(KEY_1)
+	await klavesa((KEY_0 + odpoved) as Key)
 	await _odklepej(_v_byte)
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 

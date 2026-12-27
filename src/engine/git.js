@@ -178,7 +178,7 @@ export function pullRepo(S, host, path, user) {
   const refuse = (text) => ({ ok: false, text });
   const names = (list) => list.map((name) => `\t${name}\n`).join('');
   if (repo.base === target.hash) return { ok: true, changed: false, text: 'Already up to date.\n' };
-  if (repo.ahead.length) return refuse('fatal: Not possible to fast-forward, aborting.\n');
+  if (repo.ahead.length) return refuse('fatal: Not possible to fast-forward, aborting.\nhint: tvůj commit zůstal jen tady; zahodí ho git reset --hard origin/main\n');
   if (diskFull(host)) return refuse('fatal: write error: No space left on device\n');
   const local = changes(S, host, path);
   const before = local.committed;
@@ -212,6 +212,7 @@ const OPTIONS = {
   commit: { known: ['-a', '--all', '-q', '--quiet', '-v', '--verbose'], valued: ['-m', '--message'] },
   push: { known: ['-u', '--set-upstream', '-q', '--quiet', '-v', '--verbose'] },
   pull: { known: ['-q', '--quiet', '-v', '--verbose', '--ff-only', '--ff', '--no-rebase'] },
+  reset: { known: ['--hard'] },
   restore: { known: ['-S', '--staged', '-W', '--worktree', '-q', '--quiet'] },
 };
 
@@ -375,6 +376,28 @@ const VERBS = {
     ctx[result.ok ? 'out' : 'err'](result.text);
     return result.ok ? 0 : 1;
   },
+  /** Jen zahození místních commitů a změn: reset --hard [HEAD | origin/main]. */
+  reset(ctx, { path, repo, state }, { flags, words: [to = 'HEAD', ...more] }) {
+    if (!flags.has('--hard') || more.length || !['HEAD', 'origin/main'].includes(to)) {
+      ctx.err('simulátor: git reset umí jen --hard HEAD a --hard origin/main, nic se nezměnilo\n');
+      return 1;
+    }
+    const ahead = to === 'origin/main' ? [] : repo.ahead;
+    const { files, hash, msg } = headOf(ctx.S, { ...repo, ahead });
+    const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
+    const changed = Object.keys(files).filter((name) => get(state.disk, name) !== files[name]);
+    // Napřed všechny překážky, ať se nevrátí jen půlka souborů.
+    const blocked = [...extra, ...changed].find((name) => ctx.fs[`${path}/${name}`]?.t === 'd' || !writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user));
+    if (blocked) {
+      ctx.err(`error: unable to unlink old '${blocked}': Permission denied\nfatal: Could not reset index file to revision '${to}'.\n`);
+      return 1;
+    }
+    Object.assign(repo, { ahead, index: {} });
+    for (const name of extra) delete ctx.fs[`${path}/${name}`];
+    for (const name of changed) place(ctx.fs, `${path}/${name}`, files[name], ctx.user);
+    ctx.out(`HEAD is now at ${hash} ${msg}\n`);
+    return 0;
+  },
   /** --staged jen vyjme soubor z připravených změn, práci na disku nechá být. */
   restore(ctx, { path, repo, state }, { flags, words }) {
     if (!words.length) {
@@ -384,6 +407,8 @@ const VERBS = {
     const index = flags.has('-S') || flags.has('--staged');
     const disk = !index || flags.has('-W') || flags.has('--worktree');
     const source = index ? state.committed : state.next;
+    // Napřed všechna jména, teprve pak první změna: kvůli překlepu v druhém jméně se nesmí vrátit soubor z prvního.
+    const wanted = [];
     for (const word of words) {
       const names = select(ctx, path, word, Object.keys({ ...source, ...repo.index }));
       if (!names) return 128;
@@ -391,6 +416,9 @@ const VERBS = {
         ctx.err(`error: pathspec '${word}' did not match any file(s) known to git\n`);
         return 1;
       }
+      wanted.push(names);
+    }
+    for (const names of wanted) {
       if (index) for (const name of names) delete repo.index[name];
       if (!disk) continue;
       for (const name of names.filter((n) => get(source, n) !== undefined)) {
@@ -418,6 +446,10 @@ function refuseLocked(ctx, state, names) {
 
 /** Soubory repozitáře, které odpovídají zadané cestě: přesně tenhle, nebo všechno ve složce. */
 function select(ctx, path, word, names) {
+  if (word === '') {
+    ctx.err('fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths\n');
+    return null;
+  }
   const full = ctx.path(word);
   if (full === path) return names;
   if (!full.startsWith(`${path}/`)) {
@@ -463,7 +495,7 @@ export function git(outer, argv) {
     return 129;
   }
   if (verb === 'clone') return clone(ctx, parsed.words);
-  if (['init', 'checkout', 'switch', 'branch', 'merge', 'rebase', 'stash', 'reset', 'tag', 'fetch', 'revert', 'cherry-pick', 'rm', 'mv', 'clean'].includes(verb)) {
+  if (['init', 'checkout', 'switch', 'branch', 'merge', 'rebase', 'stash', 'tag', 'fetch', 'revert', 'cherry-pick', 'rm', 'mv', 'clean'].includes(verb)) {
     ctx.err(`simulátor: git ${verb} tady není potřeba, vystačíš si s clone, status, add, commit, push, pull, log, diff a restore\n`);
     return 1;
   }

@@ -56,6 +56,10 @@ func zavri() -> void:
 	Styl.prolni(self, false)
 
 
+func nabizi(id: Variant) -> bool:
+	return otevreno and id in _ids
+
+
 func klavesa(kod: Key, cislo: int) -> bool:
 	if cislo > 0:
 		_seznam.potvrd(cislo - 1)

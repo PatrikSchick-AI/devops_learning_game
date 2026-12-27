@@ -93,7 +93,7 @@ export function pohled(S) {
   const t = traffic(S);
   return {
     den: S.day, hodiny: clockText(S.clock), penize: S.money, prace: S.work, spokojenost: S.demand ? satisfaction(S, t) : null, odezva: t.reachable ? Math.round(t.latency) : null,
-    muze_spat: game.canSleep(S), terminal: terminal(S), editor: editor(S), mise: mise(S), sit: sit(S, t),
+    muze_spat: game.canSleep(S), hotove: MISSIONS.filter(({ id }) => S.stars[id]?.done).map(({ title }) => title), terminal: terminal(S), editor: editor(S), mise: mise(S), sit: sit(S, t),
     zpravy: S.discord.map(({ who, text, at }) => ({ kdo: who, text, cas: clockText(at) })),
   };
 }

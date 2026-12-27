@@ -629,3 +629,130 @@ test('uložení rozbité pádem na začátku mise 04 se vrátí před misi a jde
   assert.equal(world.traffic(S).backends.length, 10);
   finish(S, 'm4');
 });
+
+// ---------------------------------------------------------------- jméno, které v bashi znamená něco jiného
+
+test('prázdné jméno není aktuální složka', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir -p projekt/dulezite', 'echo prace > projekt/dulezite/plan', 'cd projekt');
+  assert.match(run(S, 'rm -rf "$NENI"; chmod 000 ""; cp dulezite/plan ""; ls ""'), /No such file or directory/);
+  assert.equal(run(S, '[ -d "" ] || echo neni', 'cat dulezite/plan'), 'neni\nprace\n');
+});
+
+test('vlnovku v uvozovkách shell nerozbalí, v přiřazení ano a Ansible si ji rozbalí sám', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir zaloha', 'echo prace > zaloha/plan');
+  assert.match(run(S, 'rm -r "~/zaloha"'), /No such file or directory/);
+  assert.equal(run(S, 'export KDE=~/zaloha', 'cat $KDE/plan', 'JINAM=~/zaloha', 'cat $JINAM/plan', 'cd zaloha', 'cd', 'pwd'), 'prace\nprace\n/home/dev\n');
+  const T = at('m4', 'playbook');
+  run(T, 'cd ~/ansible', 'printf -- "- hosts: vps-01\n  tasks:\n    - shell: { cmd: pwd > kde, chdir: ~/apps }\n" > kde.yml', 'ansible-playbook -i inventory.ini kde.yml');
+  assert.equal(run(T, "ssh vps-01 'cat ~/apps/kde'"), '/home/deploy/apps\n');
+  run(T, 'printf "[defaults]\\ninventory = ~/ansible/inventory.ini\\nhost_key_checking = False\\n" > ~/ansible/ansible.cfg');
+  assert.match(run(T, 'ansible vps-01 -m ping'), /SUCCESS/);
+});
+
+test('cd se dvěma složkami nikam nejde, $PWD a $HOSTNAME platí', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir stary novy', 'echo a > stary/f', 'echo b > f');
+  assert.match(run(S, 'cd stary novy && rm f'), /too many arguments/);
+  assert.equal(run(S, 'cat stary/f f', 'cd stary', 'cp f $PWD/g', 'cat g', 'echo $HOSTNAME'), 'a\nb\na\nnotebook\n');
+});
+
+test('mv a cp nepřepíšou, co samy právě vytvořily', () => {
+  for (const command of ['mv', 'cp']) {
+    const S = startOf('m1');
+    run(S, 'mkdir a b cil', 'echo prvni > a/x; echo druhy > b/x');
+    assert.match(run(S, `${command} a/x b/x cil/`), /will not overwrite just-created/);
+    assert.equal(run(S, 'cat cil/x b/x'), 'prvni\ndruhy\n');
+  }
+});
+
+test('přesměrování do proměnné s mezerou nic nepřepíše', () => {
+  const S = startOf('m1');
+  run(S, 'F="moje poznamky"', 'echo stare > "moje poznamky"');
+  assert.match(run(S, 'echo nove > $F'), /\$F: ambiguous redirect/);
+  assert.equal(run(S, 'cat "moje poznamky"', 'echo nove > "$F"', 'cat "moje poznamky"'), 'stare\nnove\n');
+});
+
+test('program puštěný přes nohup přežije, že si smaže nohup.out', () => {
+  const S = startOf('m1');
+  assert.doesNotThrow(() => run(S, 'nohup bash -c "rm nohup.out; echo ahoj"'));
+  assert.equal(run(S, 'pwd'), '/home/dev\n');
+});
+
+// ---------------------------------------------------------------- git
+
+test('git restore s jedním překlepem nevrátí nic', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'echo x > todo.txt', 'echo rozepsano > CHANGELOG.md');
+  assert.match(run(S, 'git restore CHANGELOG.md todo.txt'), /pathspec 'todo.txt' did not match/);
+  assert.match(run(S, 'git restore ""'), /empty string is not a valid pathspec/);
+  assert.equal(run(S, 'cat CHANGELOG.md'), 'rozepsano\n');
+});
+
+test('git reset --hard zahodí místní commit i změny, jinou podobu odmítne', () => {
+  const S = at('m4', 'release');
+  run(S, 'cd ~/krypta-server', 'git restore .');
+  const puvodni = run(S, 'cat CHANGELOG.md', 'ls');
+  run(S, 'echo x > navic', 'git add .', 'git commit -m pokus', 'echo rozepsano > CHANGELOG.md');
+  assert.match(run(S, 'git reset', 'git reset --soft HEAD', 'git reset --hard HEAD~1'), /nic se nezměnilo/);
+  assert.match(run(S, 'git status'), /ahead of 'origin\/main'/);
+  run(S, 'git reset --hard');
+  assert.match(run(S, 'git status', 'ls'), /ahead of[^]*navic/);
+  assert.match(run(S, 'git reset --hard origin/main'), /^HEAD is now at/);
+  assert.equal(run(S, 'cat CHANGELOG.md', 'ls'), puvodni);
+  assert.doesNotMatch(run(S, 'git status'), /ahead/);
+});
+
+test('commit, který zůstal na serveru, nasazení nezastaví: nápověda ho zahodí a Ansible taky', () => {
+  const commit = ['ssh vps-01', 'cd ~/apps/server', 'echo x >> README.md', 'git add .', 'git commit -m x', 'exit'];
+  const S = at('m4', 'manual');
+  run(S, ...commit);
+  assert.match(run(S, "ssh vps-01 'cd ~/apps/server && git pull'"), /Not possible to fast-forward[^]*git reset --hard origin\/main/);
+  solve(S);
+  assert.notEqual(step(S), 'manual');
+  const T = at('m4', 'playbook');
+  run(T, ...commit);
+  solve(T);
+  assert.notEqual(step(T), 'playbook');
+});
+
+// ---------------------------------------------------------------- kroky a noc
+
+test('mise 02 jde dohrát, i když log s posledními slovy hry není odkud vzít', () => {
+  const S = game.newGame(1);
+  finish(S, 'm1');
+  game.interrupt(S);
+  run(S, 'cd', 'rm -rf ~/apps/server/logs', 'exit');
+  assert.equal(S.shell.length, 1);
+  game.nextMission(S);
+  game.startMission(S);
+  solve(S);
+  assert.equal(step(S), 'service');
+});
+
+test('smazaná složka ~/.ssh: nápověda ji založí a krok jde splnit', () => {
+  const S = at('m4', 'manual');
+  run(S, 'rm -rf ~/.ssh');
+  solve(S);
+  assert.notEqual(step(S), 'manual');
+});
+
+test('pravidlo logrotate, které nepatří rootovi, neprojde a postrčení to řekne', () => {
+  const S = at('boss', 'fleet');
+  run(S, 'ssh vps-05', `printf '${LOGS}/*.log {\\ndaily\\nrotate 7\\ncompress\\ncopytruncate\\n}\\n' > /tmp/krypta`, 'sudo mv /tmp/krypta /etc/logrotate.d/krypta');
+  assert.match(run(S, 'sudo logrotate -d /etc/logrotate.d/krypta'), /file owner is wrong/);
+  assert.match(nudge(S), /Na vps-05 pravidlo nepatří uživateli root/);
+  assert.match(run(S, 'sudo chown root /etc/logrotate.d/krypta', 'sudo logrotate -d /etc/logrotate.d/krypta'), /rotating pattern/);
+});
+
+test('noční playbook, po kterém hra nejede, není noc bez zásahu', () => {
+  const S = startOf('boss');
+  while (S.shell.length > 1) run(S, 'exit');
+  run(S, "ssh vps-09 'echo \"bind = 127.0.0.1\" > ~/apps/server/config.ini'");
+  const { report } = game.goToSleep(S);
+  const zaplata = report.events.find(({ title }) => title.startsWith('Vyšla'));
+  assert.equal(zaplata.ok, false);
+  assert.match(zaplata.text, /Hra po něm ale nejede na vps-09/);
+  assert.ok(report.manual > 0 && !report.patched);
+});

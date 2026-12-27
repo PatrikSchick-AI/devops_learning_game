@@ -96,6 +96,7 @@ export function at(fs, path, user) {
 const SLASH = /\/\.?$/;
 /** Uzel na cestě `text` tak, jak ji hráč napsal. Koncové lomítko smí mít jen složka: `rm soubor/` se souboru nesmí dotknout. */
 export function named(fs, path, text, user) {
+  if (text === '') throw new FsError('No such file or directory');
   const node = at(fs, path, user);
   if (node && node.t !== 'd' && SLASH.test(text)) throw new FsError('Not a directory');
   return node;

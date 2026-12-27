@@ -510,7 +510,8 @@ func spat(report: Dictionary = {}) -> Dictionary:
 		rano = maxf(rano, cas + 60.0)
 	_posun(rano - cas, Jak.SPI, kvalita, strop)
 	kav = 0
-	if noc and not navsteva.is_empty(): _navsteva_vzdala()
+	# Kdo klepal, když postava spala, ten to vzdal. Kdo zrovna přišel, ještě počká.
+	if noc and not navsteva.is_empty() and navsteva.do <= cas: _navsteva_vzdala()
 	_pockej()
 	if otisk: _zprava("posta", {"od": "Noční hlídka Krypty", "predmet": "Klidná noc" if spatne.is_empty() else "Noc s výpadkem", "text": Noc.hlaseni(report)})
 	kroky.append(_krok(&"rano" if noc else &"probudit", misto, &"vstan_z_postele", _ranni_text(noc, odpadl, not spatne.is_empty(), s_kafem)))
@@ -566,7 +567,7 @@ func prijmi_udalosti(udalosti: Array) -> void:
 				_posun(12.0, Jak.UCI_SE)
 				energie = maxf(energie, minf(pred, 5.0))
 				_zmen("nalada", 2.0)
-				_zkus(10)
+				if _poprve(u): _zkus(10)
 			"mission":
 				_zmen("nalada", 8.0)
 				_zmen("stres", -5.0)
@@ -580,13 +581,21 @@ func prijmi_udalosti(udalosti: Array) -> void:
 				_zkus(50)
 			"star":
 				_zmen("nalada", 3.0)
-				_zkus(20)
+				if _poprve(u): _zkus(20)
 			"skill":
 				_ohlas("oznameni", "Nová dovednost: %s" % nazev)
-				_zkus(15)
+				if _poprve(u): _zkus(15)
 	_pockej()
 	_zmeneno = true
 	_vypust()
+
+
+## Vrácená mise se dá hrát pořád dokola, ale zkušenosti přidá každá věc jen jednou.
+func _poprve(u: Dictionary) -> bool:
+	var klic := "%s %s" % [u.type, u.get("title", "")]
+	if kolikrat.has(klic): return false
+	kolikrat[klic] = 1
+	return true
 
 
 # ---------------------------------------------------------------- signály

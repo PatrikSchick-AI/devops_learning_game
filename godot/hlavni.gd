@@ -3,6 +3,8 @@ extends Node3D
 
 const ULOZENO := "user://zivot.json"
 const UKLADAT_PO := 5.0
+## Tak dlouho po otázce, jestli smazat postup, se na odpověď nedá: může to být druhá půlka dvojkliku.
+const NEROZMYSLENE_MS := 600
 
 @onready var byt: Byt = $Byt
 @onready var kamera: Kamera = $Kamera
@@ -25,8 +27,9 @@ var _posledni_minuta := -1
 var _ulozit_za := UKLADAT_PO
 var _zmeneno := false
 var _chyba_ohlasena := false
-## Hráč už ví, že se při zavření okna nic neuložilo.
-var _varovan := false
+## Kam se odložil uložený byt, který nejde načíst.
+var _necitelny := ""
+var _otazka_od := 0
 
 
 func _ready() -> void:
@@ -67,6 +70,7 @@ func _ready() -> void:
 	hud.akce_mista.connect(_nabidka_pauzy)
 	hud.nastav({"jmeno": "Patrik", "rychlost": 1, "teplota": 8})
 	if ulozene.is_empty(): hud.napoveda_ovladani(true)
+	if _necitelny: hud.oznam("Uložený život v bytě nejde načíst, takže začíná znovu. Původní zůstal v souboru %s" % ProjectSettings.globalize_path(_necitelny), "spatne")
 	lampy_sviti = 1.0 if hra.sviti else 0.0
 	_svetlo(rezie.cas)
 
@@ -120,9 +124,7 @@ func uloz() -> bool:
 	_ulozit_za = UKLADAT_PO
 	var chyba := _zapis(JSON.stringify({"hra": hra.uloz(), "misto": String(ovladani.kde) if ovladani.kde else "pocitac"}))
 	_zmeneno = chyba != OK
-	if not _zmeneno:
-		_chyba_ohlasena = false
-		_varovan = false
+	if not _zmeneno: _chyba_ohlasena = false
 	elif hud.visible and not _chyba_ohlasena:
 		_chyba_ohlasena = true
 		hud.oznam("Postup v bytě se nepodařilo uložit (%s). Není plný disk?" % error_string(chyba), "spatne")
@@ -134,18 +136,16 @@ func _zapis(text: String) -> Error:
 	var docasny := ULOZENO + ".nove"
 	var f := FileAccess.open(docasny, FileAccess.WRITE)
 	if not f: return FileAccess.get_open_error()
-	var zapsano := f.store_string(text)
-	f.flush()  # plný disk se pozná až tady
-	var chyba := f.get_error()
+	f.store_string(text)
 	f.close()
-	if chyba or not zapsano: return chyba if chyba else ERR_FILE_CANT_WRITE
+	# Plný disk Godot u krátkého souboru nenahlásí, pozná se až na tom, co na něm opravdu je.
+	if FileAccess.get_file_as_string(docasny) != text: return ERR_FILE_CANT_WRITE
 	return DirAccess.rename_absolute(docasny, ULOZENO)
 
 
-## Skončí, jen když je postup uložený. Jinak se zeptá, a kdo zavře okno podruhé, toho už nezdržuje.
+## Skončí, jen když je postup uložený. Jinak se zeptá, a kdo zavře okno podruhé nad tou otázkou, toho už nezdržuje.
 func _skonci() -> void:
-	if uloz() or _varovan: return get_tree().quit()
-	_varovan = true
+	if uloz() or hud.nabizi(&"bez_ulozeni"): return get_tree().quit()
 	if pocitac.je_otevreny: pocitac.zavri()
 	_pauza([["konec", "Zkusit uložit znovu a skončit"], ["pokracovat", "Hrát dál"], ["bez_ulozeni", "Skončit bez uložení"]], "Postup nejde uložit")
 
@@ -154,7 +154,8 @@ func _nacti() -> Dictionary:
 	if not FileAccess.file_exists(ULOZENO): return {}
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(ULOZENO))
 	if d is Dictionary and Hra.nacti(d.get("hra")): return d
-	DirAccess.rename_absolute(ULOZENO, "%s.necitelny-%d" % [ULOZENO, int(Time.get_unix_time_from_system())])
+	_necitelny = "%s.necitelny-%d" % [ULOZENO, int(Time.get_unix_time_from_system())]
+	DirAccess.rename_absolute(ULOZENO, _necitelny)
 	return {}
 
 
@@ -191,9 +192,11 @@ func _pauza(moznosti: Array, nadpis := "Pauza") -> void:
 
 func _nabidka_pauzy(id: Variant) -> void:
 	match id:
-		&"znovu": _pauza([["pokracovat", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
-		&"opravdu": _nova_hra()
-		&"konec":
-			_varovan = false  # tady se hráč nerozhodl skončit za každou cenu
-			_skonci()
+		&"znovu":
+			_otazka_od = Time.get_ticks_msec()
+			_pauza([["pokracovat", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
+		&"opravdu":
+			if Time.get_ticks_msec() - _otazka_od < NEROZMYSLENE_MS: _nabidka_pauzy(&"znovu")
+			else: _nova_hra()
+		&"konec": _skonci()
 		&"bez_ulozeni": get_tree().quit()

@@ -145,6 +145,8 @@ const EVENTS = {
   zaplata(S) {
     const hosts = gameHosts(S);
     if (S.facts.nightly) {
+      const served = hosts.filter(serves);
+      const played = traffic(S).reachable;
       const version = publishNext(S, 'Bezpečnostní záplata');
       // Playbook se v noci opravdu spustí, takže rozbitý playbook nebo inventář ráno poznáš.
       const { cwd, cmd } = S.facts.nightly;
@@ -152,10 +154,15 @@ const EVENTS = {
       const ctx = makeContext(S, { host: 'notebook', user: 'dev', cwd, emit: (kind, text) => { said += text; } });
       runWords(ctx, cmd);
       const left = hosts.filter((h) => !runsLatest(S, h));
+      const broken = served.filter((h) => !left.includes(h) && !serves(h)); // záplatu mají, ale hra na nich po ní nejede
+      const names = (list) => list.map((h) => h.name).join(', ');
       const reason = /(?:ERROR\]: |FAILED! => |UNREACHABLE! => )(.*)/.exec(said)?.[1];
       return {
-        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length, playable: true, patched: !left.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
-        text: left.length ? `Noční playbook ji nedostal na ${left.map((h) => h.name).join(', ')}.${reason ? ` Hlásil: ${reason}` : ''}` : `Noční playbook ji nasadil na všech ${hosts.length} serverů.`,
+        title: `Vyšla bezpečnostní záplata ${version}`, manual: left.length + broken.length, playable: !played || traffic(S).reachable, patched: !left.length && !broken.length, learn: 'm4', by: 'Ansible', raises: 'noční playbook',
+        text: [
+          left.length ? `Noční playbook ji nedostal na ${names(left)}.${reason ? ` Hlásil: ${reason}` : ''}` : `Noční playbook ji nasadil na všech ${hosts.length} serverů.`,
+          broken.length && `Hra po něm ale nejede na ${names(broken)}.`,
+        ].filter(Boolean).join(' '),
       };
     }
     const byScript = Boolean(S.facts.scriptDeploy);

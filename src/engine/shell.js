@@ -49,7 +49,8 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, e
       this.emit('out', text);
     },
     err(text) { this.emit('err', text); },
-    path(text) { return vfs.resolve(this.cwd, text, this.home, this); },
+    /** Vlnovku rozbalí už shell. Co s ní zbylo, bylo v uvozovkách a je to obyčejné jméno: `rm -r "~/zaloha"` se domovské složky nedotkne. */
+    path(text) { return vfs.resolve(this.cwd, text.startsWith('~') ? `./${text}` : text, this.home, this); },
     read(text) {
       vfs.named(this.fs, this.path(text), text, this.user);
       const content = vfs.read(this.fs, this.path(text), this.user);
@@ -156,6 +157,8 @@ function variables(ctx, text) {
     else if (name === '#') value = String(ctx.args.length);
     else if (name === '@' || name === '*') value = ctx.args.join(' ');
     else if (/^\d$/.test(name)) value = name === '0' ? ctx.name : ctx.args[Number(name) - 1];
+    else if (name === 'PWD') value = ctx.cwd;
+    else if (name === 'HOSTNAME') value = ctx.H.name;
     else value = ctx.env[name];
     if (value === undefined && ctx.options.u) {
       ctx.err(`${ctx.name}: ${name}: unbound variable\n`);
@@ -214,7 +217,8 @@ function expandWord(ctx, parts) {
       }
       else {
         let text = part.s;
-        if (index === 0 && (text === '~' || text.startsWith('~/'))) text = ctx.home + text.slice(1);
+        // Bash rozbalí vlnovku i ve slově, které vypadá jako přiřazení: export SLOZKA=~/apps
+        if (index === 0) text = text.replace(/^([A-Za-z_]\w*=)?~(?=\/|$)/, (all, name = '') => name + ctx.home);
         if (!text.includes('$')) {
           current = (current ?? '') + text;
           magic ||= /[*?]/.test(text);
@@ -232,7 +236,7 @@ function expandWord(ctx, parts) {
   return words.flatMap((word) => (word.magic ? glob(ctx, word.s) : [word.s]));
 }
 
-/** Přiřazení a cíl přesměrování: jedno slovo, bez závorek, hvězdiček a dělení podle mezer. */
+/** Přiřazení: jedno slovo, bez závorek, hvězdiček a dělení podle mezer. */
 const expandSingle = (ctx, parts) => parts.map(({ s, q }, index) => {
   if (q === "'") return s;
   const text = q === '' && index === 0 && (s === '~' || s.startsWith('~/')) ? ctx.home + s.slice(1) : s;
@@ -395,6 +399,13 @@ function runSimple(ctx, node, background) {
   });
 }
 
+/** Cíl přesměrování. Víc slov, třeba z proměnné s mezerou, bash odmítne a nic nepřepíše. */
+function oneWord(ctx, parts) {
+  const words = expandWord(ctx, parts);
+  if (words.length === 1) return words[0];
+  throw Object.assign(new vfs.FsError('ambiguous redirect'), { target: literal(parts) });
+}
+
 /** Provede `work` s přesměrovaným vstupem a výstupem. Co se nasbíralo, zapíše, i když práce skončí předčasně. */
 function redirected(ctx, redirects, work) {
   if (!redirects.length) return work(ctx);
@@ -402,7 +413,7 @@ function redirected(ctx, redirects, work) {
   const files = { out: null, err: null };
   const collected = { out: '', err: '' };
   try {
-    for (const { op, parts } of redirects) openRedirect(ctx, run, files, op, parts && expandSingle(ctx, parts));
+    for (const { op, parts } of redirects) openRedirect(ctx, run, files, op, parts && oneWord(ctx, parts));
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;
     ctx.err(`bash: ${error.target}: ${error.message}\n`);

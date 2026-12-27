@@ -193,7 +193,8 @@ func _zmena(stav: Dictionary) -> void:
 
 func _udalosti(seznam: Array) -> void:
 	for u: Dictionary in seznam:
-		if u.type == "chce_spat": _jdi_spat()  # příkaz spat z terminálu, ať ho hráč napsal jakkoli
+		if u.type == "chce_spat":  # příkaz spat z terminálu, ať ho hráč napsal jakkoli
+			if je_otevreny: _jdi_spat()  # kdo mezitím vstal, ten si to rozmyslel
 		elif OZNAMENI.has(u.type): _prubeh.oznam(OZNAMENI[u.type], u.title)
 
 

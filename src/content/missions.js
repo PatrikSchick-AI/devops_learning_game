@@ -47,6 +47,7 @@ function restoreAliases(S) {
   const loose = /^(?:\s*(?:#.*)?\n)*\s*(?!host\b)[a-z]/i.test(rest);
   return [
     ...(fs[path] && !can(fs[path], 'dev', 2) ? [{ cmd: 'sudo chown dev ~/.ssh/config && chmod 600 ~/.ssh/config', why: 'Soubor teď nesmíš měnit. Tohle ho vrátí tobě.' }] : []),
+    ...(fs['/home/dev/.ssh'] ? [] : [{ cmd: 'mkdir -p ~/.ssh', why: 'Složka s nastavením ssh chybí.' }]),
     { edit: path, text: `${text}\n${loose ? 'Host *\n' : ''}${rest}`, cmd: 'nano ~/.ssh/config', why: 'Vrátí zkratky serverů. Bez nich je podle jména nenajde ssh, scp ani Ansible.' },
   ];
 }
@@ -274,6 +275,7 @@ const m2 = {
     for (const key of ['seenDown', 'seenDeath', 'deaths']) delete S.facts[key];
     dropSessions(S);
     if (!survives(S, 'crash', 'vps-01')) crash(S, vps1(S));
+    S.facts.noDeath = !keepsDeath(vps1(S)); // hráč log smazal nebo server restartoval už před misí
     S.demand = 10;
     S.term.push({ k: 'note', s: 'client_loop: send disconnect: Broken pipe\nNotebook usnul a spojení na vps-01 spadlo.\n' });
   },
@@ -296,7 +298,7 @@ const m2 = {
     {
       id: 'why', title: 'Zjisti, co ji zabilo',
       goal: 'Hra si vede deník ve složce logs. Najdi v něm poslední slova.',
-      check: (S) => Boolean(S.facts.seenDeath) || isService(S),
+      check: (S) => Boolean(S.facts.seenDeath) || isService(S) || S.facts.noDeath === true,
       nudge: (S) => (keepsDeath(vps1(S)) || Object.values(S.hosts).some(({ fs }) => Object.values(fs).some((node) => node.t === 'f' && showsDeath(S, node.c))) ? null
         : 'Log s posledními slovy hry už na serveru není. Vrať se na začátek mise tlačítkem Znovu nahoře, znovu ho najdeš tam.'),
       hints: [
@@ -800,11 +802,11 @@ function blocked(S, name) {
   const path = gameDir(S, name);
   if (!host.git[path] || !host.fs[`${path}/.git`]) return { owner: false, edits: false };
   const { staged, modified } = changes(S, host, path);
-  return { owner: host.fs[`${path}/.git`].o !== 'deploy', edits: staged.length + modified.length > 0 };
+  return { owner: host.fs[`${path}/.git`].o !== 'deploy', edits: staged.length + modified.length > 0, ahead: host.git[path].ahead.length > 0 };
 }
 /** Jeden server odliší složka, jméno služby i to, co mu na něm překáží. */
 const updateLine = (S, name) => [
-  `cd ${short(gameDir(S, name))}`, blocked(S, name).owner && 'sudo chown -R deploy .', blocked(S, name).edits && 'git restore --staged --worktree .',
+  `cd ${short(gameDir(S, name))}`, blocked(S, name).owner && 'sudo chown -R deploy .', blocked(S, name).ahead ? 'git reset --hard origin/main' : blocked(S, name).edits && 'git restore --staged --worktree .',
   'git pull', `sudo systemctl restart ${bare(unitOf(S, name))}`,
 ].filter(Boolean).join(' && ');
 /** Stačí na serveru obvyklý příkaz, aby na něm běžela nová verze? */
@@ -1338,6 +1340,8 @@ const boss = {
         const jam = left.length < 9 && left.map((name) => jammed(S, name)).find(Boolean);
         if (jam) return jam.why;
         if (elsewhere.length && left.length < 9) return `Na ${list(elsewhere)} leží hra v jiné složce (${short(gameDir(S, elsewhere[0]))}), takže tam pravidlo míří vedle. Jedno pravidlo může mít cest víc.`;
+        const foreign = left.filter((name) => Object.entries(S.hosts[name].fs).some(([path, node]) => path.startsWith(`${LOG_ROTATE}/`) && node.t === 'f' && node.o !== 'root'));
+        if (foreign.length) return `Na ${list(foreign)} pravidlo nepatří uživateli root, takže ho logrotate přeskočí. Pomůže sudo chown root.`;
         return left.length < 9 ? `Pravidlo ještě chybí na: ${list(left)}.` : null;
       },
       hints: [

@@ -196,17 +196,20 @@ function service(task, args) {
   return { changed };
 }
 
+/** Vlnovku v parametrech a v ansible.cfg si Ansible rozbalí sám, shell se k nim nedostane. */
+const homed = (ctx, path) => vfs.resolve(ctx.cwd, path, ctx.home, ctx);
+
 const command = (shell) => (task, args) => {
   const text = args.cmd ?? args._raw ?? '';
   if (!text) return { failed: 'no command given' };
   if (!shell && /[|&;<>]/.test(text)) return { failed: `modul command nejde přes shell, takže roury a && nezná. Použij modul shell: ${text}` };
   if (task.check) return { skipped: true };
   const { ctx, made } = runContext(task);
-  const shut = args.chdir && noEntry(ctx, args.chdir);
+  const shut = args.chdir && noEntry(ctx, homed(ctx, args.chdir));
   if (shut) return { failed: `Unable to change directory before execution: ${args.chdir}: ${shut}` };
-  if (args.chdir) ctx.cwd = ctx.path(args.chdir);
-  if (args.creates && look(ctx, args.creates).node) return { changed: false };
-  if (args.removes && !look(ctx, args.removes).node) return { changed: false };
+  if (args.chdir) ctx.cwd = homed(ctx, args.chdir);
+  if (args.creates && look(ctx, homed(ctx, args.creates)).node) return { changed: false };
+  if (args.removes && !look(ctx, homed(ctx, args.removes)).node) return { changed: false };
   const code = runText(ctx, text);
   if (code) return { failed: `non-zero return code (${code}): ${(made.err || made.out).trim()}` };
   return { changed: true, out: made.out };
@@ -260,8 +263,10 @@ function checkout(task, args) {
   const edited = [...new Set([...local.modified, ...local.staged])];
   if (edited.length && !yes(args.force)) return { failed: `Local modifications exist in the destination: ${dest} (force=no).` };
   if (edited.length && git(derive(ctx, { cwd: dest }), ['restore', '--staged', '--worktree', '.'])) return { failed: made.err.trim() };
+  const ahead = host.git[dest].ahead.length > 0; // commit, který na serveru zůstal, zahodí i skutečný modul
+  if (ahead && git(derive(ctx, { cwd: dest }), ['reset', '--hard', 'origin/main'])) return { failed: made.err.trim() };
   const pulled = pullRepo(S, host, dest, user);
-  return pulled.ok ? { changed: pulled.changed || edited.length > 0 } : { failed: pulled.text.trim() };
+  return pulled.ok ? { changed: pulled.changed || edited.length > 0 || ahead } : { failed: pulled.text.trim() };
 }
 
 function packages(task, args) {
@@ -554,8 +559,9 @@ function openInventory(ctx, path) {
   const wanted = path ?? configured(ctx, 'inventory');
   if (!wanted) throw new AnsibleError('Nevím, na kterých serverech pracovat. Přidej -i inventory.ini');
   if (wanted.endsWith(',')) return parseInventory(wanted.split(',').filter(Boolean).join('\n'));
-  if (ctx.fs[ctx.path(wanted)]?.t !== 'f') throw new AnsibleError(`Unable to parse ${ctx.path(wanted)} as an inventory source`);
-  return parseInventory(ctx.read(wanted));
+  const file = homed(ctx, wanted);
+  if (ctx.fs[file]?.t !== 'f') throw new AnsibleError(`Unable to parse ${file} as an inventory source`);
+  return parseInventory(ctx.read(file));
 }
 
 function guarded(ctx, work) {

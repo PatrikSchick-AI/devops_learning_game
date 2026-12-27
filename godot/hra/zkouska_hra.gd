@@ -464,6 +464,13 @@ func _noc_podruhe() -> void:
 	_den(h, 3, 22.0)
 	var cas := h.cas
 	_over("stejná noc podruhé neplatí", not h.spat(noci.po_prvni_misi).ok and h.cas == cas)
+	for prijde: Array in [[10.0, &"klepe"], [8.0, &"pryc"]]:
+		var pozde := _nova("odmitnout")
+		pozde.energie = 100.0
+		_den(pozde, 2, 2.0)
+		pozde.plan = [{"cas": H.DEN + prijde[0] * 60.0, "co": "karel_synovec", "kdyz": ""}]
+		pozde.spat()
+		_over("kdo spí do deseti: návštěva v %d je %s" % prijde, pozde.hodiny() == "10:00" and pozde.kde_je_karel() == prijde[1])
 
 
 func _vycerpani() -> void:
@@ -518,6 +525,11 @@ func _terminal() -> void:
 	_over("po první misi úroveň 2 a drobné na kafe", h.uroven() == 2 and h.penize == pred.penize + 200)
 	h.prijmi_udalosti([{"type": "mission", "title": "U mě to funguje"}])
 	_over("mise dohraná podruhé už peníze nepřidá", h.penize == pred.penize + 200 and h.mise.size() == 1)
+	var zkusenosti := h.zkusenosti
+	h.prijmi_udalosti([{"type": "step", "title": "Spusť ji"}, {"type": "star", "title": "U mě to funguje: Bez nápovědy"}, {"type": "skill", "title": "SSH", "id": "ssh"}])
+	_over("hvězda poprvé zkušenosti přidá, krok a dovednost podruhé ne", h.zkusenosti == zkusenosti + 20)
+	h.prijmi_udalosti([{"type": "star", "title": "U mě to funguje: Bez nápovědy"}])
+	_over("ani hvězda podruhé", h.zkusenosti == zkusenosti + 20)
 	_over("úkol se odškrtne", Array(h.panel(4).polozky).any(func(u: Dictionary) -> bool: return u.id == "krypta" and u.stav == "hotovo"))
 	h.prijmi_udalosti([null, 5, {}, {"type": "neznama"}, {"type": "night"}, {"type": "night", "report": "nic"}])
 	h.energie = 3.0

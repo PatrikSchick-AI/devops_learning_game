@@ -189,18 +189,6 @@ offset_right = 460.0
 offset_bottom = 260.0
 script = ExtResource("panel")
 
-[node name="Nabidka" type="MarginContainer" parent="Koren"]
-layout_mode = 1
-anchor_left = 0.0
-anchor_top = 0.0
-anchor_right = 0.0
-anchor_bottom = 0.0
-offset_left = 0.0
-offset_top = 0.0
-offset_right = 40.0
-offset_bottom = 40.0
-script = ExtResource("nabidka")
-
 [node name="Tma" type="Control" parent="Koren"]
 layout_mode = 1
 anchors_preset = 15
@@ -221,3 +209,15 @@ anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 script = ExtResource("budik")
+
+[node name="Nabidka" type="MarginContainer" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("nabidka")

@@ -14,6 +14,8 @@ for z in hra/zkouska_hra pohyb/zkouska_pohybu most/zkouska_most postavy/zkouska_
 done
 if ven=$("$p/nastroje/zkouska_pojistky.sh" 2>&1); then vysledek nastroje/zkouska_pojistky OK
 else vysledek nastroje/zkouska_pojistky CHYBA; grep CHYBA <<<"$ven"; spatne=1; fi
+if ven=$("$p/nastroje/zkouska_disku.sh" 2>&1); then vysledek nastroje/zkouska_disku OK
+else vysledek nastroje/zkouska_disku CHYBA; grep HRA <<<"$ven"; spatne=1; fi
 export VELIKOST
 for z in {nastroje/zkouska_{hry,dalsi_den,ovladani},pohyb/zkouska_kliku,hud/zkouska_{vstupy,stavu},pocitac/zkouska_pocitac}:1920x1080 svet/zkouska_svetla:256x256; do
 	VELIKOST=${z#*:}; z=${z%:*}

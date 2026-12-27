@@ -966,6 +966,11 @@ export function logrotate(ctx, args) {
     ctx.err(`error: cannot stat ${target}: ${error.message}\n`);
     return 1;
   }
+  const { o: owner, m: mode } = ctx.fs[path];
+  if (ctx.user === 'root' && (owner !== 'root' || mode & 0o022)) {
+    ctx.err(`error: Ignoring ${path} because ${owner !== 'root' ? 'the file owner is wrong (should be root or user with uid 0)' : 'it is writable by group or others'}.\n`);
+    return 1;
+  }
   const parsed = parseLogrotate(text);
   if (parsed.error) {
     ctx.err(`error: ${path}:${parsed.error}\n`);

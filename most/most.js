@@ -1,6 +1,6 @@
 // Most mezi 3D hrou a hrou PRODUCTION: jeden dotaz na řádku vstupu, jedna odpověď na řádku výstupu, obojí JSON.
 // Pravidla hry zůstávají v src/engine, tady je jen předávání, čas a ukládání do souboru.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as game from '../src/engine/game.js';
 import { MORNING } from '../src/engine/night.js';
@@ -13,6 +13,9 @@ const PRVNI_PULNOC = Math.floor(START_CLOCK / DEN) * DEN;
 /** První den hry má číslo 1 a mění se o půlnoci, stejně jako v bytě. */
 const denPodle = (clock) => Math.floor((clock - PRVNI_PULNOC) / DEN) + 1;
 
+/** Hodiny v bytě v sekundách serverů. Bez údaje z bytu NaN, a to se ničemu nerovná. */
+const casBytu = ({ den, minuty } = {}) => (Number.isFinite(den) && Number.isFinite(minuty) ? PRVNI_PULNOC + (den - 1) * DEN + Math.floor(minuty * 60) : NaN);
+
 /** Noc patří bytu: příkaz spat v terminálu si o ni jen řekne a postava nejdřív dojde do postele. */
 const chceSpat = (S) => (game.canSleep(S) ? { events: [{ type: 'chce_spat' }] } : null);
 
@@ -22,45 +25,58 @@ export class Most {
     this.seminko = seminko;
     this.S = game.newGame(seminko);
     this.zacatek = null; // stav před misí, sem vrací „tuhle misi od začátku“
+    this.naDisku = null; // co naposled přečetla nebo zapsala tahle hra
     this.#nacti();
   }
 
   #nacti() {
-    let text;
-    try {
-      text = readFileSync(this.soubor, 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') return;
-      throw error; // postup existuje, jen nejde přečíst: začít znovu by ho přepsalo
-    }
+    const text = this.#precti();
+    if (text === null) return;
     let S = null;
     try {
       const data = JSON.parse(text);
       S = game.restore(data.hra);
       pohled(S); // co nejde ukázat, to nejde ani hrát
+      game.run(game.restore(data.hra), 'true'); // a příkaz musí projít aspoň nanečisto
       this.zacatek = typeof data.zacatek === 'string' ? data.zacatek : null;
     } catch {
       S = null; // nečitelný soubor řeší další řádky
     }
-    if (S) this.S = S;
-    else {
+    if (S) {
+      this.S = S;
+      this.naDisku = text;
+    } else {
       const stranou = `${this.soubor}.necitelny-${Date.now()}`;
       renameSync(this.soubor, stranou);
       this.S.term.push({ k: 'note', s: `Uložený postup nejde načíst, takže hra začíná znovu. Původní zůstal v souboru ${stranou}.\n` });
     }
   }
 
+  /** Uložený postup, nebo null, když žádný není. Když existuje a jen nejde přečíst, je to chyba: začít znovu by ho přepsalo. */
+  #precti() {
+    try {
+      return readFileSync(this.soubor, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
   /** Zápis vedle a přejmenování, aby pád uprostřed nezničil předchozí postup. */
   #uloz() {
     mkdirSync(dirname(this.soubor), { recursive: true });
-    writeFileSync(`${this.soubor}.nove`, JSON.stringify({ hra: game.serialize(this.S), zacatek: this.zacatek }), { mode: 0o600 });
+    const ted = this.#precti();
+    if (ted !== null && ted !== this.naDisku) throw new Error('Postup mezitím uložila jiná spuštěná hra. Zavři ji a tuhle pusť znovu.');
+    const text = JSON.stringify({ hra: game.serialize(this.S), zacatek: this.zacatek });
+    writeFileSync(`${this.soubor}.nove`, text, { mode: 0o600 });
     renameSync(`${this.soubor}.nove`, this.soubor);
+    this.naDisku = text;
   }
 
   /** Hodiny i číslo dne jdou na serverech podle bytu, ale nikdy zpátky. */
-  #cas({ den, minuty } = {}) {
-    if (!Number.isFinite(den) || !Number.isFinite(minuty)) return;
-    const ted = PRVNI_PULNOC + (den - 1) * DEN + Math.floor(minuty * 60);
+  #cas(cas) {
+    const ted = casBytu(cas);
+    if (Number.isNaN(ted)) return;
     if (ted > this.S.clock) this.S.clock = ted;
     this.S.day = Math.max(this.S.day, denPodle(this.S.clock));
   }
@@ -92,6 +108,9 @@ export class Most {
         game.takeHint(S, id);
         return {};
       case 'spat': {
+        // Pád mezi uložením serverů a bytu: servery už tuhle noc mají za sebou, byt ne. Dostane ji podruhé, jinak by se dny rozešly.
+        const posledni = S.nights.at(-1);
+        if (posledni?.day === denPodle(casBytu(cas) - MORNING)) return { udalosti: [{ type: 'night', report: posledni }], rada: rada(S, posledni) };
         // Kdo jde spát po půlnoci, prospí ještě noc po předchozím dni.
         if (game.canSleep(S)) S.day = denPodle(S.clock - MORNING);
         const noc = game.goToSleep(S);
@@ -107,6 +126,7 @@ export class Most {
         return { vraceno: Boolean(zpet) };
       }
       case 'nova_hra':
+        if (this.naDisku !== null) copyFileSync(this.soubor, `${this.soubor}.predchozi`);
         this.S = game.newGame(this.seminko += 1);
         this.zacatek = null;
         this.#cas(cas);

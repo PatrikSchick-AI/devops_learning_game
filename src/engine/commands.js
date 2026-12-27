@@ -173,7 +173,11 @@ function list(ctx, args) {
 }
 
 function changeFolder(ctx, args) {
-  const target = args[0] === '-' ? ctx.env.OLDPWD ?? ctx.cwd : args[0] ?? '~';
+  if (args.filter((a) => a !== '--').length > 1) {
+    ctx.err('bash: cd: too many arguments\n');
+    return 1;
+  }
+  const target = args[0] === '-' ? ctx.env.OLDPWD ?? ctx.cwd : args[0] ?? ctx.home;
   const problem = noEntry(ctx, target);
   if (problem) {
     ctx.err(`${ctx.name}: cd: ${target}: ${problem}\n`);
@@ -211,6 +215,8 @@ const copyMove = (name) => (ctx, args) => {
     return 1;
   }
   const target = words.pop();
+  if (target === '') { ctx.err(`${name}: '': No such file or directory\n`); return 1; }
+  const made = new Set();
   return words.reduce((code, word) => guard(ctx, name, `'${word}' → '${target}'`, () => {
     const from = ctx.path(word);
     const node = existing(ctx, word);
@@ -222,6 +228,8 @@ const copyMove = (name) => (ctx, args) => {
     else if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
     else if (words.length > 1) throw new vfs.FsError('Not a directory');
     if (to === from) throw new vfs.FsError('are the same file');
+    if (made.has(to) && (name === 'mv' || node.t !== 'd')) throw new vfs.FsError(`will not overwrite just-created '${to}'`);
+    made.add(to);
     if (node.t === 'd' && to.startsWith(`${from}/`)) throw new vfs.FsError('cannot copy or move a directory into itself');
     if (name === 'mv' && vfs.essential(from)) throw new vfs.FsError(FORBIDDEN);
     if (name === 'cp' && node.t === 'd' && !['r', 'R', 'a'].some((flag) => flags.has(flag))) throw new vfs.FsError('-r not specified; omitting directory');
@@ -991,9 +999,10 @@ export const COMMANDS = {
         }
         ctx.err("nohup: ignoring input and appending output to 'nohup.out'\n");
         inner.toFile = true;
+        const opened = ctx.fs[file]; // smazaný soubor má program pořád otevřený
         inner.emit = (kind, text) => {
           if (kind === 'err') ctx.emit(kind, text);
-          else ctx.fs[file].c = (ctx.fs[file].c + text).slice(-vfs.TEXT_LIMIT);
+          else opened.c = (opened.c + text).slice(-vfs.TEXT_LIMIT);
         };
       }
       const code = args[0].includes('/') ? executeFile(inner, args[0], args.slice(1)) : execute(inner, args);

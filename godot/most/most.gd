@@ -6,6 +6,8 @@ signal zmena(stav: Dictionary)
 ## Co se ve hře povedlo: kroky, mise, hvězdy, dovednosti, noc.
 signal udalosti(seznam: Array)
 signal spadlo(duvod: String)
+## Proces běží a poslal svůj první stav: po spuštění hry i po pádu.
+signal navazano(stav: Dictionary)
 
 ## Déle na odpověď nečekat, proces se zasekl. Nejdelší dotaz, noc, trvá zlomek vteřiny.
 const NEJDELSI_ODPOVED_MS := 12000
@@ -58,7 +60,8 @@ func znovu() -> void:
 	bezi = true
 	_vlakno = Thread.new()
 	_vlakno.start(_cti)
-	posli({"co": "stav"})
+	posli({"co": "stav"}, func(o: Dictionary) -> void:
+		if o.ok: navazano.emit(o.stav))
 
 
 ## Pošle dotaz, odpověď dostane `zpet` jako Dictionary. Pořadí odpovědí odpovídá pořadí dotazů.

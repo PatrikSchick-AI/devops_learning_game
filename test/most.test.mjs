@@ -180,6 +180,56 @@ test('postup, který nejde ukázat, zůstane vedle a hra začne znovu', () => {
   assert.equal(readdirSync(join(kam, '..')).filter((jmeno) => jmeno.includes('.necitelny-')).length, 1);
 });
 
+test('pád mezi uložením serverů a bytu noc neprožije podruhé', () => {
+  const kam = soubor();
+  const most = new Most(kam, 1);
+  dohraj(most);
+  const vecer = { cas: { den: 1, minuty: 22 * 60 } };
+  const prvni = rekni(most, 'spat', vecer);
+  // Byt se neuložil, takže po spuštění zase stojí večer u postele.
+  const znovu = rekni(new Most(kam, 1), 'spat', vecer);
+  assert.deepEqual(znovu.udalosti[0].report, prvni.udalosti[0].report);
+  assert.deepEqual(znovu.rada, prvni.rada);
+  assert.equal(znovu.stav.den, 2);
+  assert.equal(rekni(most, 'spat', { cas: { den: 2, minuty: 23 * 60 } }).udalosti[0].report.day, 2);
+});
+
+test('dvě hry nad jedním postupem: druhá ho nepřepíše', () => {
+  const kam = soubor();
+  const prvni = new Most(kam, 1);
+  const druha = new Most(kam, 1);
+  dohraj(prvni);
+  const naDisku = readFileSync(kam, 'utf8');
+  const odmitnuto = druha.vyrid({ co: 'start' });
+  assert.equal(odmitnuto.ok, false);
+  assert.match(odmitnuto.chyba, /jiná spuštěná hra/);
+  assert.equal(readFileSync(kam, 'utf8'), naDisku);
+  rekni(prvni, 'dalsi');
+});
+
+test('nová hra nechá předchozí postup vedle', () => {
+  const kam = soubor();
+  const most = new Most(kam, 1);
+  assert.deepEqual(dohraj(most).hotove, [MISSIONS[0].title]);
+  const predtim = readFileSync(kam, 'utf8');
+  assert.deepEqual(rekni(most, 'nova_hra').stav.hotove, []);
+  assert.equal(readFileSync(`${kam}.predchozi`, 'utf8'), predtim);
+});
+
+test('postup, se kterým neprojde ani prázdný příkaz, zůstane vedle', () => {
+  const kam = soubor();
+  const most = new Most(kam, 1);
+  dohraj(most);
+  rekni(most, 'dalsi');
+  rekni(most, 'start');
+  const ulozeno = JSON.parse(readFileSync(kam, 'utf8'));
+  const S = JSON.parse(ulozeno.hra);
+  S.stars.m1 = { done: true };
+  writeFileSync(kam, JSON.stringify({ ...ulozeno, hra: JSON.stringify(S) }));
+  assert.equal(rekni(new Most(kam, 1), 'stav').stav.mise.faze, 'intro');
+  assert.equal(readdirSync(join(kam, '..')).filter((jmeno) => jmeno.includes('.necitelny-')).length, 1);
+});
+
 test('proces mluví po řádcích, přežije nesmysl a skončí, když se vstup zavře', async (t) => {
   const proces = spawn(process.execPath, [fileURLToPath(new URL('../most/spust.js', import.meta.url)), soubor()]);
   t.after(() => proces.kill()); // když zkouška selže dřív, nesmí na proces čekat navěky

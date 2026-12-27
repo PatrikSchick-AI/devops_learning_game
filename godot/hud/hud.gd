@@ -185,6 +185,11 @@ func nabidka(misto: String, moznosti: Array[Dictionary], kde: Vector2) -> void:
 	_nabidka.position = _mimo_karty(Rect2(kde + Vector2(22, -_nabidka.size.y * 0.5), _nabidka.size))
 
 
+## Vidí hráč právě teď tuhle možnost?
+func nabizi(id: Variant) -> bool:
+	return visible and _nabidka.nabizi(id)
+
+
 ## Podíl 0 až 1, záporný ukazatel schová.
 func prubeh(co: String, podil: float) -> void:
 	_prubeh.nastav(co, podil)
@@ -338,6 +343,9 @@ func _cislo(kod: Key) -> int:
 ## Klávesu dostane jen nejvyšší otevřená vrstva. Vrací, jestli ji HUD použil.
 func _obsluz(kod: Key) -> bool:
 	var cislo := _cislo(kod)
+	# Otázka při zavírání okna může přijít i v noci, proto je nade vším.
+	if _nabidka.otevreno and _nabidka.klavesa(kod, cislo):
+		return true
 	if _budik.zvoni:
 		if kod in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			_budik.vezmi()
@@ -347,8 +355,6 @@ func _obsluz(kod: Key) -> bool:
 		return kod != KEY_F11
 	if _tma.zakryva():
 		return kod not in SYSTEMOVE
-	if _nabidka.otevreno and _nabidka.klavesa(kod, cislo):
-		return true
 	if _panel.cislo > 0:
 		if kod == KEY_ESCAPE:
 			zavri_panel()

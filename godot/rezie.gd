@@ -63,7 +63,10 @@ func zacni() -> void:
 	most.udalosti.connect(func(seznam: Array) -> void:
 		# Noc si režie řídí sama, zbytek je učení, které bere čas a dává zkušenosti.
 		var bez_noci := seznam.filter(func(u: Dictionary) -> bool: return u.type != "night")
-		if not bez_noci.is_empty(): hra.prijmi_udalosti(bez_noci))
+		_nauc(bez_noci))
+	# Co hráč dohrál těsně před pádem hry, to servery vědí, ale byt ne.
+	most.navazano.connect(func(stav: Dictionary) -> void:
+		_nauc(stav.hotove.filter(func(mise: String) -> bool: return mise not in hra.mise).map(func(mise: String) -> Dictionary: return {"type": "mission", "title": mise})))
 	ovladani.dosel.connect(_dosel)
 	ovladani.najeto.connect(func(_misto: StringName, text: String, kde: Vector2) -> void: hud.popisek(text, kde))
 	ovladani.vybrano.connect(func(_misto: StringName) -> void: hud.nabidka("", [] as Array[Dictionary], Vector2.ZERO))
@@ -95,6 +98,7 @@ func _process(delta: float) -> void:
 		var misto := _ceka_misto
 		_ceka_misto = &""
 		if ovladani.kde == misto: _dosel(misto)
+		v_byte = rezim == Rezim.BYT  # na místě mohla rovnou začít činnost
 	# Kdo si cestu do postele rozmyslel, toho postel příště zase nejdřív ohlásí nabídkou.
 	if _spat_po_prichodu and _ceka_misto != &"postel" and not ovladani.jde_k(&"postel"): _spat_po_prichodu = false
 	if v_byte:
@@ -110,6 +114,13 @@ func _process(delta: float) -> void:
 	most.cas = {"den": int(cas / Hra.DEN) + 1, "minuty": int(fmod(cas, Hra.DEN))}
 	_znacky()
 	_pohledy()
+
+
+## Odměna se uloží hned, servery už mají hotovo zapsané.
+func _nauc(udalosti: Array) -> void:
+	if udalosti.is_empty(): return
+	hra.prijmi_udalosti(udalosti)
+	uloz_hned.emit()
 
 
 func _povol() -> void:
@@ -160,7 +171,9 @@ func _dohlas() -> void:
 func _tlacitko(cislo: int) -> void:
 	if rezim != Rezim.BYT: return
 	if cislo == 1: return ovladani.jdi_k(&"pocitac")
-	hud.panel(cislo, await _dovednosti() if cislo == 5 else hra.panel(cislo))
+	var data: Dictionary = await _dovednosti() if cislo == 5 else hra.panel(cislo)
+	if rezim != Rezim.BYT: return  # než dovednosti přišly, začal třeba rozhovor
+	hud.panel(cislo, data)
 	hra.precti(cislo)
 
 
@@ -456,7 +469,7 @@ func _nocni_krok(k: Dictionary, do: float) -> void:
 	match k.krok:
 		&"usnout", &"znovu_usnout":
 			if k.misto == &"postel": await _dojdi(&"postel")
-			elif ovladani.kde == &"": hrac.hraj(&"lezi", 0.8)
+			elif ovladani.kde not in [&"postel", &"gauc", &"pocitac"]: hrac.hraj(&"lezi", 0.8)
 			hud.ztmav(NOCNI_TMA, 1.4)
 			hud.napis_noci(k.text)
 			await _dobehni(k.kdy, do, 4.5)

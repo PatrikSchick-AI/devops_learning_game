@@ -1,0 +1,285 @@
+{
+ "po_prvni_misi": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka"
+  ],
+  "events": [
+   {
+    "time": "22:30",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Hra visela na tvém přihlášení a skončila s ním. Ráno to pořád čekalo na tebe.",
+    "ok": false,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "00:17",
+    "title": "Večerní špička",
+    "text": "Hra stála, nebylo co zatížit. Ráno to pořád čekalo na tebe.",
+    "ok": false,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   }
+  ],
+  "requests": 1350,
+  "outages": 2,
+  "auto": 0,
+  "manual": 2,
+  "lost": 0,
+  "availability": 6.25,
+  "profit": -1,
+  "slept": "22:00 až 06:00"
+ },
+ "po_druhe_misi": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka",
+   "pad",
+   "restart"
+  ],
+  "events": [
+   {
+    "time": "22:30",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Nikdo si ničeho nevšiml.",
+    "ok": true,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "00:17",
+    "title": "Večerní špička",
+    "text": "12 hráčů naráz a nikdo nečekal.",
+    "ok": true,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   },
+   {
+    "time": "02:38",
+    "title": "Proces hry na vps-01 spadl",
+    "text": "Za vteřinu běžel znovu.",
+    "ok": true,
+    "by": "systemd (Restart=)",
+    "learn": "m2"
+   },
+   {
+    "time": "03:35",
+    "title": "Poskytovatel restartoval vps-01",
+    "text": "Služba naběhla se systémem.",
+    "ok": true,
+    "by": "systemd (enable)",
+    "learn": "m2"
+   }
+  ],
+  "requests": 43200,
+  "outages": 0,
+  "auto": 4,
+  "manual": 0,
+  "lost": 0,
+  "availability": 100,
+  "profit": 3,
+  "slept": "22:00 až 06:00"
+ },
+ "v_treti_misi": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka",
+   "pad",
+   "restart"
+  ],
+  "events": [
+   {
+    "time": "22:30",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Nikdo si ničeho nevšiml.",
+    "ok": true,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "00:17",
+    "title": "Večerní špička",
+    "text": "Do hry se nevešlo 477 hráčů. Ráno to pořád čekalo na tebe.",
+    "ok": false,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   },
+   {
+    "time": "02:38",
+    "title": "Proces hry na vps-01 spadl",
+    "text": "Za vteřinu běžel znovu.",
+    "ok": true,
+    "by": "systemd (Restart=)",
+    "learn": "m2"
+   },
+   {
+    "time": "03:35",
+    "title": "Poskytovatel restartoval vps-01",
+    "text": "Služba naběhla se systémem.",
+    "ok": true,
+    "by": "systemd (enable)",
+    "learn": "m2"
+   }
+  ],
+  "requests": 2160000,
+  "outages": 1,
+  "auto": 3,
+  "manual": 1,
+  "lost": 0,
+  "availability": 100,
+  "profit": 199,
+  "slept": "22:00 až 06:00"
+ },
+ "jen_zaplata": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka",
+   "pad",
+   "restart",
+   "vypadek",
+   "zaplata"
+  ],
+  "events": [
+   {
+    "time": "22:24",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Nikdo si ničeho nevšiml.",
+    "ok": true,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "23:35",
+    "title": "Večerní špička",
+    "text": "4 600 hráčů naráz a nikdo nečekal.",
+    "ok": true,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   },
+   {
+    "time": "01:00",
+    "title": "Proces hry na vps-10 spadl",
+    "text": "Za vteřinu běžel znovu.",
+    "ok": true,
+    "by": "systemd (Restart=)",
+    "learn": "m2"
+   },
+   {
+    "time": "01:50",
+    "title": "Poskytovatel restartoval vps-10",
+    "text": "Služba naběhla se systémem.",
+    "ok": true,
+    "by": "systemd (enable)",
+    "learn": "m2"
+   },
+   {
+    "time": "03:01",
+    "title": "vps-03 na 40 minut zmizel ze sítě",
+    "text": "Provoz převzaly ostatní servery a pak se vrátil do party.",
+    "ok": true,
+    "by": "load balancer",
+    "learn": "m3"
+   },
+   {
+    "time": "04:14",
+    "title": "Vyšla bezpečnostní záplata",
+    "text": "Skript na nasazení máš, ale někdo ho musí pustit.",
+    "ok": false,
+    "by": "Ansible",
+    "learn": "m4"
+   }
+  ],
+  "requests": 17280000,
+  "outages": 0,
+  "auto": 5,
+  "manual": 1,
+  "lost": 0,
+  "availability": 100,
+  "profit": 1593,
+  "slept": "22:00 až 06:00"
+ },
+ "po_bossu": {
+  "day": 1,
+  "kinds": [
+   "spojeni",
+   "spicka",
+   "pad",
+   "restart",
+   "vypadek",
+   "zaplata",
+   "disk"
+  ],
+  "events": [
+   {
+    "time": "22:22",
+    "title": "Notebook usnul, SSH spojení spadlo",
+    "text": "Nikdo si ničeho nevšiml.",
+    "ok": true,
+    "by": "hra nevisí na tvém přihlášení",
+    "learn": "m2"
+   },
+   {
+    "time": "23:23",
+    "title": "Večerní špička",
+    "text": "4 600 hráčů naráz a nikdo nečekal.",
+    "ok": true,
+    "by": "kapacita navíc",
+    "learn": "m3"
+   },
+   {
+    "time": "00:32",
+    "title": "Proces hry na vps-10 spadl",
+    "text": "Za vteřinu běžel znovu.",
+    "ok": true,
+    "by": "systemd (Restart=)",
+    "learn": "m2"
+   },
+   {
+    "time": "01:20",
+    "title": "Poskytovatel restartoval vps-10",
+    "text": "Služba naběhla se systémem.",
+    "ok": true,
+    "by": "systemd (enable)",
+    "learn": "m2"
+   },
+   {
+    "time": "02:20",
+    "title": "vps-03 na 40 minut zmizel ze sítě",
+    "text": "Provoz převzaly ostatní servery a pak se vrátil do party.",
+    "ok": true,
+    "by": "load balancer",
+    "learn": "m3"
+   },
+   {
+    "time": "03:22",
+    "title": "Vyšla bezpečnostní záplata 1.2.1",
+    "text": "Noční playbook ji nasadil na všech 10 serverů.",
+    "ok": true,
+    "by": "Ansible",
+    "learn": "m4"
+   },
+   {
+    "time": "04:31",
+    "title": "Ladicí log rostl celou noc",
+    "text": "Logrotate ho na každém serveru zabalil a místo uvolnil.",
+    "ok": true,
+    "by": "logrotate",
+    "learn": "boss"
+   }
+  ],
+  "requests": 17280000,
+  "outages": 0,
+  "auto": 7,
+  "manual": 0,
+  "lost": 0,
+  "patched": true,
+  "availability": 100,
+  "profit": 1593,
+  "slept": "22:00 až 06:00"
+ }
+}

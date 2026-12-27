@@ -1,0 +1,37 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://zivot/para.gdshader" id="1"]
+
+[sub_resource type="ShaderMaterial" id="m1"]
+render_priority = 1
+shader = ExtResource("1")
+shader_parameter/barva = Color(0.8, 0.82, 0.86, 1)
+shader_parameter/hustota = 0.34
+shader_parameter/rychlost = 0.3
+shader_parameter/faze = 0.0
+
+[sub_resource type="ShaderMaterial" id="m2"]
+render_priority = 1
+shader = ExtResource("1")
+shader_parameter/barva = Color(0.8, 0.82, 0.86, 1)
+shader_parameter/hustota = 0.24
+shader_parameter/rychlost = 0.23
+shader_parameter/faze = 4.7
+
+[sub_resource type="QuadMesh" id="q"]
+size = Vector2(0.13, 0.25)
+
+; Počátek uzlu patří na dno hrnku (desku stolu); obláčky začínají u jeho okraje.
+[node name="Para" type="Node3D"]
+
+[node name="ProuzekA" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.008, 0.215, 0)
+cast_shadow = 0
+mesh = SubResource("q")
+surface_material_override/0 = SubResource("m1")
+
+[node name="ProuzekB" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.85, 0, 0, 0, 1, 0.012, 0.197, 0.004)
+cast_shadow = 0
+mesh = SubResource("q")
+surface_material_override/0 = SubResource("m2")

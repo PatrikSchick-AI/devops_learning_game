@@ -1,0 +1,223 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://hud/hud.gd" id="hud"]
+[ext_resource type="Script" path="res://hud/znacky.gd" id="znacky"]
+[ext_resource type="Script" path="res://hud/karta_postavy.gd" id="karta_postavy"]
+[ext_resource type="Script" path="res://hud/horni_lista.gd" id="horni_lista"]
+[ext_resource type="Script" path="res://hud/ekonomika.gd" id="ekonomika"]
+[ext_resource type="Script" path="res://hud/ukol.gd" id="ukol"]
+[ext_resource type="Script" path="res://hud/lokace.gd" id="lokace"]
+[ext_resource type="Script" path="res://hud/lista_akci.gd" id="lista_akci"]
+[ext_resource type="Script" path="res://hud/rozhovor.gd" id="rozhovor"]
+[ext_resource type="Script" path="res://hud/oznameni.gd" id="oznameni"]
+[ext_resource type="Script" path="res://hud/napoveda.gd" id="napoveda"]
+[ext_resource type="Script" path="res://hud/prubeh.gd" id="prubeh"]
+[ext_resource type="Script" path="res://hud/popisek.gd" id="popisek"]
+[ext_resource type="Script" path="res://hud/panel.gd" id="panel"]
+[ext_resource type="Script" path="res://hud/nabidka.gd" id="nabidka"]
+[ext_resource type="Script" path="res://hud/tma.gd" id="tma"]
+[ext_resource type="Script" path="res://hud/report.gd" id="report"]
+[ext_resource type="Script" path="res://hud/budik.gd" id="budik"]
+
+[node name="Hud" type="CanvasLayer"]
+layer = 10
+script = ExtResource("hud")
+
+[node name="Koren" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture_filter = 4
+
+[node name="Znacky" type="Control" parent="Koren"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("znacky")
+
+[node name="KartaPostavy" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 11.0
+offset_top = 13.0
+offset_right = 453.0
+offset_bottom = 230.0
+script = ExtResource("karta_postavy")
+
+[node name="HorniLista" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 0.0
+anchor_right = 0.5
+anchor_bottom = 0.0
+offset_left = -375.0
+offset_top = 14.0
+offset_right = 375.0
+offset_bottom = 62.0
+script = ExtResource("horni_lista")
+
+[node name="Ekonomika" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 1.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 0.0
+offset_left = -615.0
+offset_top = 14.0
+offset_right = -15.0
+offset_bottom = 61.0
+mouse_filter = 2
+script = ExtResource("ekonomika")
+
+[node name="Ukol" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 1.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 0.0
+offset_left = -359.0
+offset_top = 78.0
+offset_right = -17.0
+offset_bottom = 205.0
+script = ExtResource("ukol")
+
+[node name="Lokace" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 1.0
+anchor_right = 0.0
+anchor_bottom = 1.0
+offset_left = 14.0
+offset_top = -84.0
+offset_right = 274.0
+offset_bottom = -10.0
+mouse_filter = 2
+script = ExtResource("lokace")
+
+[node name="ListaAkci" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -398.0
+offset_top = -115.0
+offset_right = 398.0
+offset_bottom = -28.0
+script = ExtResource("lista_akci")
+
+[node name="Rozhovor" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -484.0
+offset_top = -160.0
+offset_right = -16.0
+offset_bottom = -24.0
+script = ExtResource("rozhovor")
+
+[node name="Oznameni" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 79.0
+offset_top = 246.0
+offset_right = 453.0
+offset_bottom = 700.0
+mouse_filter = 2
+script = ExtResource("oznameni")
+
+[node name="Napoveda" type="MarginContainer" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 1.0
+anchor_right = 0.0
+anchor_bottom = 1.0
+offset_left = 14.0
+offset_top = -100.0
+offset_right = 14.0
+offset_bottom = -100.0
+grow_vertical = 0
+script = ExtResource("napoveda")
+
+[node name="Prubeh" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -190.0
+offset_top = -236.0
+offset_right = 190.0
+offset_bottom = -178.0
+mouse_filter = 2
+script = ExtResource("prubeh")
+
+[node name="Popisek" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 40.0
+offset_bottom = 34.0
+mouse_filter = 2
+script = ExtResource("popisek")
+
+[node name="Panel" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -460.0
+offset_top = -360.0
+offset_right = 460.0
+offset_bottom = 260.0
+script = ExtResource("panel")
+
+[node name="Tma" type="Control" parent="Koren"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("tma")
+
+[node name="Report" type="Control" parent="Koren"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("report")
+
+[node name="Budik" type="Control" parent="Koren"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("budik")
+
+[node name="Nabidka" type="MarginContainer" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("nabidka")

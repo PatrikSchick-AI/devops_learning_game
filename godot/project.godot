@@ -1,0 +1,80 @@
+; Nastavení projektu. Scény i skripty jsou text, vygenerované podklady jsou v podklady/ a do Gitu nepatří.
+config_version=5
+
+[application]
+
+config/name="LOCALHOST"
+config/description="Kariérní RPG o životě ajťáka v Plzni"
+run/main_scene="res://hlavni.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+boot_splash/bg_color=Color(0.043, 0.055, 0.071, 1)
+boot_splash/show_image=false
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=0
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[internationalization]
+
+locale/fallback="cs"
+
+[rendering]
+
+scaling_3d/mode=2
+scaling_3d/scale=0.77
+anti_aliasing/quality/use_debanding=true
+textures/default_filters/anisotropic_filtering_level=4
+textures/vram_compression/import_s3tc_bptc=true
+lights_and_shadows/positional_shadow/atlas_size=4096
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=2
+environment/volumetric_fog/volume_size=128
+environment/volumetric_fog/volume_depth=96
+reflections/reflection_atlas/reflection_size=512
+environment/defaults/default_clear_color=Color(0.02, 0.03, 0.05, 1)
+
+[shader_globals]
+
+svetlo_okno={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+svetlo_lampy={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+svetlo_chodba={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+noc={
+"type": "float",
+"value": 0.7
+}
+dest={
+"type": "float",
+"value": 1.0
+}
+dvere={
+"type": "float",
+"value": 1.0
+}
+zastin_0={
+"type": "mat4",
+"value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+zastin_1={
+"type": "mat4",
+"value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+zastin_2={
+"type": "mat4",
+"value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+zastin_3={
+"type": "mat4",
+"value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}

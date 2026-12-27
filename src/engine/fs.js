@@ -1,0 +1,359 @@
+// Falešný souborový systém: obyčejný objekt { "/cesta": uzel }, aby šel celý uložit jako JSON.
+// Uzel: t = "d" složka nebo "f" soubor, o = vlastník, m = práva, c = obsah, size = předstíraná velikost v bajtech.
+// log = tenhle soubor píše hra; hodnota je její poslední slovo, tedy řádek, kterým naposledy skončila, nebo "".
+
+export class FsError extends Error {}
+
+/** Nejdelší text souboru i proměnné. Hra se ukládá do prohlížeče a ten má místa málo. */
+export const TEXT_LIMIT = 65536;
+
+export const dir = (owner = 'root', mode = 0o755) => ({ t: 'd', o: owner, m: mode });
+export const file = (content = '', owner = 'root', mode = 0o644, extra = {}) => ({
+  t: 'f', o: owner, m: mode, c: content, ...extra,
+});
+
+/**
+ * Celá cesta bez `.` a `..`. Když je známý disk a uživatel (`on`), smí `..` vést jen ze složky, do které uživatel
+ * smí. Z jiné v cestě zůstane, takže na ní nic neleží: `rm chybi/../plan` nesmí smazat `plan`.
+ */
+export function resolve(cwd, path, home = '/', on = null) {
+  const [from, rest] = path === '~' || path.startsWith('~/') ? [home, path.slice(1)] : [path.startsWith('/') ? '/' : cwd, path];
+  const out = from.split('/').filter(Boolean);
+  let start = out.length; // složka, ze které se vychází, už být nemusí: `cd ..` z ní musí vést pryč
+  const closed = () => {
+    const node = on.fs[`/${out.join('/')}`];
+    return node?.t !== 'd' || !can(node, on.user, 1);
+  };
+  for (const part of rest.split('/')) {
+    if (!part || part === '.') continue;
+    if (part !== '..' || (on && out.length > start && closed())) out.push(part);
+    else out.pop();
+    start = Math.min(start, out.length);
+  }
+  return `/${out.join('/')}`;
+}
+
+/** Pojmenované množiny znaků `[:alpha:]` přesně jako v Linuxu: s českými písmeny a s mezerami Unicode, ale bez pevných mezer (a0, 2007, 202f). */
+export const CLASSES = {
+  alpha: /[[\p{Alphabetic}\p{Nd}]--[0-9]]/v, digit: /[0-9]/, alnum: /[\p{Alphabetic}\p{Nd}]/u,
+  upper: /[\p{Uppercase}\p{Changes_When_Lowercased}]/u, lower: /[[\p{Lowercase}\p{Changes_When_Uppercased}]--[[\u1f80-\u1fff]&&\p{Lt}]]/v,
+  space: /[[\t-\r\p{Z}]--[\xa0\u2007\u202f]]/v, blank: /[[\t\p{Zs}]--[\xa0\u2007\u202f]]/v,
+  punct: /[[^\p{Cc}\p{Cs}\p{Cn}\p{Z}\p{Alphabetic}\p{Nd}][\xa0\u2007\u202f]]/v, xdigit: /[\da-f]/i, cntrl: /[\p{Cc}\p{Zl}\p{Zp}]/u,
+  graph: /[[^\p{Cc}\p{Cs}\p{Cn}\p{Z}][\xa0\u2007\u202f]]/v, print: /[^\p{Cc}\p{Cs}\p{Cn}\p{Zl}\p{Zp}]/u,
+};
+
+/** Množina `[a-z]` ze vzoru od `at`, nebo null, když závorka nikde nekončí. Znak za zpětným lomítkem nic zvláštního neznamená. */
+function charSet(pattern, at) { // pattern je pole znaků
+  let i = at + 1;
+  const not = pattern[i] === '!' || pattern[i] === '^';
+  if (not) i += 1;
+  const take = () => {
+    if (pattern[i] === '\\') i += 1;
+    i += 1;
+    return pattern[i - 1];
+  };
+  const tests = [];
+  for (let first = true; first || pattern[i] !== ']'; first = false) {
+    const [whole, name] = /^\[:(\w+):\]/.exec(pattern.slice(i, i + 12).join('')) ?? [];
+    if (whole) {
+      i += whole.length;
+      tests.push((char) => Object.hasOwn(CLASSES, name) && CLASSES[name].test(char));
+      continue;
+    }
+    const from = take();
+    let to = from;
+    if (pattern[i] === '-' && pattern[i + 1] !== ']') {
+      i += 1;
+      to = take();
+    }
+    if (from === undefined || to === undefined) return null;
+    tests.push((char) => char >= from && char <= to);
+  }
+  return { fits: (char) => tests.some((test) => test(char)) !== not, length: i + 1 - at };
+}
+
+/** Vzor rozložený na znaky, kterým musí text odpovídat. Hvězdička je `null`, zpětné lomítko bere další znak doslova. */
+function wildcards(text) {
+  const pattern = [...text];
+  const made = [];
+  for (let i = 0; i < pattern.length; i += 1) {
+    const char = pattern[i];
+    const set = char === '[' ? charSet(pattern, i) : null;
+    if (char === '*') made.push(null);
+    else if (char === '?') made.push(() => true);
+    else if (set) {
+      made.push(set.fits);
+      i += set.length - 1;
+    } else {
+      if (char === '\\' && i + 1 < pattern.length) i += 1;
+      const wanted = pattern[i];
+      made.push((real) => real === wanted);
+    }
+  }
+  return made;
+}
+
+/**
+ * Sedí text na vzor s hvězdičkami, otazníky a [množinami]? Regulární výraz by se u vzoru s mnoha hvězdičkami zasekl,
+ * tohle se vrací vždycky jen k poslední z nich.
+ */
+export function matches(pattern, name) {
+  const wanted = wildcards(pattern);
+  const text = [...name]; // po celých znacích, i emoji je jeden
+  let [p, t, star, mark] = [0, 0, -1, 0];
+  while (t < text.length) {
+    if (wanted[p] === null) {
+      star = p;
+      p += 1;
+      mark = t;
+    } else if (wanted[p]?.(text[t])) {
+      p += 1;
+      t += 1;
+    } else if (star >= 0) {
+      p = star + 1;
+      mark += 1;
+      t = mark;
+    } else return false;
+  }
+  while (wanted[p] === null) p += 1;
+  return p === wanted.length;
+}
+
+export const base = (path) => path.slice(path.lastIndexOf('/') + 1);
+export const parent = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
+const prefix = (path) => (path === '/' ? '/' : `${path}/`);
+
+export function children(fs, path) {
+  const start = prefix(path);
+  return Object.keys(fs)
+    .filter((key) => key !== '/' && key.startsWith(start) && !key.slice(start.length).includes('/'))
+    .map((key) => key.slice(start.length))
+    .sort((a, b) => a.localeCompare(b, 'en'));
+}
+
+export const subtree = (fs, path) =>
+  Object.keys(fs).filter((key) => key === path || key.startsWith(prefix(path)));
+
+export function can(node, user, bit) {
+  if (user === 'root') return true;
+  return Boolean((node.o === user ? node.m >> 6 : node.m) & bit);
+}
+
+export const sizeOf = (node) =>
+  node.t === 'd' ? 4096 : node.size ?? new TextEncoder().encode(node.c).length;
+
+/** Zahodí všechno, co se do něj zapíše, a čte se jako prázdný. Na disku nic neleží, takže ho nejde ani přepsat. */
+const NOWHERE = '/dev/null';
+
+/** Uzel na cestě. K souboru se uživatel dostane, jen když smí projít každou nadřazenou složkou. */
+export function at(fs, path, user) {
+  if (path === NOWHERE) return file('', 'root', 0o666);
+  for (let up = path; up !== '/';) {
+    up = parent(up);
+    if (fs[up]?.t === 'd' && !can(fs[up], user, 1)) throw new FsError('Permission denied');
+  }
+  return fs[path];
+}
+
+const SLASH = /\/\.?$/;
+/** Uzel na cestě `text` tak, jak ji hráč napsal. Koncové lomítko smí mít jen složka: `rm soubor/` se souboru nesmí dotknout. */
+export function named(fs, path, text, user) {
+  if (text === '') throw new FsError('No such file or directory');
+  const node = at(fs, path, user);
+  if (node && node.t !== 'd' && SLASH.test(text)) throw new FsError('Not a directory');
+  return node;
+}
+/** Totéž pro cestu, na kterou se bude zapisovat. `novy/` je složka, i když ještě neexistuje. */
+export function writable(fs, path, text, user) {
+  if (!named(fs, path, text, user) && SLASH.test(text)) throw new FsError('Is a directory');
+  return path;
+}
+
+/** Složka i s podsložkami. Kam uživatel nesmí nahlédnout, to v `found` chybí a složka je v `denied`. */
+export function walk(fs, path, user) {
+  const all = subtree(fs, path);
+  const closed = all.filter((key) => fs[key].t === 'd' && !(can(fs[key], user, 4) && can(fs[key], user, 1)));
+  const inside = (key) => closed.some((up) => key !== up && key.startsWith(prefix(up)));
+  return { found: all.filter((key) => !inside(key)), denied: closed.filter((key) => !inside(key)) };
+}
+
+function writableParent(fs, path, user) {
+  at(fs, path, user);
+  const up = fs[parent(path)];
+  if (!up || up.t !== 'd') throw new FsError('No such file or directory');
+  if (!can(up, user, 2)) throw new FsError('Permission denied');
+}
+
+export function read(fs, path, user) {
+  const node = at(fs, path, user);
+  if (!node) throw new FsError('No such file or directory');
+  if (node.t === 'd') throw new FsError('Is a directory');
+  if (!can(node, user, 4)) throw new FsError('Permission denied');
+  return node.c;
+}
+
+/** Text souboru, nebo undefined, když tam soubor není. Místo souboru může ležet i složka stejného jména. */
+export const textAt = (fs, path) => (fs[path]?.t === 'f' ? fs[path].c : undefined);
+
+/** Dostane se uživatel k cestě přes všechny složky nad ní? */
+export function reachable(fs, path, user) {
+  try {
+    at(fs, path, user);
+    return true;
+  } catch (error) {
+    if (!(error instanceof FsError)) throw error;
+    return false;
+  }
+}
+
+/** Smí uživatel soubor přečíst? Rozhodují i práva všech složek nad ním. */
+export function readable(fs, path, user) {
+  try {
+    read(fs, path, user);
+    return true;
+  } catch (error) {
+    if (!(error instanceof FsError)) throw error;
+    return false;
+  }
+}
+
+/** Zápis hráče. Značka `mine` pozná jeho soubory pro inventář. */
+export function write(fs, path, content, user, { append = false, mode = 0o644 } = {}) {
+  const node = at(fs, path, user);
+  if (path === NOWHERE) return node;
+  if (node?.t === 'd') throw new FsError('Is a directory');
+  if (content.length + (append && node ? node.c.length : 0) > TEXT_LIMIT) throw new FsError('File too large');
+  if (!node) {
+    writableParent(fs, path, user);
+    fs[path] = file(content, user, mode, { mine: true });
+    return fs[path];
+  }
+  if (!can(node, user, 2)) throw new FsError('Permission denied');
+  node.mine = true;
+  node.c = append ? node.c + content : content;
+  if (!append) delete node.bin; // z přepsaného programu je obyčejný text
+  // Soubor s předstíranou velikostí (log): přepsání ho vyprázdní, přidání řádku na ní nic nezmění.
+  if (!append && node.size !== undefined) node.size = content.length;
+  return node;
+}
+
+export function mkdir(fs, path, user, parents = false) {
+  if (fs[path]) {
+    if (parents && fs[path].t === 'd') return;
+    throw new FsError('File exists');
+  }
+  if (parents && !fs[parent(path)]) mkdir(fs, parent(path), user, true);
+  writableParent(fs, path, user);
+  fs[path] = dir(user);
+}
+
+/** `mkdir -p` pro cestu, ve které mohlo zůstat `..`: založí i složku, ze které se cesta hned zase vrací. Vrací skutečnou cestu. */
+export function mkdirs(fs, path, user) {
+  const on = { fs, user };
+  for (const { index } of path.matchAll(/\/\.\.(?=\/|$)/g)) mkdir(fs, resolve('/', path.slice(0, index), '/', on), user, true);
+  const full = resolve('/', path, '/', on);
+  mkdir(fs, full, user, true);
+  return full;
+}
+
+export function remove(fs, path, user) {
+  if (!fs[path]) throw new FsError('No such file or directory');
+  if (path === '/') throw new FsError('Permission denied');
+  writableParent(fs, path, user);
+  const keys = subtree(fs, path);
+  // Obsah složky smí smazat jen ten, kdo do ní smí psát, i když je složka sama v jeho domovské.
+  const locked = keys.some((key) => fs[key].t === 'd' && !(can(fs[key], user, 2) && can(fs[key], user, 1)) && children(fs, key).length);
+  if (locked) throw new FsError('Permission denied');
+  for (const key of keys) delete fs[key];
+}
+
+/**
+ * Kopie jednoho souboru. Nový dostane práva předlohy, přepsanému zůstanou jeho vlastní.
+ * `keep` je cp -p a cp -a: práva předlohy platí vždycky a pod rootem i vlastník.
+ */
+export function copyFile(node, targetFs, target, user, keep = false) {
+  const fresh = !targetFs[target];
+  const made = write(targetFs, target, node.c, user);
+  if (fresh || keep) made.m = node.m;
+  if (keep && user === 'root') made.o = node.o;
+  if (node.bin) made.bin = node.bin;
+}
+
+export function copy(fs, from, to, user, keep = false) {
+  if (from === NOWHERE) return void write(fs, to, '', user);
+  const folders = [];
+  for (const key of subtree(fs, from)) {
+    const node = fs[key];
+    const target = to + key.slice(from.length);
+    if (node.t === 'f') {
+      read(fs, key, user);
+      copyFile(node, fs, target, user, keep);
+      continue;
+    }
+    if (!can(node, user, 4)) throw new FsError('Permission denied');
+    if (!fs[target]) {
+      mkdir(fs, target, user);
+      folders.push([node, target]);
+    } else if (fs[target].t !== 'd') throw new FsError('cannot overwrite non-directory with directory');
+  }
+  // Práva složek až nakonec, do zavřené by se nedalo nic zkopírovat.
+  for (const [node, target] of folders) Object.assign(fs[target], { m: node.m }, keep && user === 'root' ? { o: node.o } : {});
+}
+
+export function move(fs, from, to, user) {
+  if (!fs[from]) throw new FsError('No such file or directory');
+  if (to === from || to.startsWith(prefix(from))) throw new FsError('Invalid argument');
+  writableParent(fs, from, user);
+  writableParent(fs, to, user);
+  if (fs[to]?.t === 'd') throw new FsError('Is a directory');
+  if (fs[to] && fs[from].t === 'd') throw new FsError('cannot overwrite non-directory with directory');
+  for (const key of subtree(fs, from)) {
+    fs[to + key.slice(from.length)] = fs[key];
+    delete fs[key];
+  }
+}
+
+export function modeText(node) {
+  const bits = [6, 3, 0].map((shift) => {
+    const value = (node.m >> shift) & 7;
+    return (value & 4 ? 'r' : '-') + (value & 2 ? 'w' : '-') + (value & 1 ? 'x' : '-');
+  });
+  return (node.t === 'd' ? 'd' : '-') + bits.join('');
+}
+
+/** Složky, bez kterých by se simulovaný stroj rozpadl. Mazat ani přesouvat je nejde ani se sudo. */
+export const essential = (path) => path === '/' || parent(path) === '/' || parent(path) === '/home';
+
+/** Práva po `chmod výraz`, nebo null, když výraz nedává smysl. Velké X spouštění přidá jen složce a tomu, co už spustit jde. */
+export function chmodMode(mode, text, folder = false) {
+  if (/^[0-7]{3,4}$/.test(text)) return parseInt(text.slice(-3), 8);
+  let result = mode;
+  for (const clause of text.split(',')) {
+    const match = /^([ugoa]*)([+=-])([rwxX]*)$/.exec(clause);
+    if (!match) return null;
+    const who = !match[1] || match[1].includes('a') ? 'ugo' : match[1];
+    let bits = 0;
+    if (match[3].includes('r')) bits |= 4;
+    if (match[3].includes('w')) bits |= 2;
+    if (match[3].includes('x') || (match[3].includes('X') && (folder || mode & 0o111))) bits |= 1;
+    for (const [letter, shift] of [['u', 6], ['g', 3], ['o', 0]]) {
+      if (!who.includes(letter)) continue;
+      const own = (!match[1] && letter !== 'u' ? bits & ~2 : bits) << shift; // `+w` bez písmene dá zápis jen vlastníkovi (umask 022)
+      if (match[2] === '+') result |= own;
+      else if (match[2] === '-') result &= ~own;
+      else result = (result & ~(7 << shift)) | own;
+    }
+  }
+  return result;
+}
+
+export function human(bytes) {
+  const units = ['', 'K', 'M', 'G', 'T'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? String(value) : `${value < 10 ? value.toFixed(1) : Math.round(value)}${units[unit]}`;
+}

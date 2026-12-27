@@ -1,0 +1,27 @@
+{
+  "_": "Jediný zdroj pravdy o rozmístění. Metry, x doprava, y k oknu, z nahoru, úhly ve stupních. Čtou ho skripty v Blenderu a nástroje hry (godot/nastroje/prekazky.gd, godot/pohyb/zkouska_pohybu.gd).",
+  "mistnost": { "zapad": 0, "sever": 5.0, "vychod": 5.32, "jih": -1.6, "strop": 3.25, "nadezdivka": 1.78, "sikmina": 46,
+    "okno": { "x": [2.26, 4.98], "z": [1.0, 2.86], "sloupcu": 5, "rad": 4 },
+    "sikma_stena": { "od": [5.32, 3.42], "do": [6.36, 2.06] },
+    "dvere": { "od_kraje": 0.42, "sirka": 0.88, "vyska": 2.04, "otevreno": 104 } },
+  "kamera": { "poloha": [2.86, -3.2, 3.12], "cil": [2.9, 1.95, 1.2], "ohnisko": 34 },
+  "veci": {
+    "postel": { "x": 1.09, "y": 2.0, "delka": 2.0, "sirka": 1.4 },
+    "nocni_stolek": { "x": 0.36, "y": 3.12 },
+    "lednice": { "x": 0.72, "y": 4.68 },
+    "linka": { "x": [1.04, 1.68] },
+    "sporak": { "x": 1.95 },
+    "radiator": { "x": 2.42, "clanku": 10 },
+    "stul": { "x": 3.72, "y": 4.22, "sirka": 2.16 },
+    "monitor": { "x": 3.98, "y": 4.42, "otoceni": -11 },
+    "klavesnice": { "x": 3.62, "y": 4.05, "otoceni": -20 },
+    "zidle": { "x": 3.34, "y": 3.58, "otoceni": -31 },
+    "regal": { "x": 5.06, "y": 3.98 },
+    "koberec": { "x": 2.78, "y": 1.72, "otoceni": 3 },
+    "stolek": { "x": 2.86, "y": 1.74, "otoceni": -6 },
+    "gauc": { "x": 2.98, "y": 0.44, "otoceni": 180 }
+  },
+  "postavy": {
+    "hrac": { "x": 3.34, "y": 3.58, "otoceni": -31 }
+  }
+}

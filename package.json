@@ -1,0 +1,16 @@
+{
+  "name": "devops-learning-game",
+  "version": "0.1.0",
+  "description": "PRODUCTION: česká hra, ve které se učíš základy DevOps provozováním vlastní online hry",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node scripts/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

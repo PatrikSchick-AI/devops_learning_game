@@ -1,0 +1,64 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://mesto/mesto.gd" id="skript"]
+[ext_resource type="Shader" path="res://mesto/obloha.gdshader" id="obloha"]
+[ext_resource type="Shader" path="res://mesto/zem.gdshader" id="zem"]
+[ext_resource type="Shader" path="res://mesto/dum.gdshader" id="dum"]
+[ext_resource type="Shader" path="res://mesto/svetla.gdshader" id="svetla"]
+[ext_resource type="Shader" path="res://mesto/kostel.gdshader" id="kostel"]
+
+[sub_resource type="FastNoiseLite" id="sum"]
+noise_type = 3
+seed = 42
+frequency = 0.012
+fractal_octaves = 5
+
+[sub_resource type="NoiseTexture2D" id="sum_textura"]
+width = 512
+height = 512
+seamless = true
+generate_mipmaps = true
+noise = SubResource("sum")
+
+[sub_resource type="ShaderMaterial" id="m_obloha"]
+shader = ExtResource("obloha")
+shader_parameter/sum = SubResource("sum_textura")
+
+[sub_resource type="ShaderMaterial" id="m_zem"]
+shader = ExtResource("zem")
+shader_parameter/sum = SubResource("sum_textura")
+
+[sub_resource type="ShaderMaterial" id="m_domy"]
+shader = ExtResource("dum")
+shader_parameter/sum = SubResource("sum_textura")
+
+[sub_resource type="ShaderMaterial" id="m_lampy"]
+shader = ExtResource("svetla")
+shader_parameter/sum = SubResource("sum_textura")
+
+[sub_resource type="ShaderMaterial" id="m_auta"]
+shader = ExtResource("svetla")
+shader_parameter/sum = SubResource("sum_textura")
+shader_parameter/auta = true
+
+[sub_resource type="ShaderMaterial" id="m_katedrala"]
+shader = ExtResource("kostel")
+shader_parameter/sum = SubResource("sum_textura")
+shader_parameter/vyska_svetla = 34.0
+
+[sub_resource type="ShaderMaterial" id="m_veze"]
+shader = ExtResource("kostel")
+shader_parameter/sum = SubResource("sum_textura")
+shader_parameter/nasviceni = 0.07
+shader_parameter/vyska_svetla = 22.0
+shader_parameter/prostupnost_mlhy = 1.0
+
+[node name="Mesto" type="Node3D"]
+script = ExtResource("skript")
+material_domu = SubResource("m_domy")
+material_zeme = SubResource("m_zem")
+material_oblohy = SubResource("m_obloha")
+material_lamp = SubResource("m_lampy")
+material_aut = SubResource("m_auta")
+material_katedraly = SubResource("m_katedrala")
+material_vezi = SubResource("m_veze")

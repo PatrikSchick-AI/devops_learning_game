@@ -392,6 +392,7 @@ export function connect(ctx, call) {
   const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey', 'password'];
   const link = { host, user, address, name };
   const refused = [];
+  let ignored = null;
   verbose(`Authentications that can continue: ${offered.join(',')}`);
   if (wanted.includes('publickey') && offered.includes('publickey') && !off(conf, 'pubkeyauthentication')) {
     verbose('Next authentication method: publickey');
@@ -416,7 +417,8 @@ export function connect(ctx, call) {
         return { ...link, how: id.agent ? 'agent' : 'key', blob: id.blob, typed: !id.agent && Boolean(privateKey(ctx, id.path).key?.lock) };
       }
     }
-    if (refused.length && host.accounts?.[user] !== undefined && looseModes(host, user) && host.sshd.conf.pubkeyauthentication === 'yes') logLogin(S, host, user, from, 'refused-modes');
+    if (refused.length && host.accounts?.[user] !== undefined && host.sshd.conf.pubkeyauthentication === 'yes') ignored = looseModes(host, user);
+    if (ignored) logLogin(S, host, user, from, 'refused-modes');
   }
   if (wanted.includes('password') && offered.includes('password') && !off(conf, 'passwordauthentication') && !on(conf, 'batchmode') && canAsk(ctx)) {
     verbose('Next authentication method: password');
@@ -424,6 +426,8 @@ export function connect(ctx, call) {
       const given = ctx.ask(`${user}@${address}'s password: `, 'secret');
       if (acceptsPassword(host, user, given)) {
         if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "password".\n`);
+        // Důvod, proč klíč nevzal, server řekne až přihlášenému.
+        if (ignored) verbose(`Remote: Ignored authorized keys: bad ownership or modes for ${ignored.kind} ${ignored.path}`);
         logLogin(S, host, user, from, 'password');
         return { ...link, how: 'password', blob: null };
       }

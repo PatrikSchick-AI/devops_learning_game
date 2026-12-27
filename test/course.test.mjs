@@ -128,6 +128,39 @@ test('klíč otevírá jen to, co má, a odebraný klíč server nepustí', asyn
   assert.equal(run(S, 'ssh vps-01 true').last, 0, 'nový klíč funguje');
 });
 
+const type = (S, ...lines) => { for (const line of lines) { if (S.mode?.type === 'ask') course.answer(S, line); else course.run(S, line); } };
+const commandOf = (lesson, step) => LESSONS.find(({ id }) => id === lesson).steps.find(({ id }) => id === step).command;
+
+test('zkouška cizího klíče rozezná odmítnutí od klíče, který server bere, jen má heslo', () => {
+  const { S } = start('vic-klicu');
+  type(S, 'ssh-keygen -q -N tajneheslo -f ~/.ssh/id_github');
+  const command = commandOf('vic-klicu', 'dukaz');
+  type(S, command);
+  assert.equal(S.mode, null, 'odmítnutý klíč se na nic neptá');
+  assert.match(termText(S), /Permission denied \(publickey,password\)\.\n$/);
+  type(S, 'ssh-copy-id -i ~/.ssh/id_github.pub deploy@203.0.113.11', 'modra-ponozka');
+  for (let n = 0; S.mode?.type === 'ask' && n < 3; n += 1) type(S, 'vlak-mlha-42');
+  type(S, command);
+  assert.match(S.mode?.prompt ?? termText(S), /passphrase for key '\/home\/dev\/\.ssh\/id_github'/, 'klíč v seznamu chce svoje heslo');
+});
+
+test('ssh -v po přihlášení heslem řekne, proč server klíč přeskočil', () => {
+  const { S } = start('klic-na-server');
+  type(S, 'ssh-copy-id -i ~/.ssh/id_ed25519.pub deploy@203.0.113.11', 'yes', 'vlak-mlha-42', "ssh deploy@203.0.113.11 'chmod 777 .ssh'", 'modra-ponozka', commandOf('klic-na-server', 'vypis'));
+  assert.match(S.mode?.prompt ?? '', /password: $/, termText(S));
+  assert.doesNotMatch(termText(S), /Ignored authorized keys/, 'nepřihlášenému server důvod neřekne');
+  type(S, 'vlak-mlha-42');
+  assert.match(termText(S), /using "password"\.\ndebug1: Remote: Ignored authorized keys: bad ownership or modes for directory \/home\/deploy\/\.ssh\n/);
+});
+
+test('sshd -T mluví jako OpenSSH v Ubuntu 24.04', () => {
+  const { S } = start('zabezpeceni');
+  type(S, 'ssh vps-01', 'modra-ponozka');
+  type(S, commandOf('zabezpeceni', 'stav'));
+  assert.match(termText(S), /passwordauthentication yes\n/);
+  assert.match(termText(S), /permitrootlogin without-password\n/);
+});
+
 test('heslo není v uložené hře, v terminálu ani v historii', async () => {
   const { S } = start('prvni-prihlaseni');
   for (const [text, secret] of [['ssh deploy@203.0.113.11'], ['yes'], ['mojePraveHeslo123', true], ['mojePraveHeslo123', true]]) {

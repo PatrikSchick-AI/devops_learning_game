@@ -99,7 +99,7 @@ export function sshd(ctx, args) {
   }
   ctx.S.facts[`sshd-T:${ctx.host}`] = running({ conf });
   const rows = {
-    port: '22', addressfamily: 'any', listenaddress: '0.0.0.0:22', usepam: 'yes', logingracetime: '120', maxauthtries: '6', permitrootlogin: conf.permitrootlogin, pubkeyauthentication: conf.pubkeyauthentication,
+    port: '22', addressfamily: 'any', listenaddress: '0.0.0.0:22', usepam: 'yes', logingracetime: '120', maxauthtries: '6', permitrootlogin: conf.permitrootlogin === 'prohibit-password' ? 'without-password' : conf.permitrootlogin, /* OpenSSH 9.6 v Ubuntu 24.04 vypisuje starší jméno */ pubkeyauthentication: conf.pubkeyauthentication,
     passwordauthentication: conf.passwordauthentication, kbdinteractiveauthentication: conf.kbdinteractiveauthentication, x11forwarding: conf.x11forwarding ?? 'no', strictmodes: 'yes', permitemptypasswords: 'no',
     loglevel: 'INFO', authorizedkeysfile: '.ssh/authorized_keys .ssh/authorized_keys2', hostkey: '/etc/ssh/ssh_host_ed25519_key',
   };

@@ -188,6 +188,7 @@ func nabidka(misto: String, moznosti: Array[Dictionary], kde: Vector2) -> void:
 	if moznosti.is_empty():
 		_nabidka.zavri()
 		return
+	_hlasitost.zavri()
 	visible = true
 	_nabidka.otevri(misto, moznosti)
 	_nabidka.position = _mimo_karty(Rect2(kde + Vector2(22, -_nabidka.size.y * 0.5), _nabidka.size))

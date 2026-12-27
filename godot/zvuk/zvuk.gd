@@ -52,6 +52,7 @@ var most: Most
 ## Procenta podle klíčů ze SBERNICE a vypnuto.
 var nastaveni := VYCHOZI.duplicate()
 var hudba := Hudba.new()
+var _neulozeno := false
 var _podoby: Dictionary[StringName, Array] = {}
 var _minule: Dictionary[StringName, int] = {}
 var _ticho_do: Dictionary[StringName, float] = {}
@@ -228,6 +229,7 @@ func nabidni() -> void:
 func _zmen(nove: Dictionary) -> void:
 	var zvuky_jinak: bool = nove.zvuky != nastaveni.zvuky
 	nastaveni = nove
+	_neulozeno = true
 	_nastav_sbernice()
 	# Zvuky zrovna mlčet můžou, tak se nová hlasitost předvede.
 	if zvuky_jinak: _hraj(&"zprava")
@@ -251,8 +253,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 
 func _uloz() -> void:
+	_neulozeno = false
 	var chyba := Soubor.zapis(ULOZENO, JSON.stringify(nastaveni))
 	if chyba != OK: hud.oznam("Nastavení zvuku se nepodařilo uložit (%s)." % error_string(chyba), "spatne")
+
+
+## Hráč zavřel hru, aniž by zavřel okno hlasitostí. Rozhraní už být nemusí, takže se případná chyba neohlásí.
+func _exit_tree() -> void:
+	if _neulozeno: Soubor.zapis(ULOZENO, JSON.stringify(nastaveni))
 
 
 ## Chybějící nebo poškozený soubor znamená výchozí hlasitosti, poškozená hodnota jen tu jednu.

@@ -274,6 +274,13 @@ func _nastaveni() -> void:
 	await spust()
 	zvuk = h.get("zvuk")
 	over("po restartu zůstane nastavení i vypnutí", zvuk.nastaveni == {"hudba": 60, "prostredi": 0, "zvuky": 100, "vypnuto": true} and AudioServer.is_bus_mute(0) and is_equal_approx(hlasitost(&"Hudba"), 0.36), zvuk.nastaveni)
+	# Hra zavřená křížkem, když je okno s hlasitostí ještě otevřené.
+	hud.hlasitost(zvuk.nastaveni)
+	await klavesa(KEY_RIGHT)
+	h.free()
+	await spust()
+	zvuk = h.get("zvuk")
+	over("změna zůstane, i když hráč okno nezavřel", zvuk.nastaveni == {"hudba": 65, "prostredi": 0, "zvuky": 100, "vypnuto": false}, zvuk.nastaveni)
 	h.free()
 	for obsah: String in ['{"hudba": "nahlas", "prostredi": 1e300, "zvuky": -5, "vypnuto": 1}', "nesmysl[[[", "[1, 2]", ""]:
 		var f := FileAccess.open(Zvuk.ULOZENO, FileAccess.WRITE)

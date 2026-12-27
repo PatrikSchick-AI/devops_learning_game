@@ -396,8 +396,8 @@ const isTable = (value, fits) => kind(value) === 'object' && value !== null && O
 const isText = (value) => typeof value === 'string';
 const isCommit = (commit) => isTable(commit, () => true) && isText(commit.hash) && isText(commit.msg) && isTable(commit.files, isText) && (commit.x === undefined || (Array.isArray(commit.x) && commit.x.every(isText)));
 /** Historie Gitu: commity mají obsah, složky na ně navazují. Pole, která starší verze neukládala, smí chybět. */
-const soundGit = ({ hosts, remote }) => remote.commits.length > 0 && remote.commits.every(isCommit) && Object.values(hosts).every((host) => isTable(host.git, (repo) => isTable(repo, () => true)
-  && remote.commits.some(({ hash }) => hash === repo.base) && Array.isArray(repo.ahead) && repo.ahead.every(isCommit)
+const soundGit = ({ hosts, remote }) => remote.commits.every(isCommit) && isText(remote.commits[0]?.files.VERSION) && Object.values(hosts).every((host) => isTable(host.git, (repo) => isTable(repo, () => true)
+  && [repo.base, repo.fetched ?? repo.base].every((wanted) => remote.commits.some(({ hash }) => hash === wanted)) && Array.isArray(repo.ahead) && repo.ahead.every(isCommit)
   && isTable(repo.index, (content) => content === null || isText(content)) && (repo.modes === undefined || isTable(repo.modes, (runs) => typeof runs === 'boolean'))));
 
 /** Servery přibývají po řadě a žádný nemizí. Druhý přijde s výběrem v misi 03 a s ním balancer, po startu mise 04 jich je deset. */

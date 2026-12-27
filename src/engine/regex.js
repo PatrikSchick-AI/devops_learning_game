@@ -46,6 +46,7 @@ function parse(text, { extended, fold, tabs }) {
       const [char, next = ''] = chars.slice(i, i + 2);
       if (char === undefined) bad('chybí ]');
       if (char === '[' && '.=:'.includes(next) && next) bad(`[${next} v hranatých závorkách nezná`);
+      if (char === '\\' && next === '\\') i += 1; // dvě lomítka jsou v množině totéž co jedno
       const escape = char === '\\' && /[a-z]/i.test(next);
       if (escape && !(tabs && 'nt'.includes(next))) bad(`\\${next} v hranatých závorkách nezná, piš třeba [0-9] nebo [[:digit:]]`);
       i += escape ? 2 : 1;
@@ -73,6 +74,7 @@ function parse(text, { extended, fold, tabs }) {
       if (from > to) bad(`rozsah ${low}-${high} je pozpátku`);
       tests.push((char) => char.codePointAt(0) >= from && char.codePointAt(0) <= to);
     }
+    if (/^([:.=]).*\1$/.test(chars.slice(start, i).join(''))) bad('množina se píše dvojitě, třeba [[:space:]]');
     i += 1;
     const inside = (char) => cases(char).some((same) => tests.some((test) => test(same)));
     return { one: (char) => inside(char) !== not };
@@ -127,6 +129,7 @@ function parse(text, { extended, fold, tabs }) {
       const last = i + 1 === chars.length || /^\\[|)]/.test(chars.slice(i + 1, i + 3).join(''));
       if (eat('(')) {
         const group = (groups += 1);
+        if (group > MOST) bad(`umí nejvýš ${MOST} závorek`);
         const inside = branches();
         if (!eat(')')) bad('chybí konec závorky');
         closed.push(group);
@@ -191,6 +194,7 @@ function walk(node, line, from) {
       return end <= line.length && wanted.every((char, k) => node.same(char, line[state.i + k])) ? [moved(state, end)] : [];
     });
   }
+  if (node.close) return from.map((state) => (typeof state === 'number' ? state : { i: state.i, groups: { ...state.groups, [node.close]: [node.start, state.i] } }));
   if (node.group) {
     if (typeof from[0] === 'number') return walk(node.inside, line, from);
     return from.flatMap((state) => walk(node.inside, line, [state]).map((end) => ({ i: end.i, groups: { ...end.groups, [node.group]: [state.i, end.i] } })));
@@ -205,37 +209,32 @@ function walk(node, line, from) {
   return [...seen.values()];
 }
 
-/** Kde v nalezeném kusu leží skupiny: dřívější část bere, co nejvíc může, a z opakování platí poslední. */
-function spans(node, line, from, to, found) {
-  const furthest = (part, rest, start, moves = false) => walk(part, line, [start]).sort((a, b) => b - a).find((end) => (!moves || end > start) && walk(rest, line, [end]).includes(to));
-  if (node.group) {
-    found[node.group] = [from, to];
-    spans(node.inside, line, from, to, found);
-  } else if (node.any) spans(node.any.find((part) => walk(part, line, [from]).includes(to)), line, from, to, found);
-  else if (node.all) {
-    let now = from;
-    node.all.forEach((part, k) => {
-      const end = furthest(part, { all: node.all.slice(k + 1) }, now);
-      spans(part, line, now, end, found);
-      now = end;
-    });
-  } else if (node.times) {
-    let now = from;
-    for (let n = 1; now < to; n += 1) {
-      const rest = { ...node, min: Math.max(0, node.min - n), max: node.max - n };
-      const end = furthest(node.times, rest, now, true) ?? furthest(node.times, rest, now);
-      spans(node.times, line, now, end, found);
-      now = end;
-    }
+/**
+ * Kde v nalezeném kusu leží skupiny: { číslo: [od, do] }. Jde vzorem zleva a v každém místě bere první možnost, se kterou se dá dojít
+ * až na konec, a opakuje, dokud to jde. Skupina z opakování si nechá poslední místo.
+ */
+function spans(tree, line, from, to, refers) {
+  const found = {};
+  let now = from;
+  let todo = [tree];
+  const reaches = (list) => walk({ all: list }, line, [refers ? { i: now, groups: { ...found } } : now]).some((state) => at(state) === to);
+  while (todo.length) {
+    const [node, ...rest] = todo;
+    todo = rest;
+    if (node.close) found[node.close] = [node.start, now];
+    else if (node.group) todo = [node.inside, { close: node.group, start: now }, ...rest];
+    else if (node.all) todo = [...node.all, ...rest];
+    else if (node.any) todo = [node.any.length === 1 ? node.any[0] : node.any.find((part) => reaches([part, ...rest])), ...rest];
+    else if (node.times) {
+      const again = [node.times, { ...node, min: Math.max(0, node.min - 1), max: node.max - 1 }, ...rest];
+      const start = now;
+      const further = [node.times, { at: (_, i) => i > start }, ...again.slice(1)]; // prázdné kolo by se opakovalo donekonečna
+      if (node.max > 0 && reaches(further)) todo = again;
+      else if (node.min > 0) todo = again;
+    } else [now] = walk(node, line, [refers ? { i: now, groups: { ...found } } : now]).map(at);
   }
+  return found;
 }
-
-/** Stav, ve kterém je co nejdelší první skupina, pak druhá a tak dál. */
-const longest = (states) => states.reduce((best, state) => {
-  const size = ({ groups }, number) => (groups[number] ? groups[number][1] - groups[number][0] : -1);
-  const differs = Object.keys({ ...best.groups, ...state.groups }).find((number) => size(best, number) !== size(state, number));
-  return differs && size(state, differs) > size(best, differs) ? state : best;
-});
 
 /** Je vzor někde na řádku? */
 export const matches = (pattern, text) => {
@@ -261,11 +260,7 @@ export function* shots(pattern, text, whole = '') {
     if (to < 0 || (to === from && from === end)) continue;
     let found = null;
     const group = (number) => {
-      if (!found) {
-        found = { 0: [from, to] };
-        if (pattern.refers) Object.assign(found, longest(ends.filter((state) => state.i === to)).groups);
-        else spans(pattern.tree, line, from, to, found);
-      }
+      found ??= { 0: [from, to], ...spans(pattern.tree, line, from, to, pattern.refers) };
       return piece(...(found[number] ?? [0, 0]));
     };
     yield { before: piece(Math.max(end, 0), from), text: piece(from, to), after: () => piece(to), group };

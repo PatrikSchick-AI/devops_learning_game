@@ -852,6 +852,96 @@ test('.gitignore platí hned po zápisu a umí hvězdičku, složku i výjimku',
   assert.doesNotMatch(run(S, 'git status -s'), /plan|tmp/);
 });
 
+/** Dva klony téhož repozitáře v domovské složce: v A pracuje kolega, v B hráč. */
+function twoClones() {
+  const S = at('m4', 'release');
+  run(S, 'cd ~', 'U=https://git.example.com/krypta/server.git; git clone $U A; git clone $U B');
+  return S;
+}
+
+test('git add . před stažením cizí změny ji potom nevrátí zpátky: ani obsah, ani právo ke spuštění', () => {
+  const S = twoClones();
+  run(S, 'cd ~/B', 'cp VERSION ../puvodni', 'echo z > VERSION', 'git add .', 'cp ../puvodni VERSION', 'git add .');
+  run(S, 'cd ~/A', 'echo 9 > VERSION', 'chmod +x start.sh', 'git add .', 'git commit -m kolega', 'git push');
+  run(S, 'cd ~/B', 'git pull');
+  assert.equal(run(S, 'git status -s'), '');
+  run(S, 'echo n > novy', 'git add novy', 'git commit -m hrac', 'git push', 'cd ~/A', 'git pull');
+  assert.equal(run(S, 'cat VERSION; [ -x start.sh ] && echo jde; cat novy'), '9\njde\nn\n');
+});
+
+test('po odmítnutém git pull vrátí git reset --hard origin/main verzi ze serveru, ne tu starou', () => {
+  const S = twoClones();
+  run(S, 'cd ~/A', 'echo 9 > VERSION', 'git commit -am 9', 'git push', 'cd ~/B', 'echo 8 > VERSION', 'git commit -am 8');
+  assert.match(run(S, 'git pull'), /Not possible to fast-forward/);
+  const saved = game.restore(game.serialize(S));
+  assert.equal(run(saved, 'git reset --hard origin/main >/dev/null; cat VERSION; git status -s'), '9\n');
+  assert.match(run(saved, 'git pull'), /Already up to date/);
+});
+
+test('git push z klonu, který zaostává, neprojde, i když nemá co poslat', () => {
+  const S = twoClones();
+  assert.match(run(S, 'cd ~/B', 'git push; echo $?'), /Everything up-to-date\n0/);
+  assert.match(run(S, 'cd ~/A', 'echo 9 > VERSION', 'git commit -am 9', 'git push', 'cd ~/B', 'git push; echo $?').split('main -> main\n').at(-1), /rejected[\s\S]*\n1\n$/);
+});
+
+test('git restore --staged --worktree odstraní soubor, který v commitu není', () => {
+  const S = twoClones();
+  assert.match(run(S, 'cd ~/A', 'echo a > novy', 'git add novy', 'git restore --staged --worktree novy', 'ls novy'), /No such file/);
+});
+
+test('uložený postup, kde první commit nemá číslo verze, hra odmítne', () => {
+  const save = JSON.parse(game.serialize(at('m4', 'release')));
+  assert.ok(game.restore(JSON.stringify(save)));
+  delete save.remote.commits[0].files.VERSION;
+  assert.equal(game.restore(JSON.stringify(save)), null);
+});
+
+for (const [mission, stuck, command] of [
+  ['m4', 'release', 'chmod -R 644 ~/krypta-server'],
+  ['m4', 'release', 'chmod 000 ~/krypta-server/VERSION'],
+  ['m4', 'release', 'chmod 000 ~/krypta-server/.git'],
+  ['m2', 'look', "ssh vps-01 'chmod -R 644 ~/apps/server'"],
+  ['m2', 'look', "ssh vps-01 'chmod 000 ~/apps'"],
+  ['m4', 'manual', "ssh vps-03 'chmod -R 644 ~/apps/server'"],
+]) test(`nápověda otevře složku, kterou si hráč zavřel: ${command}`, () => {
+  const S = at(mission, stuck);
+  run(S, command);
+  finish(S, mission);
+  assert.equal(S.stage, 'done');
+});
+
+test('vzory v grep a sed: jednoduchá množina, lomítko v množině a první možnost, která projde', () => {
+  const S = startOf('m1');
+  assert.match(run(S, "echo 'Restart=on-failure' | sed 's/[:space:]*$//'; echo $?"), /\[\[:space:\]\][\s\S]*\n1\n$/);
+  assert.match(run(S, "echo a | grep '[:alpha:]'; echo $?"), /\n2\n$/);
+  assert.equal(run(S, "echo 'a:b' | sed 's/[:a]/X/g'"), 'XXb\n');
+  assert.equal(run(S, "echo anb | sed 's/[\\\\n]/X/g'"), 'aXb\n');
+  assert.equal(run(S, "echo 'https://x' | sed -E 's#(http|https)(s?)://#\\1|\\2|#'"), 'http|s|x\n');
+  assert.equal(run(S, "echo aaaa | sed -E 's/(a|aa)*/<\\1>/'"), '<a>\n');
+  assert.equal(run(S, "echo ab | sed -E 's/((a)|b)*/<\\1,\\2>/'"), '<b,a>\n');
+});
+
+test('sed nevezme konec řádku uvnitř nahrazení, nic nezmění a soubory bez konce řádku neslepí', () => {
+  const S = startOf('m1');
+  run(S, "printf 'a\\nb\\n' > k", 'echo K > cil');
+  assert.match(run(S, 'sed -i "s/K/$(cat k)/" cil; echo $?'), /\n1\n$/);
+  assert.equal(run(S, 'cat cil'), 'K\n');
+  run(S, 'printf foo > b', 'echo foo > c');
+  assert.equal(run(S, "sed 's/x/y/' b c"), 'foo\nfoo\n');
+  assert.match(run(S, "sed 's/a/b/' neni; echo $?"), /\n2\n$/);
+});
+
+test('grep: víc -e odmítne, chybějící soubor je kód 2 a cesty u -r píše tak, jak je hráč zadal', () => {
+  const S = startOf('m1');
+  run(S, 'mkdir -p d/e', 'echo foo > d/e/a', 'echo foo > c');
+  assert.match(run(S, "printf 'white\\ngreen\\n' | grep -ewhite -egreen"), /jen jedno -e/);
+  assert.match(run(S, 'grep foo c neni; echo $?'), /c:foo\n2\n$/);
+  assert.match(run(S, 'grep nic c neni; echo $?'), /\n2\n$/);
+  assert.equal(run(S, 'grep -r foo d; grep -r foo ./d/; grep -r foo c d; cd d; grep -r foo; cd ..'), 'd/e/a:foo\n./d/e/a:foo\nc:foo\nd/e/a:foo\ne/a:foo\n');
+  assert.equal(run(S, 'grep -A1 foo c d/e/a'), 'c:foo\n--\nd/e/a:foo\n');
+  assert.equal(run(S, 'grep -H -h foo c; grep -h -H foo c'), 'foo\nc:foo\n');
+});
+
 test('git nehlásí úspěch, když nic neudělal', () => {
   const S = at('m4', 'release');
   run(S, 'cd ~/krypta-server');

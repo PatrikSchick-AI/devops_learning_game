@@ -1390,4 +1390,36 @@ const boss = {
   ],
 };
 
+/** Složky hry, které si hráč příkazem chmod zavřel i sám před sebou. */
+const shutFolders = (S) => Object.values(S.hosts).flatMap((host) => {
+  const user = host.name === 'notebook' ? 'dev' : 'deploy';
+  const home = `/home/${user}`;
+  const folder = host.name === 'notebook' ? CODE : gameDir(S, host.name);
+  if (!folder.startsWith(`${home}/`)) return [];
+  const shut = (path) => {
+    const node = host.fs[path];
+    const needed = node?.t === 'd' ? 0o700 : 0o600;
+    return node?.o === user && (node.m & needed) !== needed;
+  };
+  const way = folder.slice(home.length + 1).split('/').map((_, i, parts) => [home, ...parts.slice(0, i + 1)].join('/'));
+  const path = way.find(shut) ?? (subtree(host.fs, folder).some(shut) ? folder : null);
+  return path ? [{ host: host.name, path }] : [];
+});
+
+/** Do zavřené složky se nedostane žádný krok návodu, takže ji napřed otevře. */
+const opened = (solution) => (S) => {
+  const shut = shutFolders(S);
+  if (!shut.length) return solution(S);
+  const open = ({ path }) => ({ cmd: `chmod -R u+rwX ${short(path)}`, why: 'Tuhle složku sis příkazem chmod zavřel i sám před sebou. Tohle ti ji vrátí.' });
+  const here = S.shell.at(-1).host;
+  if (shut.every(({ host }) => host === here)) return [...go(S, here), ...shut.map(open), ...solution(S)];
+  const home = standing(S, 'notebook');
+  return [
+    ...go(S, 'notebook'),
+    ...shut.flatMap((one) => [...go(home, one.host), open(one), ...(one.host === 'notebook' ? [] : [{ cmd: 'exit', why: `Odhlásí tě ze serveru ${one.host}.` }])]),
+    ...solution(home),
+  ];
+};
+
 export const MISSIONS = [m1, m2, m3, m4, boss];
+for (const { steps } of MISSIONS) for (const step of steps) step.solution = opened(step.solution);

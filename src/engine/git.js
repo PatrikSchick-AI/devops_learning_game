@@ -1,5 +1,5 @@
 // Git v rozsahu, který hra učí: clone, status, add, commit, push, pull, log, diff, restore a reset --hard.
-// host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání }, modes: { soubor: jde spustit? } }; historii drží S.remote.
+// host.git[cesta] = { base, ahead: [místní commity], index: { soubor: obsah, nebo null po smazání }, modes: { soubor: jde spustit? }, fetched: kam sahá origin/main po odmítnutém pull }; historii drží S.remote.
 // Samotná změna práv se projeví až po git add, git status ji předem neukáže.
 import * as vfs from './fs.js';
 import { derive, noEntry } from './shell.js';
@@ -207,6 +207,7 @@ export function pullRepo(S, host, path, user) {
   const refuse = (text) => ({ ok: false, text });
   const names = (list) => list.map((name) => `\t${name}\n`).join('');
   if (repo.base === target.hash) return { ok: true, changed: false, text: 'Already up to date.\n' };
+  repo.fetched = target.hash; // stažené už je, i když se to nepovede spojit
   if (repo.ahead.length) return refuse('fatal: Not possible to fast-forward, aborting.\nhint: tvůj commit zůstal jen tady; zahodí ho git reset --hard origin/main\n');
   if (diskFull(host)) return refuse('fatal: write error: No space left on device\n');
   const local = changes(S, host, path);
@@ -411,14 +412,15 @@ const VERBS = {
       ctx.err('ERROR: klíč serveru smí kód jen číst.\nfatal: Could not read from remote repository.\n');
       return 128;
     }
-    if (!repo.ahead.length) return void ctx.err('Everything up-to-date\n');
     if (repo.base !== remoteHead(S).hash) {
       ctx.err(' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs\nhint: Updates were rejected because the remote contains work that you do not have locally.\n');
       return 1;
     }
+    if (!repo.ahead.length) return void ctx.err('Everything up-to-date\n');
     const from = repo.base;
     S.remote.commits.push(...repo.ahead);
     repo.base = repo.ahead.at(-1).hash;
+    repo.fetched = repo.base;
     repo.ahead = [];
     ctx.err(`To ${REPO_URL}\n   ${from}..${repo.base}  main -> main\n`);
     return 0;
@@ -433,7 +435,8 @@ const VERBS = {
   reset(ctx, { path, repo, state }, { flags, paths, words: [to = 'HEAD', ...more] }) {
     if (!flags.has('--hard') || more.length || paths.length || !['HEAD', 'origin/main'].includes(to)) return refuse(ctx, 'git reset umí jen --hard HEAD a --hard origin/main');
     const ahead = to === 'origin/main' ? [] : repo.ahead;
-    const target = headOf(ctx.S, { ...repo, ahead });
+    const base = to === 'origin/main' ? repo.fetched ?? repo.base : repo.base;
+    const target = headOf(ctx.S, { base, ahead });
     const { files, hash, msg } = target;
     const extra = Object.keys(state.next).filter((name) => get(files, name) === undefined && ctx.fs[`${path}/${name}`]?.t === 'f');
     const asCommitted = ({ m, bin }, name) => Boolean(m & 0o400) && Boolean(m & 0o100) === executable(target, name) && (!isGame(name) || Boolean(bin));
@@ -444,7 +447,7 @@ const VERBS = {
       ctx.err(`error: unable to unlink old '${blocked}': Permission denied\nfatal: Could not reset index file to revision '${to}'.\n`);
       return 1;
     }
-    Object.assign(repo, { ahead, index: {}, modes: {} });
+    Object.assign(repo, { base, ahead, index: {}, modes: {} });
     for (const name of extra) delete ctx.fs[`${path}/${name}`];
     for (const name of changed) place(ctx.fs, `${path}/${name}`, files[name], ctx.user, executable(target, name));
     ctx.out(`HEAD is now at ${hash} ${msg}\n`);
@@ -478,7 +481,8 @@ const VERBS = {
         delete repo.modes?.[name];
       }
       if (!disk) continue;
-      for (const name of names.filter((n) => get(source, n) !== undefined)) {
+      // Nově přidaný soubor v commitu není, takže s --staged --worktree zmizí i z disku.
+      for (const name of names.filter((n) => get(source, n) !== undefined || (index && ctx.fs[`${path}/${n}`]?.t === 'f'))) {
         if (!writable(ctx.fs, vfs.parent(`${path}/${name}`), ctx.user)) {
           ctx.err(`error: unable to create file ${name}: Permission denied\n`);
           return 1;
@@ -487,7 +491,8 @@ const VERBS = {
           ctx.err(`error: unable to create file ${name}: Is a directory\n`);
           return 1;
         }
-        place(ctx.fs, `${path}/${name}`, source[name], ctx.user, runs[name]);
+        if (get(source, name) === undefined) delete ctx.fs[`${path}/${name}`];
+        else place(ctx.fs, `${path}/${name}`, source[name], ctx.user, runs[name]);
       }
     }
     return 0;
@@ -502,6 +507,12 @@ function stage(ctx, path, repo, state, wanted, named) {
     const node = ctx.fs[`${path}/${name}`];
     if (node?.t === 'f' && (Object.hasOwn(state.next, name) || wanted.includes(name))) repo.modes[name] = Boolean(node.m & 0o100);
     else delete repo.modes[name];
+  }
+  // Co se od posledního commitu neliší, připravené není. Jinak by to po stažení cizí změny vypadalo jako její vrácení.
+  const last = headOf(ctx.S, repo);
+  for (const name of Object.keys({ ...repo.index, ...repo.modes })) {
+    if (get(repo.index, name) === (get(last.files, name) ?? null)) delete repo.index[name];
+    if (!Object.hasOwn(repo.index, name) && (!Object.hasOwn(last.files, name) || repo.modes[name] === executable(last, name))) delete repo.modes[name];
   }
 }
 

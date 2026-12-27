@@ -42,6 +42,7 @@ function guard(ctx, name, target, work) {
 function split(args, valued = '', long = {}) {
   const flags = new Set();
   const values = {};
+  const twice = new Set(); // volby s hodnotou, které přišly víckrát; platí poslední
   const words = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -52,8 +53,10 @@ function split(args, valued = '', long = {}) {
     if (arg.startsWith('--')) flags.add(Object.hasOwn(long, arg) ? long[arg] : arg);
     else if (arg.startsWith('-') && arg.length > 1 && !/^-\d+$/.test(arg)) {
       for (let j = 1; j < arg.length; j += 1) {
+        flags.delete(arg[j]); // pořadí drží poslední výskyt, u protikladů (-h a -H) platí ten
         flags.add(arg[j]);
         if (valued.includes(arg[j])) {
+          if (Object.hasOwn(values, arg[j])) twice.add(arg[j]);
           values[arg[j]] = arg.slice(j + 1) || args[(i += 1)];
           break;
         }
@@ -61,7 +64,7 @@ function split(args, valued = '', long = {}) {
     } else if (/^-\d+$/.test(arg)) values.n = arg.slice(1);
     else words.push(arg);
   }
-  return { flags, values, words };
+  return { flags, values, words, twice };
 }
 
 /**
@@ -425,7 +428,7 @@ function test(ctx, args, name) {
 
 /** Jedno nahrazení `s/staré/nové/g` jako funkce na řádek, nebo null, když mu simulátor nerozumí. Oddělovač se do vzoru píše se zpětným lomítkem. */
 function substitution(text, extended) {
-  const match = /^s([/|#,])((?:\\.|(?!\1)[^\\])*)\1((?:\\.|(?!\1)[^\\])*)\1(g?I?|Ig)$/s.exec(text ?? '');
+  const match = /^s([/|#,])((?:\\[^\n]|(?!\1)[^\\\n])*)\1((?:\\.|(?!\1)[^\\\n])*)\1(g?I?|Ig)$/s.exec(text ?? '');
   if (!match) return null;
   const [, mark, from, to, flags] = match;
   if (/\\[a-mo-su-zA-Z]/.test(to.replace(/\\\\/g, ''))) return null; // \U, \L a další převody
@@ -484,10 +487,11 @@ function sed(ctx, args) {
   const change = (text) => text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n');
   if (inPlace === null) {
     const read = inputs(ctx, 'sed', files);
-    for (const { text } of read.list) ctx.out(change(text));
-    return read.code;
+    // Soubor bez konce řádku se s dalším neslepí.
+    read.list.forEach(({ text }, i) => ctx.out(change(text) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : '')));
+    return read.code && 2;
   }
-  return each(ctx, 'sed', files, (file) => {
+  return (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
     const before = ctx.read(file);
     const after = change(before);
     if (inPlace) ctx.write(file + inPlace, before);
@@ -638,7 +642,7 @@ export const COMMANDS = {
     run: patterned('grep', 2, (ctx, args) => {
       const asked = reading(ctx, 'grep', args, 'EFGivnclqrRowxhHs', 'eABCm', { '--ignore-case': 'i', '--invert-match': 'v', '--recursive': 'r', '--count': 'c', '--line-number': 'n', '--quiet': 'q', '--extended-regexp': 'E', '--fixed-strings': 'F', '--only-matching': 'o', '--word-regexp': 'w' });
       if (!asked) return 2;
-      const { flags, values, words } = asked;
+      const { flags, values, words, twice } = asked;
       const sizes = ['A', 'B', 'C', 'm'].filter((flag) => flags.has(flag) && !/^\d+$/.test(values[flag] ?? ''));
       if (sizes.length) {
         ctx.err(`grep: ${values[sizes[0]] ?? ''}: invalid ${sizes[0] === 'm' ? 'max count' : 'context length argument'}\n`);
@@ -648,8 +652,7 @@ export const COMMANDS = {
         ctx.err('grep: conflicting matchers specified\n');
         return 2;
       }
-      const isPattern = (arg = '') => /^-[^-]*e/.test(arg);
-      if (args.filter((arg, i) => isPattern(arg) && !(isPattern(args[i - 1]) && args[i - 1].endsWith('e'))).length > 1) {
+      if (twice.has('e')) {
         ctx.err("simulátor: grep bere jen jedno -e, víc možností napiš grep -E 'jedna|druhá'\n");
         return 2;
       }
@@ -661,38 +664,52 @@ export const COMMANDS = {
       const pattern = compile(text, { extended: flags.has('E'), fold: flags.has('i'), plain: flags.has('F') });
       const whole = flags.has('x') ? 'x' : flags.has('w') ? 'w' : '';
       const fits = (line) => (whole ? !shots(pattern, line, whole).next().done : matches(pattern, line));
-      const files = flags.has('r') || flags.has('R')
+      const deep = flags.has('r') || flags.has('R');
+      const names = new Map(); // u -r se vypisuje cesta tak, jak ji hráč zadal
+      const files = deep
         ? (words.length ? words : ['.']).flatMap((w) => {
-          if (!look(ctx, w).node) return [w]; // chybu vypíše čtení
-          return vfs.walk(ctx.fs, ctx.path(w), ctx.user).found.filter((p) => ctx.fs[p].t === 'f' && vfs.can(ctx.fs[p], ctx.user, 4));
+          if (look(ctx, w).node?.t !== 'd') return [w]; // chybu vypíše čtení
+          const root = ctx.path(w);
+          const inside = vfs.walk(ctx.fs, root, ctx.user).found.filter((p) => ctx.fs[p].t === 'f' && vfs.can(ctx.fs[p], ctx.user, 4));
+          for (const path of inside) names.set(path, `${words.length ? `${w.replace(/\/+$/, '')}/` : ''}${path.slice(root === '/' ? 1 : root.length + 1)}`);
+          return inside;
         })
         : words;
       const read = inputs(ctx, 'grep', files);
+      const many = files.length > 1 || names.size > 0;
+      const naming = [...flags].filter((flag) => flag === 'h' || flag === 'H').at(-1);
       const around = { before: Number(values.B ?? values.C ?? 0), after: Number(values.A ?? values.C ?? 0) };
+      const parted = ['A', 'B', 'C'].some((flag) => flags.has(flag)); // skupiny řádků odděluje --
       let found = 0;
-      for (const { name, text: content } of read.list) {
+      let printed = false;
+      for (const { name: path, text: content } of read.list) {
+        const name = names.get(path) ?? path;
         const all = linesOf(content);
         const hits = [];
         for (let i = 0; i < all.length && hits.length < (values.m ?? Infinity); i += 1) if (fits(all[i]) !== flags.has('v')) hits.push(i);
         found += hits.length;
-        const label = (read.list.length > 1 && !flags.has('h')) || (flags.has('H') && name) ? name : null;
+        const label = (naming ? naming === 'H' && name : many) ? name : null;
         const row = (i, text_, mark = ':') => `${label === null ? '' : label + mark}${flags.has('n') ? `${i + 1}${mark}` : ''}${text_}\n`;
         if (flags.has('q')) continue;
         if (flags.has('l')) ctx.out(hits.length ? `${name}\n` : '');
         else if (flags.has('c')) ctx.out(`${label === null ? '' : `${label}:`}${hits.length}\n`);
-        else if (flags.has('o')) ctx.out(flags.has('v') ? '' : hits.flatMap((i) => [...shots(pattern, all[i], whole)].filter((shot) => shot.text).map((shot) => row(i, shot.text))).join(''));
         else {
           let shown = -1;
-          for (const [order, i] of hits.entries()) {
+          for (const i of hits) {
             const from = Math.max(shown + 1, i - around.before);
-            if (order && from > shown + 1 && (around.before || around.after)) ctx.out('--\n');
-            for (let n = from; n <= Math.min(all.length - 1, Math.max(i + around.after, shown)); n += 1) {
+            if (parted && printed && (shown < 0 || from > shown + 1)) ctx.out('--\n');
+            printed = true;
+            if (flags.has('o')) {
+              if (!flags.has('v')) for (const shot of shots(pattern, all[i], whole)) if (shot.text) ctx.out(row(i, shot.text));
+              shown = Math.min(all.length - 1, i + around.after);
+            } else for (let n = from; n <= Math.min(all.length - 1, Math.max(i + around.after, shown)); n += 1) {
               ctx.out(row(n, all[n], hits.includes(n) ? ':' : '-'));
               shown = n;
             }
           }
         }
       }
+      if (read.code && !(found && flags.has('q'))) return 2;
       return found ? 0 : 1;
     }),
   },

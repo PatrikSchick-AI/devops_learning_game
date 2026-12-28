@@ -5,7 +5,7 @@ extends RefCounted
 ## jde hru rovnou číst i znovu volat.
 
 signal zmena
-## `typ`: oznameni, zprava, posta, penize, karel, uroven, zakazka, usnul, noc. Vždy má i `text`.
+## `typ`: oznameni, zprava, posta, penize, karel, uroven, krok, zakazka, usnul, noc. Vždy má i `text`.
 signal udalost(u: Dictionary)
 
 const Obsah := preload("res://hra/obsah.gd")
@@ -323,6 +323,7 @@ func _sezeni() -> String:
 	var z: Dictionary = Obsah.ZAKAZKY[zakazka.id]
 	var krok: String = z.kroky[zakazka.hotovo]
 	zakazka.hotovo += 1
+	_ohlas("krok", krok)
 	_zkus(20)
 	if zakazka.hotovo < z.kroky.size(): return "%s: hotovo (%d/%d)." % [krok, zakazka.hotovo, z.kroky.size()]
 	var dodano := zakazka

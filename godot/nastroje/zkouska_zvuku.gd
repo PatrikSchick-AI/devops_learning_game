@@ -6,7 +6,7 @@ var zvuk: Zvuk
 ## Co zaznělo a kdy, čas ve vteřinách od začátku zkoušky.
 var zaznelo: Array[Array] = []
 var cas := 0.0
-## Jak nahlas (dB) bylo na sběrnici Zvuky do dvou vteřin od začátku každého zvuku. Na konci tu musí být všechny.
+## Zvuky, které se rozehrály, a jak nahlas (dB) bylo do dvou vteřin na společné sběrnici Zvuky. Na konci tu musí být všechny.
 var slyset: Dictionary[StringName, float] = {}
 
 
@@ -20,10 +20,12 @@ func zkouska() -> void:
 	await _terminal()
 	await _noc()
 	await _u_dveri()
+	await _zakazka()
+	await _otevre_hned()
 	await _davka()
 	var chybi := Zvuk.DEJE.keys().filter(func(j: StringName) -> bool: return j not in slyset)
 	over("zazněly všechny zvuky", chybi.is_empty(), chybi)
-	over("a každý bylo opravdu slyšet", slyset.values().all(func(db: float) -> bool: return db > -45.0), slyset)
+	over("a sběrnice zvuků přitom nemlčela", slyset.values().all(func(db: float) -> bool: return db > -45.0), slyset)
 	await _nastaveni()
 	konec()
 
@@ -104,7 +106,7 @@ func _jidlo_a_kafe() -> void:
 		await az(func() -> bool: return ovladani.kde == &"sporak")
 		await cekej(20)
 		od = cas
-		await klavesa((KEY_1 + hra.mozne_akce(&"sporak").map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
+		await _vyber(&"sporak", id)
 		await ozve_se("u sporáku", &"vareni" if id == &"varit" else &"kafe", od)
 		await az(v_byte)
 
@@ -124,12 +126,42 @@ func _nabytek_a_svetlo() -> void:
 	await ozve_se("cvakne lampička", &"lampicka", cas - 0.05)
 
 
-func _terminal() -> void:
+## Vybere v nabídce místa činnost klávesou s jejím číslem.
+func _vyber(misto: StringName, id: StringName) -> void:
+	await klavesa((KEY_1 + hra.mozne_akce(misto).map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
+
+
+func _k_pocitaci() -> void:
 	ovladani.jdi_k(&"pocitac")
 	await az(func() -> bool: return ovladani._stav == Ovladani.Stav.SEDA)
 	await ozve_se("sedá k počítači", &"zidle_sednout", cas - 0.05)
 	await az(func() -> bool: return ovladani.kde == &"pocitac")
 	await cekej(15)
+
+
+## Dodělá zakázku, na kterou si Karel nechal ještě den. Každé sezení je jeden krok úkolu.
+func _zakazka() -> void:
+	await _k_pocitaci()
+	var kroku: int = hra.Obsah.ZAKAZKY[hra.zakazka.id].kroky.size()
+	var zacatek := cas
+	for i in kroku:
+		hra.energie = 80.0
+		var hotovo: int = hra.zakazka.hotovo
+		var od := cas
+		await _vyber(&"pocitac", &"prace")
+		await az(v_byte)
+		var potom := cas
+		await ozve_se("krok zakázky je hotový", &"krok_splnen", potom - 0.05, 1.5)
+		over("a ne dřív, než práce skončí", po(&"krok_splnen", od) >= potom - od - 0.05 and hra.zakazka.get("hotovo", 0) != hotovo, po(&"krok_splnen", od))
+		await create_timer(1.5).timeout
+		if i < kroku - 1: await klavesa(KEY_1)
+		await cekej(15)
+	over("zakázka je odevzdaná", hra.zakazka.is_empty() and hra.hotove[-1].povedlo_se, hra.hotove)
+	over("a zní jako splněná mise", kolikrat(&"mise_splnena", zacatek) == 1, kolikrat(&"mise_splnena", zacatek))
+
+
+func _terminal() -> void:
+	await _k_pocitaci()
 	var nahlas := zvuk.hudba._sila
 	await klavesa(KEY_1)
 	await az(func() -> bool: return pocitac.je_otevreny)
@@ -198,7 +230,7 @@ func _u_dveri() -> void:
 	ovladani.jdi_k(&"lednice")
 	await az(func() -> bool: return ovladani.kde == &"lednice")
 	await cekej(10)
-	await klavesa((KEY_1 + hra.mozne_akce(&"lednice").map(func(a: Dictionary) -> StringName: return a.id).find(&"nakup")) as Key)
+	await _vyber(&"lednice", &"nakup")
 	await az(v_byte)
 	await create_timer(1.0).timeout
 	var od := cas
@@ -223,6 +255,26 @@ func _u_dveri() -> void:
 	over("a je slyšet, jak Karel vchází", kolikrat(&"krok_karel", cas - 3.0) > 0)
 	await odklepej(je_voleb.bind(2))
 	await klavesa(KEY_1)
+	await odklepej(po_rozhovoru)
+	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
+
+
+## Kdo otevře hned po zaklepání, tomu už Karel nezvoní.
+func _otevre_hned() -> void:
+	ovladani.jdi_k(&"dvere")
+	await az(func() -> bool: return ovladani.kde == &"dvere")
+	await cekej(15)
+	var od := cas
+	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 0.1, "kdyz": ""}]
+	hra.tik(1.0)
+	await ozve_se("Karel zase zaklepe", &"klepani", od)
+	await klavesa(KEY_E)
+	await az(func() -> bool: return rezie._dvere > 0.0, 5.0)
+	over("dveře se otevřou dřív, než by zazvonil", cas - od < Zvuk.KAREL_CEKA, cas - od)
+	await create_timer(2.5).timeout
+	over("a zvonit už nebude", kolikrat(&"zvonek", od) == 0, zaznelo.slice(-6))
+	await odklepej(je_voleb.bind(3))
+	await klavesa(KEY_3)
 	await odklepej(po_rozhovoru)
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 

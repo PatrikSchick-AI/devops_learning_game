@@ -40,10 +40,10 @@ func spust() -> void:
 	zname()
 
 
-## Ohlásí jméno každého zvuku děje, který se opravdu rozehrál. Ptá se samotných přehrávačů, co a jestli hrají.
+## Ohlásí jméno každého zvuku děje, který se opravdu rozehrál. Ptá se samotných přehrávačů, co a jestli hrají a jestli nejsou ztlumené.
 func poslouchej(zvuk: Zvuk, zaznelo: Callable) -> void:
 	var cislo := RegEx.create_from_string("_\\d+$")
-	var hraje := func(p: Node) -> bool: return is_instance_valid(p) and p.get("playing") and p.get("stream") != null
+	var hraje := func(p: Node) -> bool: return is_instance_valid(p) and p.get("playing") and p.get("stream") != null and p.get("volume_db") > -30.0 and p.get("bus") == &"Zvuky"
 	var ohlas := func(p: Node) -> void: zaznelo.call(StringName(cislo.sub((p.get("stream") as Resource).resource_path.get_file().get_basename(), "")))
 	# Až na konci snímku, při přidání do scény přehrávač ještě nehraje.
 	zvuk.child_entered_tree.connect(func(p: Node) -> void:

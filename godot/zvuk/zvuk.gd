@@ -24,6 +24,8 @@ const ZNELKY: Array[StringName] = [&"mise_splnena", &"krok_splnen", &"zprava", &
 const ODSTUP := 0.25
 const ODSTUP_KLAVES := 0.05
 const ODSTUP_ZNELEK := 0.6
+## Za jak dlouho po zaklepání Karel zazvoní (vteřiny).
+const KAREL_CEKA := 1.6
 
 const SEDANI: Dictionary[StringName, StringName] = {&"pocitac": &"zidle_sednout", &"gauc": &"gauc_sednout", &"postel": &"postel_lehnout"}
 const VSTAVANI: Dictionary[StringName, StringName] = {&"pocitac": &"zidle_vstat", &"gauc": &"gauc_vstat", &"postel": &"postel_vstat"}
@@ -63,6 +65,8 @@ var _spi := false
 var _budi := false
 ## Za jak dlouho postava položí ruce na klávesnici, INF nepíše.
 var _pise := INF
+## Za jak dlouho Karel po zaklepání zazvoní, INF nezazvoní.
+var _zazvoni := INF
 var _perina := 0.0
 var _rezim := Rezie.Rezim.BYT
 
@@ -111,24 +115,22 @@ func _napoj() -> void:
 # ---------------------------------------------------------------- děje
 
 func _cinnost(id: StringName) -> void:
+	if id == &"otevrit": _zazvoni = INF
 	for jmeno: StringName in CINNOSTI.get(id, []): _hraj(jmeno, hrac.global_position)
 
 
 func _ohlaseno(u: Dictionary) -> void:
 	match u.typ:
 		&"zprava": _upozorni(&"zprava")
-		&"posta", &"zakazka": _upozorni(&"posta")
-		&"uroven": _upozorni(&"krok_splnen")
-		&"karel" when u.kde == &"klepe": _u_dveri()
+		&"posta": _upozorni(&"posta")
+		&"zakazka": _upozorni(&"mise_splnena" if u.povedlo_se else &"posta")
+		&"uroven", &"krok": _upozorni(&"krok_splnen")
+		# Karel nejdřív zaklepe, a když mu nikdo neotevře, zazvoní.
+		&"karel":
+			_zazvoni = KAREL_CEKA if u.kde == &"klepe" else INF
+			if u.kde == &"klepe": _hraj(&"klepani", DVERE)
 		# Kurýr zazvoní a uteče. V pravidlech je to obyčejné oznámení, pozná se jen podle textu.
 		&"oznameni" when u.text == Hra.Obsah.NASLEDKY.donaska.text: _hraj(&"zvonek", DVERE)
-
-
-## Karel nejdřív zaklepe, a když se nic neděje, zazvoní.
-func _u_dveri() -> void:
-	_hraj(&"klepani", DVERE)
-	await get_tree().create_timer(1.6).timeout
-	if rezie.hra.kde_je_karel() == &"klepe": _hraj(&"zvonek", DVERE)
 
 
 func _upozorni(jmeno: StringName) -> void:
@@ -183,6 +185,10 @@ func _process(delta: float) -> void:
 	if _znelky and _cas >= _dalsi_znelka:
 		_dalsi_znelka = _cas + ODSTUP_ZNELEK
 		_hraj(_znelky.pop_front())
+	_zazvoni -= delta
+	if _zazvoni <= 0.0:
+		_zazvoni = INF
+		_hraj(&"zvonek", DVERE)
 	var u_pocitace := _rezim == Rezie.Rezim.POCITAC
 	# U terminálu jsou slyšet hráčovy skutečné úhozy, jinak píše postava sama.
 	_pise -= delta

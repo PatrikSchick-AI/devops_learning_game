@@ -45,6 +45,7 @@ func otevri(nastaveni: Dictionary) -> void:
 	if not otevreno:
 		_vybrany = 0
 		otevreno = true
+		mouse_behavior_recursive = MOUSE_BEHAVIOR_INHERITED
 		Styl.prolni(self, true)
 	_prekresli()
 
@@ -53,6 +54,7 @@ func zavri() -> void:
 	if not otevreno: return
 	otevreno = false
 	_tazeny = -1
+	mouse_behavior_recursive = MOUSE_BEHAVIOR_DISABLED  # než okno zmizí, patří myš už tomu pod ním
 	Styl.prolni(self, false)
 	zavreno.emit()
 

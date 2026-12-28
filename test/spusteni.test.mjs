@@ -57,17 +57,18 @@ test('po aktualizaci se nové soubory připraví dřív, než hra naběhne', () 
   copyFileSync(fileURLToPath(new URL('../spustit.sh', import.meta.url)), join(hra, 'spustit.sh'));
   const zaznam = join(hra, 'zaznam');
   const spust = (importuje = 0) => {
-    writeFileSync(join(hra, 'godot-prikaz'), `#!/usr/bin/env bash\necho "$*" >>'${zaznam}'\n[[ "$*" != *--import* ]] || exit ${importuje}\n`);
+    writeFileSync(join(hra, 'godot-prikaz'), `#!/usr/bin/env bash\necho "$*" >>'${zaznam}'\n[[ "$*" != *--import* ]] || { echo "rozbitý soubor"; exit ${importuje}; }\n`);
     mkdirSync(join(hra, 'bin'), { recursive: true });
     copyFileSync(join(hra, 'godot-prikaz'), join(hra, 'bin/godot'));
     chmodSync(join(hra, 'bin/godot'), 0o755);
     writeFileSync(zaznam, '');
-    const { status } = spawnSync('bash', [join(hra, 'spustit.sh')], { env: { ...process.env, PATH: `${join(hra, 'bin')}:${process.env.PATH}`, XDG_RUNTIME_DIR: hra } });
-    assert.equal(status, 0);
+    const { status, stdout } = spawnSync('bash', [join(hra, 'spustit.sh')], { env: { ...process.env, PATH: `${join(hra, 'bin')}:${process.env.PATH}`, XDG_RUNTIME_DIR: hra }, encoding: 'utf8' });
+    assert.equal(status, importuje ? 4 : 0);
+    if (importuje) assert.match(stdout, /nepodařilo připravit[^]*rozbitý soubor/);
     return readFileSync(zaznam, 'utf8').trim().split('\n');
   };
   const sImportem = ['--headless --import', '--fullscreen'];
-  assert.deepEqual(spust(1), sImportem);
+  assert.deepEqual(spust(1), ['--headless --import'], 'bez nových souborů hru nepouští');
   assert.deepEqual(spust(), sImportem, 'nepovedenou přípravu příště zopakuje');
   assert.deepEqual(spust(), ['--fullscreen']);
   writeFileSync(join(hra, 'godot/novy.gd'), '');

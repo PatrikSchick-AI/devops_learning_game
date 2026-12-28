@@ -42,9 +42,10 @@ function nahravkyPodleSkriptu() {
 
 test('u každého zvuku jsou zapsané přesně ty nahrávky, ze kterých ho skript skládá', () => {
   const skript = nahravkyPodleSkriptu();
-  const popsane = new Map(radky.filter((r) => r[0].includes('.ogg') && !r[0].includes('hudba/'))
-    .flatMap((r) => [...r[0].matchAll(/`([^`]+)`/g)].map((s) => [s[1].replace(/_\d+\.ogg$/, '_N.ogg'), r[2].match(/\d{4}/g) ?? []])));
-  assert.deepEqual([...popsane].toSorted(), [...skript].toSorted());
+  const popsane = radky.filter((r) => r[0].includes('.ogg') && !r[0].includes('hudba/'))
+    .flatMap((r) => [...r[0].matchAll(/`([^`]+)`/g)].map((s) => ({ soubor: s[1], vzor: s[1].replace(/_\d+\.ogg$/, '_N.ogg'), nahravky: r[2].match(/\d{4}/g) ?? [] })));
+  for (const { soubor, vzor, nahravky } of popsane) assert.deepEqual(nahravky, skript.get(vzor), soubor);
+  assert.deepEqual([...new Set(popsane.map((p) => p.vzor))].toSorted(), [...skript.keys()].toSorted());
   assert.deepEqual(skript.get('deje/dvere_otevrit.ogg'), ['1702']);
   assert.deepEqual(skript.get('deje/lednice.ogg'), ['0446', '1158', '1193']);
 });
@@ -61,8 +62,9 @@ test('zvuk o sobě ostatním částem hry nic neříká, události chodí jen si
   // Hlavní scéna uzel vytvoří a předá mu ostatní části, tím to končí.
   const volani = skripty.flatMap((s) => [...readFileSync(new URL(`godot/${s}`, koren), 'utf8').matchAll(/\bzvuk\.\w+|\bZvuk\.\w+/g)].map((n) => n[0]));
   assert.deepEqual([...new Set(volani)].toSorted(), ['Zvuk.new', 'zvuk.set']);
-  const kazdySnimek = readFileSync(new URL('godot/zvuk/zvuk.gd', koren), 'utf8').split('func _process(')[1].split('\nfunc ')[0];
-  assert.deepEqual([...new Set(kazdySnimek.match(/\brezie\.\w+/g))], ['rezie.cas']);
+  // Co si zvuk z režie čte sám: hodinu a při startu režim. Zbytek jsou signály.
+  const cteni = [...readFileSync(new URL('godot/zvuk/zvuk.gd', koren), 'utf8').matchAll(/\brezie\.(\w+)(?!\w|\.connect)/g)].map((c) => c[1]);
+  assert.deepEqual([...new Set(cteni)].toSorted(), ['cas', 'rezim']);
 });
 
 test('hudba na disku je ta, kterou zná hra i výrobní skript', () => {

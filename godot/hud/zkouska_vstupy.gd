@@ -255,6 +255,12 @@ func _hlasitost() -> void:
 	await _klik(_stred("ListaAkci/Akce3"))
 	_ceka("klik do spodní lišty okno zavře, dvě okna přes sebe nezůstanou", ["hlasitost_zavrena", "akce 3"], [])
 	over("a je opravdu zavřené", not _u("Hlasitost").otevreno)
+	s.hlasitost()
+	await cekej(12)
+	await _klavesa(KEY_ESCAPE)
+	over("okno teprve mizí", _u("Hlasitost").visible)
+	await _klik(Vector2(x.call(10.0), y))
+	_ceka("a myš už nebere", ["hlasitost_zavrena"], ["mys 1"])
 	over("klávesy zase patří bytu", not hud.bere_klavesy())
 
 

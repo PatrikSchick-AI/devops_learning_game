@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as course from '../src/engine/course.js';
+import { harmless } from '../src/engine/openssh.js';
 import { COURSES } from '../src/content/courses.js';
 import { createPlayer } from './kurz-hrac.mjs';
 
@@ -1264,6 +1265,82 @@ test('rada nic nepřepíše, nesmaže ani neodnese, co k ní nepatří', async (
   }
 });
 
+test('rada k souborům na notebooku má přesné příkazy ve správném pořadí, a když by nepomohly, pošle na tlačítko', async () => {
+  const key = '~/.ssh/id_ed25519';
+  const back = (from) => `mv ${from} ${key}`;
+  const ssh = ['vic-klicu', 'zkratka', 'ssh vps-01'];
+  const gen = 'ssh-keygen -t ed25519 -C "dev@notebook"';
+  const cases = [
+    // Vrací se jen to, co v ~/.ssh chybí a patří tam. Cizí config zůstane, i když vypadá jako config, nebo když složka chybí celá.
+    [...ssh, ['echo "Host moje" > config', 'mv .ssh/id_ed25519 .'], [back('~/id_ed25519')]],
+    [...ssh, ['mkdir pryc', 'echo MOJE > pryc/config', 'mv .ssh/id_ed25519 pryc', 'rm -rf .ssh'], ['mkdir ~/.ssh', 'chmod 700 ~/.ssh', back('~/pryc/id_ed25519')]],
+    [...ssh, ['mv .ssh pryc'], ['mv ~/pryc ~/.ssh']],
+    [...ssh, ['mv .ssh/* /tmp', 'rm -rf .ssh'], ['mkdir ~/.ssh', 'chmod 700 ~/.ssh', 'mv /tmp/id_ed25519 /tmp/id_ed25519.pub /tmp/id_github /tmp/id_github.pub /tmp/config /tmp/known_hosts ~/.ssh/']],
+    [...ssh, ['mv .ssh /tmp/x'], ['mkdir ~/.ssh', 'chmod 700 ~/.ssh', 'mv /tmp/x/id_ed25519 /tmp/x/id_ed25519.pub /tmp/x/id_github /tmp/x/id_github.pub /tmp/x/config /tmp/x/known_hosts ~/.ssh/']],
+    // Zavřené složky a věci v cestě.
+    [...ssh, ['mkdir pryc', 'mv .ssh/id_ed25519 pryc', 'chmod 500 pryc', 'echo MOJE > .ssh/id_ed25519'], ['chmod 700 ~/pryc', `mv ${key} ${key}_stary`, back('~/pryc/id_ed25519')]],
+    [...ssh, ['mv .ssh/id_ed25519 .', 'chmod 500 .ssh'], ['chmod 700 ~/.ssh', back('~/id_ed25519')]],
+    [...ssh, ['mkdir -p a/b', 'mv .ssh/id_ed25519 a/b', 'chmod 000 a'], [], /Jedním příkazem to nespravíš\. .*„Od začátku“/],
+    // Jména, která se musí napsat v uvozovkách.
+    [...ssh, ['mkdir "moje klice"', 'mv .ssh/id_ed25519 "moje klice"'], [back("~/'moje klice/id_ed25519'")]],
+    [...ssh, [`mkdir "it's x"`, `mv .ssh/id_ed25519 "it's x"`], [back('~/"it\'s x/id_ed25519"')]],
+    [...ssh, ['mkdir "it\'s \\"x\\" \\$HOME"', 'mv .ssh/id_ed25519 "it\'s \\"x\\" \\$HOME"'], [back('~/"it\'s \\"x\\" \\$HOME/id_ed25519"')]],
+    [...ssh, ['chmod 777 .ssh/config'], ['chmod 600 /home/dev/.ssh/config']],
+    // Klíč, který si hráč vyrobil sám, a odešla s ním i veřejná polovina.
+    ['vic-klicu', 'github', 'gh ssh-key add ~/.ssh/id_github.pub', ['mv .ssh/id_github* .'], ['mv ~/id_github ~/id_github.pub ~/.ssh/']],
+    ['vlastni-klice', 'prava', 'ls -l ~/.ssh', ['mv .ssh pryc'], ['mv ~/pryc ~/.ssh']],
+    ['vlastni-klice', 'verejny', 'cat ~/.ssh/id_ed25519.pub', ['chmod 644 .ssh/id_ed25519', 'rm .ssh/id_ed25519.pub'], [`chmod 600 ${key}`, `ssh-keygen -y -f ${key} > ${key}.pub`]],
+    // Výroba klíče narazí na něco, co tam už je.
+    ['vlastni-klice', 'vyrob', gen, ['echo MOJE > .ssh/id_ed25519', 'echo MOJE > .ssh/id_ed25519_stary.pub'], [`mv ${key} ${key}_stary2`], /Na dotaz odpověz `n`/, ['']],
+    ['vlastni-klice', 'vyrob', gen, ['echo MOJE > .ssh/id_ed25519', 'echo MOJE2 > .ssh/id_ed25519.pub'], [`mv ${key} ${key}_stary`, `mv ${key}.pub ${key}_stary.pub`], /Na dotaz odpověz `n`/, ['']],
+    // Vlastní zamčený klíč na správném místě se nepřejmenovává, chybí mu jen veřejná polovina.
+    ['vlastni-klice', 'vyrob', gen, ['ssh-keygen -t ed25519 -N tajne-heslo -f .ssh/id_ed25519; rm .ssh/id_ed25519.pub'], [`ssh-keygen -y -f ${key} > ${key}.pub`], /veřejná polovina chybí/, ['']],
+    ['vlastni-klice', 'vyrob', gen, [], [], /je složka, ale klíč je soubor.*jako cestu napiš `~\/\.ssh\/id_ed25519`/, ['/home/dev/.ssh', 'y', 'x', 'x']],
+    ['vic-klicu', 'sam', 'ssh-keygen -t ed25519 -f ~/.ssh', [], [], /je složka, ale klíč je soubor.*třeba `\/home\/dev\/\.ssh\/novy_klic`/, ['y', 'x', 'x']],
+    ['vlastni-klice', 'vyrob', gen, [], ['mv ~/muj ~/.ssh/id_ed25519', 'mv ~/muj.pub ~/.ssh/id_ed25519.pub'], /Nejspíš v cestě chyběla složka/, ['muj', 'x', 'x']],
+    ['vic-klicu', 'druhy', 'ssh-keygen -t ed25519', ['echo MOJE > .ssh/id_github'], ['mv ~/.ssh/id_github ~/.ssh/id_github_stary', 'mv ~/id_github ~/id_github.pub ~/.ssh/'], /Nový klíč leží v/, ['id_github', 'x', 'x']],
+    ['vic-klicu', 'druhy', 'ssh-keygen -t ed25519', [], ['mv ~/id_github ~/.ssh/', `ssh-keygen -y`], null, ['id_github', 'x', 'x'], 'rm id_github.pub'],
+    // Starší záloha configu se nepřepíše.
+    ['vic-klicu', 'odmitnuti', 'ssh -T git@github.com', ["printf 'Host github.com\\n  IdentityFile ~/.ssh/id_github\\n' > .ssh/config", 'echo MOJE > .ssh/config_stary'], ['mv ~/.ssh/config ~/.ssh/config_stary2'], null, ['yes', 'zelena-rukavice']],
+  ];
+  for (const [lesson, step, command, mess, expected, words, answers = [], then] of cases) {
+    const S = type(await atStep(lesson, step), ...mess, command);
+    for (const one of answers) if (S.mode) type(S, one);
+    if (S.mode && !words) course.interrupt(S);
+    if (then) type(S, then);
+    const said = `${lesson}.${step}: ${mess.join('; ')}: ${S.course.advice}`;
+    assert.equal(now(S), step, said);
+    assert.deepEqual(orders(S).filter((one) => !/^(git|ssh) /.test(one)).slice(0, then ? 1 : undefined), then ? expected.slice(0, 1) : expected, said);
+    if (words) assert.match(S.course.advice, words);
+  }
+  // Na serveru a u otevřeného dotazu rada začne tím, jak se z toho dostat.
+  const away = type(await atStep('klic-na-server', 'nahraj'), 'rm .ssh/known_hosts', 'chmod 500 .ssh', 'ssh deploy@203.0.113.11', 'yes', 'vlak-mlha-42');
+  assert.equal(away.shell.at(-1).host, 'vps-01');
+  assert.match(away.course.advice, /^Nejdřív se odhlas přes `exit`, .*: `chmod 700 ~\/\.ssh`\.$/);
+  const asked = type(await atStep('vic-klicu', 'zkratka'), 'mv .ssh/id_ed25519 .', 'ssh vps-01');
+  assert.match(asked.course.advice, /^Dotaz zruš přes Ctrl\+C\. Klíč/);
+  // Do složky se zapsat nedá, ale do known_hosts ano, takže není co opravovat.
+  const writable = type(await atStep('zmeneny-klic', 'novy'), 'chmod 500 .ssh', 'ssh vps-01');
+  assert.equal(writable.mode.kind, 'host');
+  assert.equal(writable.course.advice, null);
+  // Záloha vedle souboru s nastavením je v pořádku, soubor bez správné koncovky ne.
+  const spare = type(await atStep('zabezpeceni', 'sam'), 'ssh vps-02', 'sudo cp /etc/ssh/sshd_config.d/10-zabezpeceni.conf /etc/ssh/sshd_config.d/10-zabezpeceni.conf.bak');
+  assert.equal(spare.course.advice, null);
+  const drop = '/etc/ssh/sshd_config.d/';
+  const named = type(await atStep('zabezpeceni', 'zapis'), `sudo touch ${drop}.neco`);
+  assert.equal(named.course.advice, null);
+  assert.deepEqual(orders(type(named, `sudo touch ${drop}10-zabezpeceni.conf.txt`)), [`sudo mv ${drop}10-zabezpeceni.conf.txt ${drop}10-zabezpeceni.conf`]);
+});
+
+test('vyzkoušení rady hru nezmění a pozná příkaz, který by něco zničil nebo neprošel', async () => {
+  const S = await atStep('vic-klicu', 'zkratka');
+  type(S, 'echo MOJE > moje', 'echo JINE > jine');
+  const before = JSON.stringify(S);
+  assert.equal(harmless(S, ['mv ~/moje ~/dal', 'chmod 700 ~/.ssh', 'ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/nova.pub']), true);
+  for (const bad of ['mv ~/moje ~/jine', 'rm ~/moje', 'echo x > ~/moje', 'mv ~/neni ~/dal', 'mv ~/moje ~/neni/dal', 'mv ~/moje `echo ~/dal`']) assert.equal(harmless(S, [bad]), false, bad);
+  assert.equal(JSON.stringify(S), before);
+});
+
 test('poškozený tunel, záloha úkolu ani svět pod dotazem hru neshodí', async () => {
   const tunnel = type(course.startLesson('kopie-a-tunely', { seed: 7 }), 'okno 2', 'ssh -N -L 8080:localhost:3000 vps-01', 'okno 1');
   const held = type(course.startLesson('kopie-a-tunely', { seed: 7 }), 'ssh -N -L 8080:localhost:3000 vps-01');
@@ -1409,8 +1486,8 @@ test('ssh-keygen nepřepíše veřejný soubor, do kterého se nesmí psát, a k
   assert.deepEqual([file.c, file.m.toString(8)], ['MOJE\n', '400']);
   assert.match(termText(S), /identification has been saved in .*\nUnable to save public key to \/home\/dev\/\.ssh\/id_ed25519\.pub: Permission denied\n$/);
   assert.equal(now(S), 'vyrob');
-  assert.match(S.course.advice, /`mv \/home\/dev\/.ssh\/id_ed25519.pub \/home\/dev\/.ssh\/id_ed25519.pub_stary`/);
-  assert.equal(now(type(S, ...orders(S), 'ssh-keygen -t ed25519', '', 'y', 'x', 'x')), 'prava');
+  assert.deepEqual(orders(S), ['mv ~/.ssh/id_ed25519.pub ~/.ssh/id_ed25519.pub_stary', 'ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub']);
+  assert.equal(now(type(S, ...orders(S), 'x')), 'prava');
   assert.equal(S.hosts.notebook.fs['/home/dev/.ssh/id_ed25519.pub_stary'].c, 'MOJE\n');
   // Do known_hosts, kam se nesmí psát, ssh server nezapíše a kurz řekne, jak to spravit.
   const known = type(await atStep('prvni-prihlaseni', 'zavolej'), 'touch .ssh/known_hosts', 'mkdir -p .ssh', 'touch .ssh/known_hosts', 'chmod 400 .ssh/known_hosts', 'ssh deploy@203.0.113.11', 'yes');

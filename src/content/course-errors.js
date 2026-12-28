@@ -25,8 +25,8 @@ const ERRORS = [
   [/Job for ssh\.service failed/, 'Služba nové nastavení nevzala, protože je v něm chyba. Kde přesně, řekne `sudo sshd -t`.'],
   [/is not a public key file/, 'V tomhle souboru žádný klíč není. Zkontroluj cestu.'],
   [/All keys were skipped/, 'Tenhle klíč už server má, nic se nepřidalo.'],
-  [/Unable to save public key to (\S+): Permission denied/, (match, spare) => `Soukromá polovina je uložená, ale veřejná ne: \`${match[1]}\` už existuje a nesmíš do něj psát. Přejmenuj ho a klíč vyrob znovu: \`mv ${match[1]} ${spare(match[1])}\`.`],
-  [/(?:save public key to|unlink|Saving key) "?([^\s"]+)"?(?: failed)?: Is a directory/, (match, spare) => `Na místě souboru \`${match[1]}\` je složka, takže se do něj nedá zapsat. Přejmenuj ji a pusť příkaz znovu: \`mv ${match[1]} ${spare(match[1])}\`.`],
+  [/Saving key "(.+?)\/*" failed: Is a directory/, (match) => `Cesta \`${match[1]}\` je složka, ale klíč je soubor a potřebuje jméno. Pusť příkaz znovu a napiš cestu i se jménem, třeba \`${match[1]}/novy_klic\`.`],
+  [/Bad owner or permissions on (\S+)/, (match) => `Soubor \`${match[1]}\` může měnit i někdo jiný, takže ho \`ssh\` odmítlo číst. Vrať mu práva: \`chmod 600 ${match[1]}\`.`],
   [/mkstemp: Permission denied/, 'Do složky `~/.ssh` nesmíš zapisovat, takže se soubor nezměnil. Vrať jí práva: `chmod 700 ~/.ssh`.'],
   [/Saving key "(\S+)" failed: Permission denied/, (match) => `Do souboru \`${match[1]}\` nesmíš psát, takže se nezměnil. Vrať mu práva: \`chmod 600 ${match[1]}\`.`],
   [/already exists\./, 'Soubor s tímhle jménem už existuje. Přepsáním bys o původní klíč přišel napořád, radši vyber jiné jméno.'],
@@ -36,11 +36,11 @@ const ERRORS = [
   [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 
-/** Vysvětlení poslední chyby, nebo null. `spare` najde k cestě volné jméno vedle, ať rada nic nepřepíše. */
-export function explain(output, spare) {
+/** Vysvětlení poslední chyby, nebo null. Rady, které na notebooku něco přesouvají, sem nepatří: ty zná jen téma, viz `repair`. */
+export function explain(output) {
   for (const [pattern, text] of ERRORS) {
     const match = pattern.exec(output);
-    if (match) return typeof text === 'function' ? text(match, spare) : text;
+    if (match) return typeof text === 'function' ? text(match) : text;
   }
   return null;
 }

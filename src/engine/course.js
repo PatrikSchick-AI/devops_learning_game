@@ -1,6 +1,5 @@
 // Kurz krok za krokem: vlastní simulovaný svět vedle rozehrané hry, dvě okna terminálu a kroky, které se poznají ze stavu světa.
 import * as game from './game.js';
-import * as vfs from './fs.js';
 import { secret } from './sshkeys.js';
 import { COURSES } from '../content/courses.js';
 import { explain } from '../content/course-errors.js';
@@ -93,16 +92,10 @@ const resultOf = (S, { id, result }) => (result && S.course.apart?.includes(id) 
 
 /** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
 const STUCK = 'Příkaz máš správně, ale krok ani podruhé neplatí, takže se cestou změnilo něco, s čím počítá: třeba soubor nebo klíč, který jsi smazal nebo přepsal. Lekci vrátí do pořádku tlačítko „Od začátku“.';
-/** Volné jméno vedle cesty tak, jak ji napsal příkaz, i když je relativní. */
-function spareName(S, path) {
-  const { host, cwd } = S.shell.at(-1);
-  const full = vfs.resolve(cwd, path);
-  return path + vfs.spare(S.hosts[host].fs, full).slice(full.length);
-}
 function advise(S, output) {
   const step = stepOf(S);
   if (!step) return null;
-  const said = courseOf(S).advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, (path) => spareName(S, path));
+  const said = courseOf(S).advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output);
   return !(S.course.tries >= 2) || S.mode || S.course.missed || said?.includes('„Od začátku“') ? said : [said, STUCK].filter(Boolean).join(' ');
 }
 

@@ -2,7 +2,8 @@
 // Hotový je podle stavu světa, ne podle opsaného textu. Úkol „Teď sám“ má jen podmínky a příkazy ukáže, až když si o ně hráč řekne.
 import * as vfs from '../engine/fs.js';
 import { HOME, SSH, addGitHub, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know, newHostKey, note, runAgent } from '../engine/courseworld.js';
-import { agentOf, rehearse, remember, settings, tunnels, windowsOf } from '../engine/openssh.js';
+import { agentOf, harmless, rehearse, remember, settings, tunnels, windowsOf } from '../engine/openssh.js';
+import { quoted } from '../engine/parse.js';
 import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, secret } from '../engine/sshkeys.js';
 import { acceptsKey, authorized, keysFile, looseModes, methods, readConfig } from '../engine/sshd.js';
 
@@ -106,7 +107,7 @@ function unusable(S, path, name) {
   if (!place || !opens(S, name, original(S, path)) || works(S, path, name)) return null;
   const { o, m } = disk(S)[place];
   const [why, fix] = o !== 'dev' ? ['patří jinému uživateli', 'sudo chown dev'] : !(m & 0o400) ? ['nesmíš číst ani ty', 'chmod 600'] : m & 0o077 ? ['může číst i někdo jiný', 'chmod 600'] : [];
-  if (why) return `Klíč \`${tilde(place)}\` ${why}, takže ho \`ssh\` nepoužije. Vrať mu práva: \`${fix} ${tilde(place)}\`.`;
+  if (why) return repair(S, `Klíč \`${tilde(place)}\` ${why}, takže ho \`ssh\` nepoužije.`, ['Vrať mu práva', `${fix} ${tilde(place)}`]);
   return `Klíč \`${tilde(place)}\` ${name} pořád zná, ale \`ssh\` se s ním teď nepřihlásí. Proč, ti řekne samo: \`ssh -i ${tilde(place)} ${account(name)}@${IP[name] ?? name}\`.`;
 }
 // Co musí platit, aby seděl výklad ke kroku. Výpis je od příkazu, který krok dokončil.
@@ -118,9 +119,8 @@ const ON_SERVER = (S) => here(S) === 'vps-01' && S.shell.at(-1).user === 'deploy
 const wholePublic = (S, output) => Boolean(publicAt(S, KEY)) && publicAt(S, KEY).blob === keyAt(S, KEY)?.blob && output.includes(text(S, 'notebook', `${KEY}.pub`).trim());
 /** Cesta tak, jak se píše do příkazu: s vlnovkou, a když je ve jméně mezera nebo jiný zvláštní znak, v uvozovkách. */
 function tilde(path) {
-  const [, home, rest] = /^(\/home\/dev(?:\/|$))?(.*)$/s.exec(path);
-  const mark = rest.includes("'") ? '"' : "'";
-  return (home ? home.replace(HOME, '~') : '') + (/^[\p{L}\p{N}_.\/-]*$/u.test(rest) ? rest : mark + rest + mark);
+  if (path === HOME) return '~';
+  return path.startsWith(`${HOME}/`) ? `~/${quoted(path.slice(HOME.length + 1))}` : quoted(path);
 }
 const lastCommand = (S) => S.history.at(-1) ?? '';
 /** Klíč, který na začátku úkolu ještě na notebooku nebyl. */
@@ -186,55 +186,68 @@ function expected(S) {
   const given = vfs.children(disk(world(S.seed)), SSH).map((name) => `${SSH}/${name}`);
   return [...given, ...steps.slice(0, S.course.step).flatMap(({ makes = [] }) => makes)].filter((path) => path !== KNOWN);
 }
-/** Příkaz, kterým hráč uhne s tím, co na téhle cestě má. Rada nesmí nic přepsat ani smazat. */
-const makeRoom = (S, path) => `\`mv ${tilde(path)} ${tilde(vfs.spare(disk(S), path))}\``;
-const noShortcuts = (world) => !/^\s*Host\s/im.test(text(world, 'notebook', CONFIG));
+const home = (S) => JSON.stringify(vfs.subtree(disk(S), HOME).map((path) => [path, disk(S)[path]]));
+/**
+ * Rada, která na notebooku něco přesouvá nebo otevírá: co se stalo a kroky `[co říct, příkaz, …]`. Dřív než ji hráč uvidí, zkusí se nanečisto.
+ * Když některý příkaz neprojde nebo by něco zmizelo, a nepomůže ani otevřít ~/.ssh, zbývá tlačítko.
+ */
+function repair(S, what, ...steps) {
+  const open = ['Do složky `~/.ssh` teď nejde zapisovat, tak ji otevři', 'chmod 700 ~/.ssh'];
+  const way = [steps, [open, ...steps]].find((some) => harmless(S, some.flatMap(([, ...commands]) => commands)));
+  if (!way) return `${what} Jedním příkazem to nespravíš. ${wayBack(S, (world) => home(world) === home(S))}`;
+  return [what, ...way.map(([say, ...commands]) => `${say}: ${commands.map((command) => `\`${command}\``).join(' a ')}.`)].join(' ');
+}
+/** Příkaz, kterým hráč uhne s tím, co na téhle cestě má. */
+const makeRoom = (S, path) => `mv ${tilde(path)} ${tilde(vfs.spare(disk(S), path))}`;
+const SHORTCUT = /^\s*Host\s/im;
+const noShortcuts = (world) => !SHORTCUT.test(text(world, 'notebook', CONFIG));
 /** Klíč, který lekce potřebuje, na svém místě není. Když je na notebooku jinde, stačí ho přesunout, jinak pomůže jen tlačítko. */
 function lostKey(S, path) {
   const given = keyAt(lessonNow(S).world(S.seed), path)?.blob;
   // Kopie druhého klíče na tomhle místě znamená, že ho hráč přepsal. Nový klíč ne, s tím se dá pokračovat.
   const twin = (world) => { const [one, other] = [path, path === KEY ? GIT_KEY : KEY].map((at) => keyAt(world, at)?.blob); return one === other && one !== given && (path === GIT_KEY || Boolean(given)); };
   if (keyAt(S, path) && !twin(S)) return null;
+  // Klíč, který si hráč vyrobil sám, prozradí jeho veřejná polovina, a když odešla s ním, tak jméno.
   const blob = given ?? publicAt(S, path)?.blob;
-  const place = keys(S).find((one) => one.blob === blob && ![KEY, GIT_KEY].includes(one.path))?.path;
+  const away = keys(S).filter((one) => ![KEY, GIT_KEY].includes(one.path));
+  const place = (away.find((one) => one.blob === blob) ?? (blob ? null : away.find((one) => vfs.base(one.path) === vfs.base(path))))?.path;
   if (place) {
     const folder = vfs.parent(place);
-    const ours = [...new Set([path, `${path}.pub`, ...expected(S), KNOWN, `${KNOWN}.old`])];
-    const missing = !disk(S)[SSH];
-    // Zpátky jde celá složka, jen když v ní není nic jiného. Z domovské složky nebo z /tmp se vrací jen to, co do ~/.ssh patří a chybí tam.
-    if (missing && folder.startsWith(`${HOME}/`) && vfs.children(disk(S), folder).every((name) => ours.includes(`${SSH}/${name}`))) return `Složka \`~/.ssh\` leží teď v \`${tilde(folder)}\`. Vrať ji: \`mv ${tilde(folder)} ~/.ssh\`.`;
-    const shut = disk(S)[folder].o === 'dev' && (disk(S)[folder].m & 0o300) !== 0o300 ? ` Nejdřív ji otevři: \`chmod 700 ${tilde(folder)}\`.` : '';
-    const first = shut + (missing ? ' Složka `~/.ssh` chybí, tak ji vyrob: `mkdir ~/.ssh` a `chmod 700 ~/.ssh`.' : '');
-    const strays = ours.filter((one) => !disk(S)[one] && vfs.textAt(disk(S), `${folder}/${vfs.base(one)}`) && (one !== CONFIG || /^\s*Host\s/im.test(vfs.textAt(disk(S), `${folder}/config`))));
-    if (strays.length > 1 && strays.includes(path)) return `Soubory ze složky \`~/.ssh\` leží teď v \`${tilde(folder)}\`.${first} Vrať je: \`mv ${strays.map((one) => tilde(`${folder}/${vfs.base(one)}`)).join(' ')} ~/.ssh/\`.`;
-    const room = disk(S)[path] ? ` Nejdřív přejmenuj to, co tam je teď: ${makeRoom(S, path)}.` : first;
-    return `Klíč \`${tilde(path)}\` leží teď v \`${tilde(place)}\`, ale kurz s ním počítá na původním místě.${room} Vrať ho: \`mv ${tilde(place)} ${tilde(path)}\`.`;
+    const from = (one) => `${folder}/${vfs.base(one)}`;
+    // Vrací se jen to, co do ~/.ssh patří a chybí tam. Cizí soubory zůstanou, kde jsou, a cizí config taky.
+    const strays = [...new Set([path, `${path}.pub`, ...expected(S), KNOWN, `${KNOWN}.old`])].filter((one) => !disk(S)[one] && disk(S)[from(one)]?.t === 'f' && (one !== CONFIG || SHORTCUT.test(disk(S)[from(one)].c)));
+    if (!disk(S)[SSH] && folder.startsWith(`${HOME}/`) && vfs.children(disk(S), folder).every((name) => strays.includes(`${SSH}/${name}`))) return repair(S, `Složka \`~/.ssh\` leží teď v \`${tilde(folder)}\`.`, ['Vrať ji', `mv ${tilde(folder)} ~/.ssh`]);
+    const steps = [];
+    if (disk(S)[folder].o === 'dev' && (disk(S)[folder].m & 0o300) !== 0o300 && folder !== SSH) steps.push([`Složka \`${tilde(folder)}\` je zavřená, tak ji otevři`, `chmod 700 ${tilde(folder)}`]);
+    if (!disk(S)[SSH]) steps.push(['Složka `~/.ssh` chybí, tak ji vyrob', 'mkdir ~/.ssh', 'chmod 700 ~/.ssh']);
+    if (strays.length > 1 && strays.includes(path)) return repair(S, `Soubory ze složky \`~/.ssh\` leží teď v \`${tilde(folder)}\`.`, ...steps, ['Vrať je', `mv ${strays.map((one) => tilde(from(one))).join(' ')} ~/.ssh/`]);
+    if (disk(S)[path]) steps.push(['Přejmenuj to, co je na jeho místě teď', makeRoom(S, path)]);
+    return repair(S, `Klíč \`${tilde(path)}\` leží teď v \`${tilde(place)}\`, ale kurz s ním počítá na původním místě.`, ...steps, ['Vrať ho', `mv ${tilde(place)} ${tilde(path)}`]);
   }
-  return `Klíč \`${tilde(path)}\` na notebooku už není, nejspíš sis ho smazal nebo přepsal. ${wayBack(S, (world) => !keyAt(world, path) || twin(world))}`;
+  return `Klíč \`${tilde(path)}\` na notebooku už není nebo ho nejde poznat, nejspíš sis ho smazal nebo přepsal. ${wayBack(S, (world) => !keyAt(world, path) || twin(world))}`;
 }
 /** Co si hráč v ~/.ssh na notebooku zavřel, přepsal nebo odklidil, a příkaz, který to vrátí. `writes` znamená, že se tam má i zapisovat. */
 function wrecked(S, step, output, writes) {
   const fs = disk(S);
   const files = expected(S);
-  if (!fs[SSH]) return files.length ? lostKey(S, KEY) : /No such file/.test(output) ? 'Složka `~/.ssh` na notebooku není. Vyrob ji: `mkdir ~/.ssh` a pak `chmod 700 ~/.ssh`.' : null;
+  if (!fs[SSH]) return files.length ? lostKey(S, KEY) : /No such file/.test(output) ? repair(S, 'Složka `~/.ssh` na notebooku není.', ['Vyrob ji', 'mkdir ~/.ssh', 'chmod 700 ~/.ssh']) : null;
   if (fs[SSH].t !== 'd') return `Místo složky \`~/.ssh\` je na notebooku soubor. ${wayBack(S, (world) => disk(world)[SSH]?.t !== 'd')}`;
   const there = [SSH, KNOWN, ...files, ...(step.makes ?? [])].filter((path) => fs[path]);
   const edits = /^\s*nano\b.*\.ssh/.test(lastCommand(S));
-  const makes = writes || (edits && !fs[CONFIG]) || /Saving key|Unable to save|mkstemp|Could not create/.test(output);
+  const makes = (writes && !fs[KNOWN]) || (edits && !fs[CONFIG]) || /Saving key|Unable to save|mkstemp|Could not create/.test(output);
   const need = { [SSH]: makes ? 7 : 5, [KNOWN]: writes ? 6 : 4, [CONFIG]: edits ? 6 : 4 };
   const foreign = there.filter((path) => fs[path].o !== 'dev');
   const shut = there.filter((path) => ((fs[path].m >> 6) & (need[path] ?? 4)) !== (need[path] ?? 4));
   const names = (paths) => paths.map((path) => `\`${tilde(path)}\``).join(' a ');
   const what = writes ? 'Notebook si klíč serveru nemůže zapsat do `~/.ssh/known_hosts`' : 'K souborům ve složce `~/.ssh` se teď nedostaneš ty ani `ssh`';
-  if (foreign.length) return `${what}: jinému uživateli patří ${names(foreign)}. Vrať si to: \`sudo chown dev ${foreign.map(tilde).join(' ')}\`.`;
-  if (shut.length) return `${what}: zavřená práva má ${names(shut)}. Vrať je: ${shut.map((path) => `\`chmod ${path === SSH ? 700 : 600} ${tilde(path)}\``).join(' a ')}.`;
+  if (foreign.length) return repair(S, `${what}: jinému uživateli patří ${names(foreign)}.`, ['Vrať si to', `sudo chown dev ${foreign.map(tilde).join(' ')}`]);
+  if (shut.length) return repair(S, `${what}: zavřená práva má ${names(shut)}.`, ['Vrať je', ...shut.map((path) => `chmod ${path === SSH ? 700 : 600} ${tilde(path)}`)]);
   const folder = there.find((path) => path !== SSH && fs[path].t === 'd');
-  const open = vfs.can(fs[SSH], 'dev', 2) ? '' : 'Do složky `~/.ssh` teď nejde zapisovat, tak ji otevři: `chmod 700 ~/.ssh`. ';
-  if (folder) return `${open}Na místě souboru \`${tilde(folder)}\` je složka. Přejmenuj ji: ${makeRoom(S, folder)}.`;
+  if (folder) return repair(S, `Na místě souboru \`${tilde(folder)}\` je složka.`, ['Přejmenuj ji', makeRoom(S, folder)]);
   // V úkolu si hráč klíče pojmenuje a uklidí, jak chce, takže tam se hlídá jen to, na co narazil příkaz.
   for (const path of [KEY, GIT_KEY].filter((one) => files.includes(one) && (!step.goals || output.includes(one)))) {
     const trouble = lostKey(S, path) ?? noPublic(S, path);
-    if (trouble) return trouble.includes('tlačítkem') ? trouble : open + trouble;
+    if (trouble) return trouble;
   }
   return files.includes(CONFIG) && noShortcuts(S) && (!step.goals || /Could not resolve|Bad configuration/.test(output)) ? `V \`~/.ssh/config\` na notebooku už nejsou zkratky, se kterými kurz počítá. ${wayBack(S, noShortcuts)}` : null;
 }
@@ -245,7 +258,7 @@ function sealed(S, step, output) {
   const hit = S.mode ? /password: $/.test(S.mode.prompt ?? '') : here(S) === 'notebook' && (/^\s*nano\b.*\.ssh/.test(lastCommand(S)) || /denied|directory|invalid format|not accessible|Could not resolve|Bad configuration|mkstemp|No identities|not a public key|Unable to save/i.test(output));
   if (!writes && !hit && !(S.course.tries && !S.mode)) return null;
   const said = wrecked(S, step, output, writes);
-  return said && `${S.mode ? 'Dotaz zruš přes Ctrl+C. ' : here(S) !== 'notebook' && !said.includes('tlačítkem') ? 'Nejdřív se odhlas přes `exit`, je to potíž na notebooku. ' : ''}${said}`;
+  return said && `${S.mode ? `${S.mode.type === 'ask' ? 'Dotaz zruš' : S.mode.type === 'hold' ? 'Spojení ukonči' : 'Editor zavři'} přes ${S.mode.type === 'editor' ? 'Ctrl+X' : 'Ctrl+C'}. ` : here(S) !== 'notebook' && !said.includes('tlačítkem') ? 'Nejdřív se odhlas přes `exit`, je to potíž na notebooku. ' : ''}${said}`;
 }
 /** Seznam klíčů na serveru je zavřený i pro server samotný, nebo na jeho místě leží něco jiného. */
 function shutList(S, name) {
@@ -280,7 +293,7 @@ function advice(S, step, output) {
   const detour = from && from !== 'notebook' ? `Na ${here(S)} ses přihlásil z ${from}, ne z notebooku. Notebook o tom spojení nic neví a klíč serveru si nezapsal. Vrať se přes \`exit\` až na \`dev@notebook\` a přihlas se odtamtud.` : null;
   const alias = here(S) !== 'notebook' && /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
   if (alias) return `Zkratku \`${alias}\` má v ~/.ssh/config jen notebook a ty jsi na ${here(S)}. Odhlas se přes \`exit\` a zkus to odtamtud.`;
-  return detour ?? sealed(S, step, output) ?? slip(S, step) ?? stranger(S, output) ?? forgotten(S);
+  return detour ?? blocked(S, step, output) ?? sealed(S, step, output) ?? slip(S, step) ?? stranger(S, output) ?? forgotten(S);
 }
 
 /** Přihlášení prošlo, ale terminál na serveru se neotevřel. */
@@ -290,23 +303,42 @@ const noShell = (S, name) => {
 };
 /** Klíč server odmítl a teď chce heslo účtu. Tím je dokázáno, co krok chtěl. */
 const keyRefused = (S, name) => (/password: $/i.test(S.mode?.prompt ?? '') && refused(S, name) ? 'Server klíč odmítl, proto se teď ptá na heslo účtu. Víc vědět nepotřebuješ, dotaz zruš přes Ctrl+C.' : null);
-/** Klíč id_github mimo ~/.ssh. Kdo na dotaz po cestě napíše jen jméno, dostane ho tam, kde zrovna stojí. */
-const misplaced = (S) => {
-  const key = keyAt(S, GIT_KEY) ? null : keys(S).find(({ path }) => vfs.base(path) === 'id_github');
+/** Klíč vyrobený v téhle lekci na jiné cestě, než kde s ním kurz počítá. Kdo na dotaz po cestě napíše jen jméno, dostane ho tam, kde zrovna stojí. */
+function misplaced(S, path) {
+  if (keyAt(S, path)) return null;
+  const known = [...keys(lessonNow(S).world(S.seed)), ...keys(S).filter((one) => [KEY, GIT_KEY].includes(one.path))].map(({ blob }) => blob);
+  const key = keys(S).find((one) => !known.includes(one.blob) && (!S.course.backup || fresh(S, one)));
   if (!key) return null;
   const halves = ['', '.pub'].filter((end) => disk(S)[key.path + end]);
-  const taken = halves.map((end) => GIT_KEY + end).filter((path) => disk(S)[path]);
-  const room = taken.length ? ` Nejdřív přejmenuj to, co mají v cestě: ${taken.map((path) => makeRoom(S, path)).join(' a ')}.` : '';
-  return `Klíč vznikl v \`${tilde(key.path)}\`, protože v cestě chyběla složka.${room} Přesuň ${halves.length > 1 ? 'oba soubory' : 'ho'}: \`mv ${halves.map((end) => tilde(key.path + end)).join(' ')} ~/.ssh/\`.`;
-};
+  const taken = halves.map((end) => path + end).filter((one) => disk(S)[one]);
+  return repair(S, `Nový klíč leží v \`${tilde(key.path)}\`, ale patří do \`${tilde(path)}\`.${vfs.parent(key.path) === SSH ? '' : ' Nejspíš v cestě chyběla složka.'}`,
+    ...(taken.length ? [['Přejmenuj to, co je na jeho místě teď', ...taken.map((one) => makeRoom(S, one))]] : []), [halves.length > 1 ? 'Přesuň obě poloviny' : 'Přesuň ho', ...(vfs.base(key.path) === vfs.base(path) ? [`mv ${halves.map((end) => tilde(key.path + end)).join(' ')} ~/.ssh/`] : halves.map((end) => `mv ${tilde(key.path + end)} ${tilde(path + end)}`))]);
+}
 /** Soukromý klíč na místě je, ale jeho veřejná polovina ne. */
 function noPublic(S, path) {
   if (!keyAt(S, path) || publicAt(S, path)?.blob === keyAt(S, path).blob) return null;
   const pub = `${path}.pub`;
   const node = disk(S)[pub];
-  const make = `\`ssh-keygen -y -f ${tilde(path)} > ${tilde(pub)}\``;
-  if (node && (node.t === 'd' || node.c.trim() || !vfs.can(node, 'dev', 2))) return `Na místě veřejného klíče je ${node.t === 'd' ? 'složka' : 'soubor, který k soukromému nepatří'}. Přejmenuj ${node.t === 'd' ? 'ji' : 'ho'}: ${makeRoom(S, pub)}. Správnou veřejnou polovinu pak vyrob ze soukromého klíče: ${make}.`;
-  return `Soukromý klíč máš, ale jeho veřejná polovina chybí. Vyrob ji znovu: ${make}.`;
+  const steps = [];
+  if (disk(S)[path].m & 0o077) steps.push(['Soukromý klíč může číst i někdo jiný, takže mu nejdřív vrať práva', `chmod 600 ${tilde(path)}`]);
+  const other = node && (node.t === 'd' || node.c.trim() || !vfs.can(node, 'dev', 2));
+  if (other) steps.push([`Přejmenuj ${node.t === 'd' ? 'ji' : 'ho'}`, makeRoom(S, pub)]);
+  return repair(S, other ? `Na místě veřejného klíče je ${node.t === 'd' ? 'složka' : 'soubor, který k soukromému nepatří'}.` : 'Soukromý klíč máš, ale jeho veřejná polovina chybí.',
+    ...steps, [other ? 'Správnou polovinu pak vyrob ze soukromého klíče' : 'Vyrob ji znovu ze soukromého klíče', `ssh-keygen -y -f ${tilde(path)} > ${tilde(pub)}`]);
+}
+/** Výrobu klíče zastavilo něco, co na jeho místě už leží. Přepsáním by o to hráč přišel. */
+function blocked(S, step, output) {
+  const cwd = S.shell.at(-1).cwd;
+  if (here(S) !== 'notebook') return null;
+  const old = /unlink (.+): Is a directory/.exec(output)?.[1];
+  if (old && disk(S)[old]) return repair(S, `Na místě zálohy \`${tilde(old)}\` je složka, takže se soubor nezměnil.`, ['Přejmenuj ji', makeRoom(S, old)]) + ' Pak pusť příkaz znovu.';
+  const into = /Saving key "(.+)" failed: Is a directory/.exec(output)?.[1];
+  if (into && step.makes && vfs.resolve(cwd, into) !== step.makes[0]) return `Cesta \`${into}\` je složka, ale klíč je soubor a potřebuje jméno. Pusť příkaz znovu a jako cestu napiš \`${tilde(step.makes[0])}\`.`;
+  const [, taken] = /^(.+) already exists\.$/m.exec(output) ?? [];
+  const path = taken && vfs.resolve(cwd, taken);
+  if (!path || !disk(S)[path] || !step.makes?.includes(path) || keyAt(S, path)?.lock) return null;
+  const aside = vfs.spare(disk(S), path, ['', '.pub']);
+  return repair(S, `Na místě \`${tilde(path)}\` už něco máš a přepsáním bys o to přišel napořád.${S.mode ? ' Na dotaz odpověz `n`.' : ''}`, ['Přejmenuj to', ...['', '.pub'].filter((end) => disk(S)[path + end]).map((end) => `mv ${tilde(path + end)} ${tilde(aside + end)}`)]) + ' Pak pusť příkaz znovu.';
 }
 /** Hráč u scp právě zapomněl dvojtečku. */
 const noColon = (S, name) => (new RegExp(`^\\s*scp\\s.*\\s${name}\\s*$`).test(lastCommand(S)) ? `Zapomněl jsi dvojtečku za jménem serveru, takže vznikla kopie jménem ${name} u tebe na notebooku. Správně je \`${name}:\` a za ní cesta.` : null);
@@ -317,8 +349,12 @@ function sshdTrouble(S, name) {
   const { conf } = readConfig(host);
   if (!host.sshd.active) return 'Služba ssh neběží: restart ji s chybou v nastavení zastavil. Spojení na serveru ještě máš, tak ho nezavírej, soubor oprav a pusť `sudo systemctl restart ssh`.';
   if (hardened(conf)) return null;
-  const skipped = vfs.children(host.fs, vfs.parent(DROP)).find((file) => !file.endsWith('.conf'));
-  if (skipped) return `Soubor \`${skipped}\` server přeskakuje, ze složky \`sshd_config.d\` načítá jen soubory s koncovkou \`.conf\`. Přejmenuj ho přes \`sudo mv\`.`;
+  // Záloha vedle souboru, ze kterého vznikla, je v pořádku. Vadí jen soubor, který měl platit a kvůli jménu neplatí.
+  const folder = vfs.parent(DROP);
+  const files = vfs.children(host.fs, folder);
+  const named = (file) => `${file.split('.')[0]}.conf`;
+  const skipped = files.find((file) => !/^\.|\.conf$/.test(file) && !files.includes(named(file)));
+  if (skipped) return `Soubor \`${skipped}\` server přeskakuje, ze složky \`sshd_config.d\` načítá jen soubory s koncovkou \`.conf\`. Přejmenuj ho: \`sudo mv ${quoted(`${folder}/${skipped}`)} ${quoted(`${folder}/${named(skipped)}`)}\`.`;
   return conf.passwordauthentication === 'no' && !noPassword(conf) ? SIDE_DOOR : null;
 }
 
@@ -487,11 +523,9 @@ const l2 = {
       link: ['ssh-keygen(1): volba -t', man('ssh-keygen', 't')],
       advice(S, output) {
         if (/do not match/.test(output)) return `Hesla se lišila, takže se \`ssh-keygen\` ptá znovu. Napiš dvakrát \`${PASS}\`.`;
-        if (/Unable to save public key/.test(output)) return null; // vysvětlí to společná rada
         if (keyAt(S, KEY)?.lock) return noPublic(S, KEY);
         if (keyAt(S, KEY)) return `Klíč máš, ale bez hesla: kdo zkopíruje soubor, má tvůj přístup. Heslo mu dodáš příkazem \`ssh-keygen -p -f ~/.ssh/id_ed25519\`.`;
-        const other = keys(S)[0];
-        return other ? `Klíč vznikl v \`${other.path}\`. V téhle lekci ho potřebuješ na výchozím místě: pusť příkaz znovu a na cestu odpověz jen Enterem.` : null;
+        return misplaced(S, KEY);
       },
     },
     {
@@ -530,7 +564,7 @@ const l2 = {
       link: ['ssh-keygen(1): volba -y', man('ssh-keygen', 'y')],
     },
     {
-      id: 'sam', title: 'Teď sám: druhý klíč',
+      id: 'sam', makes: [GIT_KEY, `${GIT_KEY}.pub`], title: 'Teď sám: druhý klíč',
       // Kdo si klíč toho jména vyrobil už cestou, má úkol napůl hotový dřív, než ho uvidí.
       begin(S) {
         const aside = setAside(S, GIT_KEY, ['', '.pub']);
@@ -551,7 +585,7 @@ const l2 = {
         const own = keyAt(S, KEY)?.blob;
         if (own && own === before(S, KEY) && noPublic(S, KEY)) return noPublic(S, KEY);
         if (!intact(S, KEY)) return 'Původní klíč id_ed25519 je pryč nebo přepsaný. V simulátoru to spraví tlačítko „Začít úkol znovu“, doopravdy by tě čekalo nahrávání nového klíče na všechny servery.';
-        if (misplaced(S)) return misplaced(S);
+        if (misplaced(S, GIT_KEY)) return misplaced(S, GIT_KEY);
         if (key && !fresh(S, key)) return 'Tenhle klíč už jsi měl před úkolem. Vyrob si nový, ať vidíš celý postup sám.';
         if (noPublic(S, GIT_KEY)) return noPublic(S, GIT_KEY);
         if (key && !key.lock) return 'Klíč je bez hesla. Dodáš ho příkazem `ssh-keygen -p` a cestou k souboru za `-f`.';
@@ -733,7 +767,7 @@ const l4 = {
       check: (S) => Boolean(keyAt(S, GIT_KEY)) && publicAt(S, GIT_KEY)?.blob === keyAt(S, GIT_KEY).blob && keyAt(S, GIT_KEY).blob !== keyAt(S, KEY)?.blob, shows: [(S) => Boolean(keyAt(S, KEY))], done: 'v ~/.ssh je druhý pár, id_github a id_github.pub',
       result: 'Vedle `id_ed25519` teď leží `id_github` s vlastním otiskem. Jméno souboru je na tobě. Má to ale háček: klíče s vlastním jménem `ssh` samo nezkouší.',
       link: ['ssh-keygen(1): volba -f', man('ssh-keygen', 'f')],
-      advice: (S, output) => (/do not match/.test(output) ? `Hesla se lišila. Napiš dvakrát \`${GIT_PASS}\`.` : /Unable to save public key/.test(output) ? null : misplaced(S) ?? noPublic(S, GIT_KEY)),
+      advice: (S, output) => (/do not match/.test(output) ? `Hesla se lišila. Napiš dvakrát \`${GIT_PASS}\`.` : misplaced(S, GIT_KEY) ?? noPublic(S, GIT_KEY)),
     },
     {
       id: 'github', title: 'Dej veřejný klíč GitHubu', on: 'notebook',
@@ -756,7 +790,7 @@ const l4 = {
         if (/verification failed/.test(output)) return 'Spojení jsi odmítl. Pusť příkaz znovu, porovnej otisk a odpověz `yes`.';
         if (gitHubHasServerKey(S)) return gitHubHasServerKey(S);
         if (!login(S, 'github.com')) return null;
-        return clientFor(S, 'github.com').conf?.identityfile.length ? 'GitHub tě pustil, protože už máš klíč id_github v `~/.ssh/config`. Tady máš vidět, co udělá `ssh` bez něj: odlož config stranou příkazem ' + makeRoom(S, CONFIG) + ' a zkus to znovu.'
+        return clientFor(S, 'github.com').conf?.identityfile.length ? repair(S, 'GitHub tě pustil, protože už máš klíč id_github v `~/.ssh/config`. Tady máš vidět, co udělá `ssh` bez něj.', ['Odlož config stranou a zkus to znovu', makeRoom(S, CONFIG)])
           : 'GitHub tě pustil, protože jsi mu klíč ukázal sám volbou `-i`. Tady máš vidět, co udělá `ssh` bez ní, takže příkaz pusť přesně tak, jak je v kroku.';
       },
     },

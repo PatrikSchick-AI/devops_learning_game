@@ -489,6 +489,24 @@ export function rehearse(S, { cwd, env, exported }, call, blob) {
 }
 
 /**
+ * Projdou tyhle příkazy na notebooku jeden po druhém a zůstane přitom každý obsah, který na něm hráč má? Běží na kopii světa,
+ * takže rada, která něco přesouvá nebo přejmenovává, neslibuje nic, co by se doopravdy nestalo.
+ */
+export function harmless(S, commands) {
+  const W = { ...S, facts: {}, hosts: structuredClone(S.hosts), course: structuredClone({ ...S.course, backup: null, windows: [], printed: {} }) };
+  const { fs } = W.hosts.notebook;
+  const kept = () => new Set(Object.values(fs).filter(({ t, c }) => t === 'f' && c).map(({ c }) => c));
+  const before = kept();
+  const lockOf = (path) => parsePrivate(vfs.textAt(fs, path) ?? '')?.lock ?? '';
+  const { cwd, env, exported } = S.shell[0];
+  let failed = false;
+  const ctx = makeContext(W, { host: 'notebook', user: 'dev', cwd, env, exported, tty: true, emit: (kind) => { failed ||= kind === 'err'; }, ask: (prompt) => lockOf(/ for "(.+)": $/.exec(prompt)?.[1]) });
+  if (!commands.every((command) => !command.includes('`') && runText(ctx, command) === 0) || failed) return false;
+  const after = kept();
+  return [...before].every((content) => after.has(content));
+}
+
+/**
  * Zapíše přihlášení a vrátí jeho záznam. V `how` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
  * řekl o klíč nebo adresu sám, `call` pro `connect`, kterým jde totéž zkusit znovu, a `command` spuštěný na serveru. Jak příkaz dopadl,
  * doplní `code`, první řádek, který vypsal, `said`, a že se otevřel terminál, `shell`. Přihlášení k serveru, který notebook do té chvíle

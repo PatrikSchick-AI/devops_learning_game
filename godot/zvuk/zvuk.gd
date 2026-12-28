@@ -1,9 +1,7 @@
 class_name Zvuk
 extends Node
-## Všechno, co je ve hře slyšet: hudba, prostředí a zvuky dějů. Poslouchá signály ostatních částí, ty o zvuku nevědí.
-
-## Zazněl zvuk ze složky deje. Potřebují to jen zkoušky.
-signal zaznelo(jmeno: StringName)
+## Všechno, co je ve hře slyšet: hudba, prostředí a zvuky dějů. Události se dozvídá ze signálů ostatních částí, ty o zvuku nevědí.
+## Sám si čte jen to, co se mění plynule: hodinu a kde hráč stojí.
 
 const ULOZENO := "user://zvuk.json"
 const VYCHOZI := {"hudba": 80, "prostredi": 80, "zvuky": 80, "vypnuto": false}
@@ -20,7 +18,7 @@ const DEJE: Dictionary[StringName, float] = {
 	&"krok_splnen": -4.0, &"mise_splnena": -2.0, &"zprava": -4.0, &"posta": -6.0, &"alarm": 5.0,
 }
 const SMYCKY: Array[StringName] = [&"psani", &"alarm"]
-## Upozornění od nejdůležitějšího. Když jich přijde víc naráz, zazní za sebou, každé jednou.
+## Upozornění od nejdůležitějšího. Když jich přijde víc naráz, začínají s odstupem a každé zazní jednou.
 const ZNELKY: Array[StringName] = [&"mise_splnena", &"krok_splnen", &"zprava", &"posta"]
 ## Jak brzy smí zaznít znovu tentýž zvuk (vteřiny).
 const ODSTUP := 0.25
@@ -30,7 +28,7 @@ const ODSTUP_ZNELEK := 0.6
 const SEDANI: Dictionary[StringName, StringName] = {&"pocitac": &"zidle_sednout", &"gauc": &"gauc_sednout", &"postel": &"postel_lehnout"}
 const VSTAVANI: Dictionary[StringName, StringName] = {&"pocitac": &"zidle_vstat", &"gauc": &"gauc_vstat", &"postel": &"postel_vstat"}
 const CINNOSTI: Dictionary[StringName, Array] = {
-	&"pizza": [&"lednice", &"jidlo"], &"jidlo": [&"lednice", &"jidlo"], &"zbytky": [&"lednice", &"jidlo"], &"varit": [&"vareni"], &"kafe": [&"kafe"],
+	&"pizza": [&"lednice", &"jidlo"], &"jidlo": [&"lednice", &"jidlo"], &"zbytky": [&"lednice", &"jidlo"], &"varit": [&"vareni"], &"kafe": [&"kafe"], &"lampy": [&"lampicka"],
 }
 const DVERE := Vector3(5.8, 1.2, -2.7)
 const OKNO := Vector3(3.62, 1.8, -4.97)
@@ -66,7 +64,7 @@ var _budi := false
 ## Za jak dlouho postava položí ruce na klávesnici, INF nepíše.
 var _pise := INF
 var _perina := 0.0
-var _svitilo := true
+var _rezim := Rezie.Rezim.BYT
 
 
 func _ready() -> void:
@@ -79,7 +77,7 @@ func _ready() -> void:
 		_prostredi[jmeno].play()
 	for jmeno in SMYCKY: _smycky[jmeno] = _smycka("deje/%s" % jmeno, &"Zvuky")
 	for jmeno in DEJE: _podoby[jmeno] = _nacti_podoby(jmeno)
-	_svitilo = rezie.hra.sviti
+	_rezim = rezie.rezim
 	_napoj()
 
 
@@ -91,6 +89,7 @@ func _napoj() -> void:
 	ovladani.vstava.connect(func(misto: StringName) -> void: _hraj(VSTAVANI[misto], hrac.global_position))
 	pocitac.napsano.connect(func() -> void: _hraj(&"klavesa", hrac.global_position, ODSTUP_KLAVES))
 	rezie.cinnost.connect(_cinnost)
+	rezie.rezim_zmenen.connect(func(novy: Rezie.Rezim) -> void: _rezim = novy)
 	rezie.dvere_se_hnuly.connect(func(oteviraji: bool) -> void: _hraj(&"dvere_otevrit" if oteviraji else &"dvere_zavrit", DVERE))
 	rezie.ohlaseno.connect(_ohlaseno)
 	rezie.nocni_krok.connect(func(krok: StringName) -> void:
@@ -99,6 +98,8 @@ func _napoj() -> void:
 		_budi = krok == &"vzbudit" or _budi and _spi)
 	hud.budik_zvoni.connect(_smycka_hraje.bind(&"alarm", true))
 	hud.budik_vypnut.connect(_smycka_hraje.bind(&"alarm", false))
+	hud.akce_mista.connect(func(id: StringName) -> void:
+		if id == &"zvuk": hud.hlasitost(nastaveni))
 	hud.hlasitost_zmenena.connect(_zmen)
 	hud.hlasitost_zavrena.connect(_uloz)
 	most.udalosti.connect(func(udalosti: Array) -> void:
@@ -146,6 +147,7 @@ func _hraj(jmeno: StringName, kde := Vector3.INF, odstup := ODSTUP) -> void:
 	if _cas < _ticho_do.get(jmeno, 0.0): return
 	_ticho_do[jmeno] = _cas + odstup
 	var podob := _podoby[jmeno].size()
+	if podob == 0: return  # soubory hry nejsou celé, bez zvuku jde hrát dál
 	var ktera := randi() % podob
 	if podob > 1 and ktera == _minule.get(jmeno, -1): ktera = (ktera + 1) % podob
 	_minule[jmeno] = ktera
@@ -164,7 +166,6 @@ func _hraj(jmeno: StringName, kde := Vector3.INF, odstup := ODSTUP) -> void:
 	p.finished.connect(p.queue_free)
 	add_child(p)
 	p.play()
-	zaznelo.emit(jmeno)
 
 
 func _smycka_hraje(jmeno: StringName, ano: bool) -> void:
@@ -173,7 +174,6 @@ func _smycka_hraje(jmeno: StringName, ano: bool) -> void:
 	p.volume_db = DEJE[jmeno]
 	if ano: p.play()
 	else: p.stop()
-	if ano: zaznelo.emit(jmeno)
 
 
 # ---------------------------------------------------------------- hudba a prostředí
@@ -183,10 +183,7 @@ func _process(delta: float) -> void:
 	if _znelky and _cas >= _dalsi_znelka:
 		_dalsi_znelka = _cas + ODSTUP_ZNELEK
 		_hraj(_znelky.pop_front())
-	if rezie.hra.sviti != _svitilo:
-		_svitilo = rezie.hra.sviti
-		_hraj(&"lampicka", hrac.global_position)
-	var u_pocitace := rezie.rezim == Rezie.Rezim.POCITAC
+	var u_pocitace := _rezim == Rezie.Rezim.POCITAC
 	# U terminálu jsou slyšet hráčovy skutečné úhozy, jinak píše postava sama.
 	_pise -= delta
 	_smycka_hraje(&"psani", _pise <= 0.0 and not u_pocitace)
@@ -195,7 +192,7 @@ func _process(delta: float) -> void:
 	var den := hodina >= DEN.x and hodina < DEN.y
 	hudba.nalada = &"den" if den else &"noc"
 	hudba.ticho = _spi or _budi
-	hudba.sila = db_to_linear(-15.0 if rezie.rezim == Rezie.Rezim.ROZHOVOR else -12.0 if u_pocitace else -5.0)
+	hudba.sila = db_to_linear(-15.0 if _rezim == Rezie.Rezim.ROZHOVOR else -12.0 if u_pocitace else -5.0)
 
 	# Déšť je nejsilnější u skla, počítač přímo u monitoru.
 	var u_okna := 1.0 - clampf(hrac.global_position.distance_to(Vector3(OKNO.x, 0, OKNO.z)) / 3.5, 0.0, 1.0)
@@ -221,18 +218,13 @@ func _ladi(jmeno: StringName, db: float, delta: float) -> void:
 
 # ---------------------------------------------------------------- hlasitost
 
-## Otevře okno hlasitostí.
-func nabidni() -> void:
-	hud.hlasitost(nastaveni)
-
-
 func _zmen(nove: Dictionary) -> void:
 	var zvuky_jinak: bool = nove.zvuky != nastaveni.zvuky
 	nastaveni = nove
 	_neulozeno = true
 	_nastav_sbernice()
-	# Zvuky zrovna mlčet můžou, tak se nová hlasitost předvede.
-	if zvuky_jinak: _hraj(&"zprava")
+	# Zvuky zrovna mlčet můžou, tak se nová hlasitost předvede. Jde přes frontu, aby nepřehlušila skutečnou zprávu.
+	if zvuky_jinak: _upozorni(&"zprava")
 
 
 func _nastav_sbernice() -> void:
@@ -286,8 +278,9 @@ func _nacti_podoby(jmeno: StringName) -> Array:
 
 func _smycka(soubor: String, sbernice: StringName) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
-	p.stream = load("res://zvuk/%s.ogg" % soubor)
-	(p.stream as AudioStreamOggVorbis).loop = true
+	var zvuk := load("res://zvuk/%s.ogg" % soubor) as AudioStreamOggVorbis
+	if zvuk: zvuk.loop = true
+	p.stream = zvuk
 	p.bus = sbernice
 	add_child(p)
 	return p

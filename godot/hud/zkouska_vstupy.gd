@@ -229,14 +229,15 @@ func _hlasitost() -> void:
 	await _klik(Vector2(x.call(50.0), y))
 	_ceka("klik do dráhy nastaví hudbu", ["hlasitost_zmenena %s" % {"hudba": 50, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
 	# Tažení smí utéct mimo okno, hodnota se zastaví na kraji.
-	posli_tlacitko(Vector2(x.call(50.0), y), true)
+	var na_okno := root.get_final_transform()
+	posli_tlacitko(na_okno * Vector2(x.call(50.0), y), true)
 	await process_frame
-	posli_pohyb(Vector2(1900, y + 300.0), MOUSE_BUTTON_MASK_LEFT)
+	posli_pohyb(na_okno * Vector2(1900, y + 300.0), MOUSE_BUTTON_MASK_LEFT)
 	await process_frame
-	posli_tlacitko(Vector2(1900, y + 300.0), false)
+	posli_tlacitko(na_okno * Vector2(1900, y + 300.0), false)
 	await cekej(2)
 	_ceka("tažení mimo okno skončí na stovce", ["hlasitost_zmenena %s" % {"hudba": 100, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
-	await mys(Vector2(x.call(10.0), y))
+	await mys(na_okno * Vector2(x.call(10.0), y))
 	_ceka("bez stisku myš nic nemění", [], [])
 	await _klik(Vector2(x.call(50.0), y), MOUSE_BUTTON_WHEEL_UP)
 	_ceka("kolečko nad oknem neproletí do bytu", [], [])
@@ -249,6 +250,11 @@ func _hlasitost() -> void:
 	_ceka("změna hlasitosti zvuk zase zapne", ["hlasitost_zmenena %s" % {"hudba": 95, "prostredi": 35, "zvuky": 100, "vypnuto": false}], [])
 	await _klavesa(KEY_ESCAPE)
 	_ceka("Esc okno zavře", ["hlasitost_zavrena"], [])
+	s.hlasitost()
+	await cekej(12)
+	await _klik(_stred("ListaAkci/Akce3"))
+	_ceka("klik do spodní lišty okno zavře, dvě okna přes sebe nezůstanou", ["hlasitost_zavrena", "akce 3"], [])
+	over("a je opravdu zavřené", not _u("Hlasitost").otevreno)
 	over("klávesy zase patří bytu", not hud.bere_klavesy())
 
 

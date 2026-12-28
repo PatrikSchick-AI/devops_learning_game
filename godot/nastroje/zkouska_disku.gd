@@ -13,7 +13,7 @@ func zkouska() -> void:
 	over("na plném disku uloz() přizná chybu", not h.uloz())
 	over("a předchozí postup zůstane celý", na_disku and FileAccess.get_file_as_string("user://zivot.json") == na_disku)
 	# Zavření okna hry ve chvíli, kdy hráč zrovna mění hlasitost.
-	h.get("zvuk").nabidni()
+	hud.hlasitost(h.get("zvuk").nastaveni)
 	await cekej(5)
 	h.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	await cekej(5)

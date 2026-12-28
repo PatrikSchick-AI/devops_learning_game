@@ -190,6 +190,5 @@ func _nabidka_pauzy(id: Variant) -> void:
 			# Druhý klik dvojkliku padne na kterýkoli řádek otázky, podle toho, jak je nabídka vysoká.
 			if Time.get_ticks_msec() - _otazka_od < NEROZMYSLENE_MS: _nabidka_pauzy(&"znovu")
 			elif id == &"opravdu": _nova_hra()
-		&"zvuk": zvuk.nabidni()
 		&"konec": _skonci()
 		&"bez_ulozeni": get_tree().quit()

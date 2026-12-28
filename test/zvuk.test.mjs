@@ -21,12 +21,38 @@ test('licence je u každého řádku CC0 nebo vlastní', () => {
   for (const l of licence) assert.match(l, /^(CC0|vlastní|CC0 a vlastní)$/);
 });
 
+/** Z výrobního skriptu zjistí, které nahrávky vstupují do kterého souboru: projde přiřazení shora a u každého jména si pamatuje, z čeho vzniklo. */
+function nahravkyPodleSkriptu() {
+  const ven = new Map();
+  for (const [slozka, funkce] of [['deje', 'deje'], ['prostredi', 'prostredi']]) {
+    const telo = vyroba.split(`def ${funkce}():`)[1].split('\n# -----')[0].replaceAll(/,\n\s+/g, ', ');
+    const promenne = new Map();
+    for (const radek of telo.split('\n')) {
+      const cast = radek.match(/^\s*(?:for [^:]+: )?(?:ven\[f?"(?<soubor>[^"]+)"\]|(?<promenna>\w+)(?:\[.*?\])?) (?<k>\+?)= (?<vyraz>.+)$/)?.groups;
+      if (!cast) continue;
+      const cisla = [...cast.vyraz.matchAll(/(?:bsb|vrznuti)\("(\d{4})"/g)].map((s) => s[1]);
+      if (cast.vyraz.includes('latka(')) cisla.push(vyroba.split('def latka(')[1].match(/bsb\("(\d{4})"/)[1]);
+      for (const [jmeno] of cast.vyraz.matchAll(/[a-z]\w*/g)) cisla.push(...(promenne.get(jmeno) ?? []));
+      if (cast.soubor) ven.set(`${slozka}/${cast.soubor.replace(/\{.*\}/, 'N')}.ogg`, [...new Set(cisla)].toSorted());
+      else promenne.set(cast.promenna, [...cisla, ...(cast.k ? promenne.get(cast.promenna) : [])]);
+    }
+  }
+  return ven;
+}
+
 test('u každého zvuku jsou zapsané přesně ty nahrávky, ze kterých ho skript skládá', () => {
-  const pouzite = [...new Set([...vyroba.matchAll(/(?:bsb|vrznuti)\("(\d{4})"/g)].map((s) => s[1]).concat('1104'))].toSorted();
-  const popsane = radky.filter((r) => /^\d{4}$/.test(r[0]));
-  assert.deepEqual(popsane.map((r) => r[0]), pouzite);
-  for (const [cislo, stranka] of popsane) assert.match(stranka, new RegExp(`https://bigsoundbank\\.com/[a-z0-9-]+-s${cislo}\\.html`));
-  assert.deepEqual([...new Set(radky.filter((r) => r[0].includes('.ogg') && !r[0].includes('hudba/')).flatMap((r) => r[2].match(/\d{4}/g) ?? []))].toSorted(), pouzite);
+  const skript = nahravkyPodleSkriptu();
+  const popsane = new Map(radky.filter((r) => r[0].includes('.ogg') && !r[0].includes('hudba/'))
+    .flatMap((r) => [...r[0].matchAll(/`([^`]+)`/g)].map((s) => [s[1].replace(/_\d+\.ogg$/, '_N.ogg'), r[2].match(/\d{4}/g) ?? []])));
+  assert.deepEqual([...popsane].toSorted(), [...skript].toSorted());
+  assert.deepEqual(skript.get('deje/dvere_otevrit.ogg'), ['1702']);
+  assert.deepEqual(skript.get('deje/lednice.ogg'), ['0446', '1158', '1193']);
+});
+
+test('u každé použité nahrávky je odkaz na její stránku', () => {
+  const stranky = radky.filter((r) => /^\d{4}$/.test(r[0]));
+  assert.deepEqual(stranky.map((r) => r[0]), [...new Set([...nahravkyPodleSkriptu().values()].flat())].toSorted());
+  for (const [cislo, stranka] of stranky) assert.match(stranka, new RegExp(`https://bigsoundbank\\.com/[a-z0-9-]+-s${cislo}\\.html`));
 });
 
 test('hudba na disku je ta, kterou zná hra i výrobní skript', () => {

@@ -7,7 +7,9 @@ extends Node
 signal uloz_hned
 ## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
 signal ohlaseno(u: Dictionary)
+## Hráč začal něco dělat, id je z Obsah.AKCE.
 signal cinnost(id: StringName)
+signal rezim_zmenen(novy: Rezim)
 signal dvere_se_hnuly(oteviraji: bool)
 ## Hráč usnul, vzbudil ho telefon, nebo vstal. Jména kroků jsou z Hra.spat().
 signal nocni_krok(krok: StringName)
@@ -46,6 +48,7 @@ var rezim := Rezim.BYT:
 	set(novy):
 		rezim = novy
 		_povol()
+		rezim_zmenen.emit(novy)
 var rychlost := 1
 ## Čas, který je vidět: při činnosti a v noci dobíhá za pravidly, ta počítají naráz.
 var cas := 0.0
@@ -262,6 +265,7 @@ func _proved(id: StringName) -> void:
 	if not v.ok:
 		_dohlas()
 		return hud.oznam(v.duvod, "info")
+	cinnost.emit(id)
 	match v.otevri:
 		&"terminal":
 			_dohlas()
@@ -286,7 +290,6 @@ func _proved(id: StringName) -> void:
 ## Činnost trvá pár vteřin, hodiny a světlo při ní doběhnou na čas, který spolkla.
 func _prehraj(v: Dictionary) -> void:
 	rezim = Rezim.CINNOST
-	cinnost.emit(StringName(str(v.id)))
 	var doba := clampf(v.minut / 14.0, 2.0, 6.0)
 	# Pohyb s koncem se dohraje celý, sousto se nesmí utnout napůl cesty k puse.
 	var delka := hrac.delka(v.pohyb)

@@ -14,10 +14,14 @@ func zkouska() -> void:
 	if kam.is_empty():
 		printerr("Chybí složka, kam nahrávku uložit.")
 		return quit(2)
+	var chyba := DirAccess.make_dir_recursive_absolute(kam[0])
+	if chyba != OK:
+		printerr("Složku %s nejde založit: %s" % [kam[0], error_string(chyba)])
+		return quit(2)
 	AudioServer.add_bus_effect(0, _nahravac)
 	await spust()
 	var zvuk: Zvuk = h.get("zvuk")
-	zvuk.zaznelo.connect(func(jmeno: StringName) -> void: _zapis.append("%7.2f  %s" % [(Time.get_ticks_msec() - _od) / 1000.0, jmeno]))
+	poslouchej(zvuk, func(jmeno: StringName) -> void: _zapis.append("%7.2f  %s" % [(Time.get_ticks_msec() - _od) / 1000.0, jmeno]))
 	zvuk.hudba.hraje.connect(func(jmeno: StringName) -> void: _zapis.append("%7.2f  hudba %s" % [(Time.get_ticks_msec() - _od) / 1000.0, jmeno]))
 	for cast: Array in [["1-vecer", _vecer], ["2-pocitac", _pocitac], ["3-noc-a-rano", _noc]]:
 		_zapis.clear()
@@ -25,8 +29,8 @@ func zkouska() -> void:
 		_nahravac.set_recording_active(true)
 		await cast[1].call()
 		_nahravac.set_recording_active(false)
-		_nahravac.get_recording().save_to_wav(kam[0].path_join(cast[0] + ".wav"))
-		FileAccess.open(kam[0].path_join(cast[0] + ".txt"), FileAccess.WRITE).store_string("\n".join(_zapis) + "\n")
+		var casy := FileAccess.open(kam[0].path_join(cast[0] + ".txt"), FileAccess.WRITE)
+		over("nahrávka %s je uložená" % cast[0], _nahravac.get_recording().save_to_wav(kam[0].path_join(cast[0] + ".wav")) == OK and casy and casy.store_string("\n".join(_zapis) + "\n"))
 	konec()
 
 

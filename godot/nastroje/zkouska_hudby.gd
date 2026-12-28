@@ -15,12 +15,17 @@ var _soubor: FileAccess
 var _tise := 0
 var _nejdelsi_ticho := 0
 var _mereno := 0
+var _nezapsano := 0
 
 
 func zkouska() -> void:
 	Engine.max_fps = 60
 	var a := OS.get_cmdline_user_args()
-	if a.size() == 2: _soubor = FileAccess.open(a[1], FileAccess.WRITE)
+	if a.size() == 2:
+		_soubor = FileAccess.open(a[1], FileAccess.WRITE)
+		if not _soubor:
+			printerr("Záznam nejde uložit do %s: %s" % [a[1], error_string(FileAccess.get_open_error())])
+			return quit(2)
 	_zachyt.buffer_length = 3.0
 	AudioServer.add_bus_effect(AudioServer.get_bus_index(&"Hudba"), _zachyt)
 	await spust()
@@ -38,6 +43,7 @@ func zkouska() -> void:
 	over("žádná skladba nehraje dvakrát po sobě", opakovane.is_empty(), hralo)
 	over("v hudbě není ani půl vteřiny ticha", _nejdelsi_ticho < 5, "%.1f s" % (_nejdelsi_ticho / 10.0))
 	over("měření o nic nepřišlo", _zachyt.get_discarded_frames() == 0, _zachyt.get_discarded_frames())
+	over("a záznam je celý", _nezapsano == 0, _nezapsano)
 	konec()
 
 
@@ -81,7 +87,7 @@ func _hraj_dokud(hotovo: Callable, nejvys := INF) -> void:
 		await process_frame
 		while _zachyt.can_get_buffer(DESETINA):
 			var vzorky := _zachyt.get_buffer(DESETINA)
-			if _soubor: _soubor.store_buffer(vzorky.to_byte_array())
+			if _soubor and not _soubor.store_buffer(vzorky.to_byte_array()): _nezapsano += 1
 			var sila := 0.0
 			for i in range(0, DESETINA, 10): sila += vzorky[i].length_squared()
 			_mereno += 1

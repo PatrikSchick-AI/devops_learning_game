@@ -40,6 +40,23 @@ func spust() -> void:
 	zname()
 
 
+## Ohlásí jméno každého zvuku děje, který se opravdu rozehrál. Ptá se samotných přehrávačů, co a jestli hrají.
+func poslouchej(zvuk: Zvuk, zaznelo: Callable) -> void:
+	var cislo := RegEx.create_from_string("_\\d+$")
+	var hraje := func(p: Node) -> bool: return is_instance_valid(p) and p.get("playing") and p.get("stream") != null
+	var ohlas := func(p: Node) -> void: zaznelo.call(StringName(cislo.sub((p.get("stream") as Resource).resource_path.get_file().get_basename(), "")))
+	# Až na konci snímku, při přidání do scény přehrávač ještě nehraje.
+	zvuk.child_entered_tree.connect(func(p: Node) -> void:
+		if hraje.call(p): ohlas.call(p), CONNECT_DEFERRED)
+	var smycky := {}
+	process_frame.connect(func() -> void:
+		if not is_instance_valid(zvuk): return
+		for p: AudioStreamPlayer in zvuk._smycky.values():
+			var ted: bool = hraje.call(p)
+			if ted and not smycky.get(p, false): ohlas.call(p)
+			smycky[p] = ted)
+
+
 ## Po nové hře je celá scéna nová, tak se musí najít znovu.
 func zname() -> void:
 	for co: String in ["hra", "rezie", "hud", "ovladani", "most", "hrac", "karel", "pocitac"]: set(co, h.get(co))

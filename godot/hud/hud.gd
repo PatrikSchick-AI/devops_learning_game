@@ -164,6 +164,7 @@ func panel(id: int, data: Dictionary) -> void:
 
 
 func zavri_panel() -> void:
+	_hlasitost.zavri()
 	var id := _panel.cislo
 	if id == 0:
 		return
@@ -229,7 +230,7 @@ func budik(text: String) -> void:
 
 ## Okno hlasitostí. Otevřenému jen vymění hodnoty.
 func hlasitost(nastaveni: Dictionary) -> void:
-	zavri_panel()
+	if not _hlasitost.otevreno: zavri_panel()
 	_nabidka.zavri()
 	visible = true
 	_hlasitost.otevri(nastaveni)

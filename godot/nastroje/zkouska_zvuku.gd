@@ -6,8 +6,8 @@ var zvuk: Zvuk
 ## Co zaznělo a kdy, čas ve vteřinách od začátku zkoušky.
 var zaznelo: Array[Array] = []
 var cas := 0.0
-## Zvuky, které zkouška opravdu slyšela. Na konci v nich musí být všechny.
-var slyset: Dictionary[StringName, bool] = {}
+## Jak nahlas (dB) bylo na sběrnici Zvuky do dvou vteřin od začátku každého zvuku. Na konci tu musí být všechny.
+var slyset: Dictionary[StringName, float] = {}
 
 
 func zkouska() -> void:
@@ -23,16 +23,23 @@ func zkouska() -> void:
 	await _davka()
 	var chybi := Zvuk.DEJE.keys().filter(func(j: StringName) -> bool: return j not in slyset)
 	over("zazněly všechny zvuky", chybi.is_empty(), chybi)
+	over("a každý bylo opravdu slyšet", slyset.values().all(func(db: float) -> bool: return db > -45.0), slyset)
 	await _nastaveni()
 	konec()
 
 
 func _poslouchej() -> void:
 	zvuk = h.get("zvuk")
-	process_frame.connect(func() -> void: cas += root.get_process_delta_time())
-	zvuk.zaznelo.connect(func(jmeno: StringName) -> void:
+	var sbernice := AudioServer.get_bus_index(&"Zvuky")
+	process_frame.connect(func() -> void:
+		cas += root.get_process_delta_time()
+		var db := maxf(AudioServer.get_bus_peak_volume_left_db(sbernice, 0), AudioServer.get_bus_peak_volume_right_db(sbernice, 0))
+		for i in range(zaznelo.size() - 1, -1, -1):
+			if zaznelo[i][1] < cas - 2.0: break
+			slyset[zaznelo[i][0]] = maxf(slyset[zaznelo[i][0]], db))
+	poslouchej(zvuk, func(jmeno: StringName) -> void:
 		zaznelo.append([jmeno, cas])
-		slyset[jmeno] = true)
+		slyset.get_or_add(jmeno, -200.0))
 
 
 ## Zazněl zvuk od chvíle `od`? Vrátí, za jak dlouho, nebo -1.
@@ -220,7 +227,7 @@ func _u_dveri() -> void:
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 
 
-## Po činnosti přijde i deset oznámení naráz. Každý druh zazní jednou a žádné dvě znělky přes sebe.
+## Po činnosti přijde i deset oznámení naráz. Každý druh zazní jednou a znělky nezačnou všechny ve stejnou chvíli.
 func _davka() -> void:
 	await create_timer(1.5).timeout
 	var od := cas
@@ -229,7 +236,7 @@ func _davka() -> void:
 	await create_timer(2.5).timeout
 	var znelky := zaznelo.filter(func(z: Array) -> bool: return z[1] >= od and z[0] in Zvuk.ZNELKY)
 	over("z dávky zazní každý druh jednou, důležitější dřív", znelky.map(func(z: Array) -> StringName: return z[0]) == [&"krok_splnen", &"zprava", &"posta"], znelky)
-	over("a ne přes sebe", znelky.size() == 3 and znelky[1][1] - znelky[0][1] > 0.5 and znelky[2][1] - znelky[1][1] > 0.5, znelky)
+	over("a začínají s odstupem", znelky.size() == 3 and znelky[1][1] - znelky[0][1] > 0.5 and znelky[2][1] - znelky[1][1] > 0.5, znelky)
 
 
 # ---------------------------------------------------------------- hlasitosti
@@ -255,7 +262,10 @@ func _nastaveni() -> void:
 	var od := cas
 	await klik(root.get_final_transform() * (posuvnik.get_global_rect().position + Vector2(hud.Hlasitost.DRAHA.y, 26)))
 	over("myš nastaví zvuky naplno", zvuk.nastaveni.zvuky == 100 and hlasitost(&"Zvuky") == 1.0, zvuk.nastaveni)
-	await ozve_se("a nová hlasitost se předvede", &"zprava", od)
+	await ozve_se("a nová hlasitost se předvede", &"zprava", od, 0.7)
+	od = cas + 0.001
+	rezie.ohlaseno.emit({"typ": &"zprava", "text": "zkouška", "od": "zkouška"})
+	await ozve_se("skutečná zpráva hned po ukázce se neztratí", &"zprava", od, 0.7)
 	await klavesa(KEY_M)
 	over("M vypne všechno", zvuk.nastaveni.vypnuto and AudioServer.is_bus_mute(0) and hud.get("_hlasitost")._nastaveni.vypnuto)
 	await klavesa(KEY_M)

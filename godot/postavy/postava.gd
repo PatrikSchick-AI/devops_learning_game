@@ -10,7 +10,7 @@ signal krok
 const PODKLADY := "res://podklady/postavy/"
 ## Stejná hodnota je v smer/blender/ziva.py, chůze je spočítaná přesně na ni.
 const RYCHLOST_CHUZE := 1.1
-## Kdy v jednom kole chůze dopadne levá a pravá pata.
+## Kdy v jednom kole chůze dopadne levá a pravá pata (vteřiny). Dává to animace „jde“ ze smer/blender/pohyby.py, hlídá zkouska_kostry.gd.
 const DOPADY: Array[float] = [0.03, 0.58]
 const SMYCKY: Array[StringName] = [&"stoji", &"jde", &"sedi", &"pise", &"lezi", &"mluvi", &"telefon", &"stoji_pizza", &"jde_pizza"]
 const VLEZE: Array[StringName] = [&"lehni", &"lezi", &"vstan_z_postele"]

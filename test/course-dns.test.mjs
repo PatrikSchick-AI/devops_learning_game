@@ -569,6 +569,9 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     // Zítřejší zóna zůstala v souboru serveru, nebo se už zveřejnila a vrátila.
     ['druhy-zaznamu', [[`printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' | sudo tee -a ${FILE}`, sed(['s/2027010801/2027010802/']), `cp ${FILE} nova.zone`], [false, true, true, true], /na ns1 změnil/]],
     ['druhy-zaznamu', [[`cp ${FILE} stara; printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' | sudo tee -a ${FILE}`, move('s/2027010801/2027010802/'), `cp ${FILE} nova.zone; sudo cp stara ${FILE}`, RELOAD], [false, true, true, true], /na ns1 změnil/]],
+    // Totéž v poslední lekci: uspěchaná změna, a krátké TTL celé zóny při přípravě.
+    ['kdyz-jmeno-nefunguje', [[move('s/play.krypta.example$/play/', 's/^play .*/play A 203.0.113.12/', 's/2027010803/2027010804/')], [false, false, false, false], /moc brzy/]],
+    ['kdyz-jmeno-nefunguje', [[move('s/play.krypta.example$/play/', 's/TTL 3600/TTL 60/', 's/2027010803/2027010804/'), 'dig play.krypta.example'], [false, false, false, false], /`stats.krypta.example` dává správnou odpověď.*ještě 60 minut/]],
     // Rada k serialu řekne, ve kterém souboru.
     ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info CNAME www/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info A 203.0.113.12/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /Zóna liga.example je načtená.*Napiš do `.*db.liga.example` serial 2027010805/]],
     // V nové zóně má být všechno z dnešní, i když si ji hráč mezitím změnil.
@@ -603,4 +606,10 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
   assert.match(late.course.advice, /neběží.*sudo systemctl start named/);
   type(late, 'sudo systemctl start named');
   assert.ok(late.course.finished);
+  // Soubor pokazil ještě před úkolem a nenačetl. Úkol se dá dokončit i tak.
+  const spoiled = await atStep('druhy-zaznamu', 'hola-domena');
+  type(spoiled, `cp ${FILE} dobra.zone; echo chyba | sudo tee -a ${FILE}`, "cp dobra.zone pokus.zone; echo '@ IN CNAME play' >> pokus.zone", 'named-checkzone krypta.example pokus.zone');
+  assert.ok(course.isTask(spoiled));
+  type(spoiled, "sed 's/2027010801/2027010802/' dobra.zone > nova.zone", "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
+  assert.ok(spoiled.course.finished, spoiled.course.advice);
 });

@@ -631,7 +631,7 @@ function early(S, name) {
   const late = stragglers(ns1(S), name, BEFORE, NOW);
   const now = served(S, name)?.data;
   if (now?.includes(NOW) && BEFORE.some((one) => now.includes(one))) return `\`${name}\` má na ns1 dvě adresy, ${now}, takže část lidí dostane pořád tu starou. Nech v zóně jen jednu.`;
-  if (now !== NOW || !(late > SHORT) || late === Infinity) return null; // o změně bez vyššího serialu řekne `waiting`
+  if (now !== NOW || !(late > SHORT)) return null;
   return `Adresu jsi změnil moc brzy, serial zvedl až po ní, nebo ns1 potom neodpovídal. Ještě ${minutes(late)} po změně mohl někdo na \`${name}\` dostat starou nebo žádnou odpověď. Vrať tam ${OLD} s TTL nejvýš ${SHORT}, zvedni serial, počkej celé původní TTL a teprve potom adresu změň, zase s vyšším serialem.`;
 }
 /** Totéž jako rada. Dokud hráč rozdělanou opravu nenačte, je na řadě ona. */

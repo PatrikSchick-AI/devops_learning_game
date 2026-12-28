@@ -3,7 +3,7 @@
 import * as vfs from '../engine/fs.js';
 import { GROUP, PASSWD, groupOf, groupsOf, userOf, users } from '../engine/accounts.js';
 import { addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { addProcess, commands, homeOf, inStep, program, services, tick, whole } from '../engine/linux.js';
+import { addProcess, commands, homeOf, inStep, isLock, program, services, tick, whole } from '../engine/linux.js';
 import { boots, putAside, reboot, systemctl } from '../engine/services.js';
 import { makeContext } from '../engine/shell.js';
 import { START_CLOCK, rehearsal } from '../engine/world.js';
@@ -82,10 +82,10 @@ const GAME = {
   [`${MAPS}/archiv/2025/duchove.ini`]: ['rychlost = 3\n', 0o644, time(2, 11)], [`${MAPS}/archiv/2025/bazina.map`]: ['######\n#~~~~#\n######\n', 0o644, time(2, 11)], [`${MAPS}/archiv/2026/drak.map`]: ['######\n#..D.#\n######\n', 0o644, time(2, 11)],
 };
 
-/** Zapíše soubor i se složkami nad ním. Co by mu stálo v cestě, odloží vedle: složku nebo jiný text na jeho místě, nebo soubor místo složky nad ním. */
+/** Zapíše soubor i se složkami nad ním. Co by mu stálo v cestě, odloží vedle: cokoli na jeho místě, nebo soubor místo složky nad ním. */
 function put(S, path, [text, mode = 0o644, at = time(5, 10)], user = 'deploy') {
   const { fs } = S.hosts[NAME];
-  for (const key of Object.keys(fs)) if (key === path ? fs[key].t === 'd' || ![text, ''].includes(fs[key].c) : fs[key]?.t === 'f' && path.startsWith(`${key}/`)) putAside(S.hosts[NAME], key);
+  for (const key of Object.keys(fs)) if (key === path || (fs[key]?.t === 'f' && path.startsWith(`${key}/`))) putAside(S.hosts[NAME], key);
   for (let up = vfs.parent(path), missing = []; ; up = vfs.parent(up)) {
     if (!fs[up]) missing.push(up);
     else {
@@ -180,9 +180,8 @@ const quoted = (path) => (/[^\w./~-]/.test(path) ? `'${path.replaceAll("'", "'\\
 /** Totéž zkráceně. V uvozovkách by vlnovka neplatila, tam zůstane celá cesta. */
 const short = (path) => quoted(path).replace(/^\/home\/deploy(?=\/)/, '~');
 /** Příkaz, který uklidí věc z cesty a nic přitom nepřepíše ani nesmaže. */
-function setAside(S, path, sudo = '') {
-  return `\`${sudo}mv ${short(path)} ${short(vfs.spare(vps(S).fs, path))}\``;
-}
+const moveAway = (S, path, sudo = '') => `${sudo}mv ${short(path)} ${short(vfs.spare(vps(S).fs, path))}`;
+const setAside = (...args) => `\`${moveAway(...args)}\``;
 /** Jak dostat zpátky všechna práva ke složce, která má být hráčova. */
 const regain = (S, path) => `${nodeAt(S, path).o === 'deploy' ? '' : `\`sudo chown deploy ${path}\` a `}\`chmod u+rwx ${path}\``;
 const locked = (folder) => `Do složky \`${folder}\` teď nevidíš nebo nesmíš, a tahle lekce to potřebuje. Vrátí to \`sudo chmod +rx ${quoted(folder)}\`.`;
@@ -493,10 +492,13 @@ const holds = (S, folder, names = Object.keys(LOADED)) => names.every((name) => 
 /** Úplná kopie smí ležet v ~/zaloha i v kterékoli složce pod ní. */
 const stored = (S) => Object.keys(vps(S).fs).find((path) => `${path}/`.startsWith(`${HOME}/zaloha/`) && holds(S, path));
 const saved = (S) => Boolean(stored(S));
+const WANTED = ['drak.map', 'labyrint.map'];
+/** Co má hráč v ~/mapy vlastního pod jménem mapy ze stahovani. Přesun by to přepsal. */
+const foreignMaps = (S) => WANTED.map((name) => `${HOME}/mapy/${name}`).filter((path) => nodeAt(S, path) && textOf(S, path) !== LOADED[vfs.base(path)]);
 const portIn = (S, path) => /^\s*port\s*=\s*(\d+)\s*$/m.exec(textOf(S, path))?.[1];
 const l3 = {
   id: 'soubory', title: 'Vytvořit, přesunout, smazat', about: 'Založit složku, udělat kopii, upravit ji, přejmenovat a smazat. A proč tu není koš.',
-  setup: 'Chceš si zkusit jiné nastavení hry, ale ne na ostrém souboru. Uděláš si kopii doma a budeš pracovat na ní.',
+  setup: 'Chceš si zkusit jiné nastavení hry, ale ne na ostrém souboru. Uděláš si kopii doma a budeš pracovat na ní. Složky `pokus` a `pokus-zaloha` jsou jen na hraní, kroky v nich přepisují a mažou, takže si do nich nic vlastního neukládej.',
   world: (seed) => world(seed, { files: Object.fromEntries(Object.entries(LOADED).map(([name, text]) => [`${LOADS}/${name}`, [text, 0o664, time(6, 15, 20)]])) }),
   steps: [
     {
@@ -527,7 +529,7 @@ const l3 = {
     },
     {
       id: 'cp-r', title: 'Zazálohuj celou složku', on: NAME,
-      why: 'Než začneš přesouvat a mazat, udělej kopii. Bez volby `-r` `cp` složku nevezme.',
+      why: 'Než začneš přesouvat a mazat, udělej kopii. Samotné `cp` složku nevezme, pomůže třeba `-r`.',
       command: 'cp -r ~/pokus ~/pokus-zaloha\nls ~/pokus-zaloha', parts: [['-r', 'recursive: i se vším uvnitř'], ['~/pokus-zaloha', 'ještě neexistuje, takže tak se kopie bude jmenovat']],
       check: (S) => portIn(S, `${SPARE}/config.ini`) === '8081', seen: (S) => listed(S, SPARE, 'config.ini'), shows: ['config.ini'], done: 'máš zálohu složky',
       result: 'Kdyby `pokus-zaloha` už existovala, kopie by skončila uvnitř ní jako `pokus-zaloha/pokus`. Na to se chytne každý, takže se po kopírování vždycky podívej.',
@@ -574,13 +576,16 @@ const l3 = {
       why: 'V domovské složce je `stahovani` a v ní nepořádek. Nejdřív záloha, potom třídění, nakonec mazání. V tomhle pořadí, koš tu není.',
       goals: [
         { text: 'V `~/zaloha` je kopie všeho, co bylo ve `stahovani`.', check: saved },
-        { text: 'Obě mapy ze `stahovani` jsou ve složce `~/mapy`.', check: (S) => holds(S, `${HOME}/mapy`, ['drak.map', 'labyrint.map']) },
+        { text: 'Obě mapy ze `stahovani` jsou ve složce `~/mapy`.', check: (S) => holds(S, `${HOME}/mapy`, WANTED) },
         { text: 'Složka `~/stahovani` už neexistuje.', check: (S) => nodeAt(S, LOADS)?.t !== 'd' },
       ],
       help: [
         ['ls -l ~/stahovani', 'Podívej se, co tam je.'], ['cp -r ~/stahovani ~/zaloha', 'Záloha jako první.'], ['mkdir ~/mapy', 'Kam mapy přijdou.'],
-        ['mv ~/stahovani/*.map ~/mapy/', 'Hvězdička vezme obě mapy naráz.'], ['ls ~/zaloha ~/mapy', 'Kontrola, než začneš mazat.'], ['rm -r ~/stahovani', 'Zbytek už máš v záloze.'],
+        ['mv ~/stahovani/drak.map ~/stahovani/labyrint.map ~/mapy/', 'Poslední je kam, všechno před tím odkud.'], ['ls ~/zaloha ~/mapy', 'Kontrola, než začneš mazat.'], ['rm -r ~/stahovani', 'Zbytek už máš v záloze.'],
       ],
+      instead(S) {
+        return { help: [...foreignMaps(S).map((path) => [moveAway(S, path), 'Tady máš vlastní soubor a přesun by ho přepsal. Nejdřív ho ukliď stranou.']), ...this.help] };
+      },
       result: 'Záloha, přesun, kontrola a až potom mazání. Tohle pořadí ti jednou zachrání večer.',
       link: ['rm(1)', ubuntu('rm', 1, 'description')],
       advice(S) {
@@ -598,10 +603,9 @@ const l3 = {
           const map = Object.keys(LOADED).find((name) => LOADED[name] === textOf(S, `${HOME}/mapy`) && !nodeAt(S, `${LOADS}/${name}`));
           return `\`~/mapy\` je soubor, ne složka: cíl neexistoval, takže se na něj mapa přejmenovala. Vrať jí jméno: ${map && there ? `\`mv ~/mapy ${short(`${LOADS}/${map}`)}\`` : setAside(S, `${HOME}/mapy`)}, a složku nejdřív založ přes \`mkdir ~/mapy\`.`;
         }
-        const maps = ['drak.map', 'labyrint.map'].map((name) => [name, nodeAt(S, `${HOME}/mapy/${name}`)]);
-        const foreign = maps.find(([name, node]) => node && node.c !== LOADED[name]);
-        if (foreign) return `\`~/mapy/${foreign[0]}\` není ta mapa, která byla ve \`stahovani\`. Ukliď ji stranou: ${setAside(S, `${HOME}/mapy/${foreign[0]}`)}.`;
-        const absent = maps.filter(([, node]) => !node).map(([name]) => short(`${spare}/${name}`));
+        const [foreign] = foreignMaps(S);
+        if (foreign) return `\`${short(foreign)}\` není ta mapa, která byla ve \`stahovani\`. Ukliď ji stranou: ${setAside(S, foreign)}.`;
+        const absent = WANTED.filter((name) => !nodeAt(S, `${HOME}/mapy/${name}`)).map((name) => short(`${spare}/${name}`));
         if (!there && absent.length) return `Mapy v \`~/mapy\` nejsou, ale v záloze zůstaly. Zkopíruj je odtud: \`mkdir -p ~/mapy\` a \`cp ${absent.join(' ')} ~/mapy/\`.`;
         if (nodeAt(S, `${HOME}/zaloha`)?.t === 'f') return `Do \`~/zaloha\` nic neuložíš: je to soubor, ne složka. Přejmenuj ho: ${setAside(S, `${HOME}/zaloha`)}.`;
         if (left && !saved(S)) return `V \`stahovani\` už není \`${left}\` tak, jak byl, a v \`~/zaloha\` chybí taky. Zálohuje se před přesunem. Jestli ho máš jinde, vrať ho zpátky. ${back()}`;
@@ -747,7 +751,8 @@ const l4 = {
 const ART = `${APP}/grafika`;
 /** Účet bez vlastní domovské složky: buď žádná není, nebo tu byla dřív a patří někomu jinému. */
 function homeless(S, name) {
-  const path = userOf(vps(S).fs, name).home;
+  const { home } = userOf(vps(S).fs, name);
+  const path = home.startsWith('/') ? vfs.resolve('/', home) : home;
   const node = nodeAt(S, path);
   if (node?.t === 'd' && node.o === name) return null;
   if (path !== `/home/${name}`) return `Podle \`${PASSWD}\` má \`${name}\` domov v \`${path || '(nic)'}\`, jenže to není jeho složka. Vrať mu na ten řádek \`/home/${name}\`: \`sudo nano ${PASSWD}\`.`;
@@ -878,16 +883,22 @@ const SCORE = 'mira 3\nbubak 2\nfinále: mira\n';
 const [HUNGRY, SCORER, STUBBORN] = [`${APP}/preklad-map`, '/srv/turnaj/pocitadlo', `${APP}/odesilac`];
 /** Zámky programů z lekce. Co si ve složce hry nazve `.lock` sám hráč, je jeho a kurz na to nesahá. */
 const locks = (S) => [THUMBS, COPIER, HUNGRY, STUBBORN].map(LOCK).filter((path) => nodeAt(S, path));
-/** Jak dostat opuštěný zámek pryč. Zámek je prázdný soubor. Složka nebo soubor s textem je hráčova věc, ta se jen uklidí stranou. */
+/** Jak dostat opuštěný zámek pryč. Co na jeho místě nezaložil program, je hráčova věc, a ta se jen uklidí stranou. */
+const sudoIn = (S, folder) => (vfs.can(nodeAt(S, folder), 'deploy', 2, vps(S).fs) ? '' : 'sudo ');
+/** Cizí věc na místě zámku. Tu žádný ukázaný příkaz nesmí smazat. */
+const replaced = (S, path) => Boolean(nodeAt(S, path)) && !isLock(vps(S).fs, path);
 function unlock(S, path) {
-  const sudo = vfs.can(nodeAt(S, APP), 'deploy', 2, vps(S).fs) ? '' : 'sudo ';
-  if (nodeAt(S, path).c !== '') return `Na místě zámku je teď ${nodeAt(S, path).t === 'd' ? 'složka' : 'soubor, do kterého někdo psal'}. Nemaž to, ukliď to stranou: ${setAside(S, path, sudo)}.`;
+  const sudo = sudoIn(S, APP);
+  if (replaced(S, path)) return `Na místě zámku je teď ${nodeAt(S, path).t === 'd' ? 'složka' : 'soubor, který takhle program nenechal'}. Nemaž to, ukliď to stranou: ${setAside(S, path, sudo)}. Mazat zámek pak už nemusíš.`;
   return `Smaž ho: \`${sudo}rm ${vfs.can(nodeAt(S, path), 'deploy', 2, vps(S).fs) ? '' : '-f '}${path}\`.`;
 }
 /** Program, který si při startu založil zámek. */
 function start(S, path, extra = {}) {
-  put(S, path, [PROGRAM, 0o755]);
-  if (extra.lock) put(S, extra.lock, ['', 0o644, S.clock - 5400]);
+  if (textOf(S, path) !== PROGRAM) put(S, path, [PROGRAM, 0o755]);
+  if (extra.lock) {
+    put(S, extra.lock, ['', 0o644, S.clock - 5400]);
+    nodeAt(S, extra.lock).by = path;
+  }
   addProcess(S, vps(S), { user: 'deploy', cmd: path, started: S.clock - 5400, ...extra });
 }
 const l6 = {
@@ -957,6 +968,11 @@ const l6 = {
       why: 'Co by po sobě uklidil program, musíš teď ty. Nejdřív ověř, že opravdu neběží, zámek běžícího programu se nemaže.',
       command: `pgrep kopirka\nrm ${LOCK(COPIER)}`, parts: [['pgrep kopirka', 'nic nevypíše, když neběží'], ['rm', 'smaže opuštěný zámek']],
       check: (S) => !procOf(S, COPIER) && !nodeAt(S, LOCK(COPIER)), done: 'zámek je pryč',
+      instead: (S) => (replaced(S, LOCK(COPIER)) ? {
+        why: 'Na místě zámku máš něco vlastního, takže nic nemaž. Ukliď to stranou, tím zmizí i zámek.',
+        command: `pgrep kopirka\n${moveAway(S, LOCK(COPIER), sudoIn(S, APP))}`, parts: [['pgrep kopirka', 'nic nevypíše, když neběží'], ['mv', 'přejmenuje soubor, obsah zůstane']],
+      } : null),
+      advice: (S) => (replaced(S, LOCK(COPIER)) ? unlock(S, LOCK(COPIER)) : null),
       result: 'Po každém `KILL` se ptej, co po programu zůstalo: zámek, rozepsaný soubor, nedokončený zápis do databáze.',
       link: ['pgrep(1): návratový kód', ubuntu('pgrep', 1, 'exit-status')],
     },
@@ -992,6 +1008,10 @@ const l6 = {
         ['ps aux --sort=-%cpu | head -n 5', 'Nahoře je preklad-map.'], ['pkill preklad-map', 'TERM podle jména, hledat číslo nemusíš.'], ['pkill pocitadlo', 'Taky TERM. S KILL by výsledky neuložilo.'], [`cat ${RESULTS}`, 'Výsledky se uložily.'],
         ['pkill odesilac', 'Slušně jako první.'], ['pgrep -a odesilac', 'Pořád běží.'], ['pkill -KILL odesilac', 'Takže natvrdo.'], [`rm ${LOCK(STUBBORN)}`, 'A zámek po něm.'],
       ],
+      instead(S) {
+        const path = LOCK(STUBBORN);
+        return replaced(S, path) ? { help: [...this.help.slice(0, -1), [moveAway(S, path, sudoIn(S, APP)), 'Na místě zámku máš něco vlastního, tak to nemaž a jen ukliď stranou.']] } : null;
+      },
       result: 'Nejdřív `TERM`, ověřit, a teprve potom `KILL` a úklid. Kdybys začal devítkou, turnaj by neměl výsledky.',
       link: ['signal(7): standardní signály', ubuntu('signal', 7, 'Standard_signals')],
       advice(S) {

@@ -275,7 +275,8 @@ export function view(S) {
   const { course } = S;
   const lesson = lessonOf(S);
   const topic = course.opened ? topicOf(S) : COURSES.find(({ id }) => id === course.topic);
-  const step = stepOf(S);
+  const plain = stepOf(S);
+  const step = plain && { ...plain, ...plain.instead?.(S) }; // krok smí podle stavu světa ukázat jiný příkaz nebo postup
   const here = S.shell.at(-1).host;
   const next = nextLesson(S);
   return {

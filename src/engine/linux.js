@@ -5,7 +5,7 @@ import { GROUP, PASSWD, groupOf, groups, groupsOf, umask, userOf, users } from '
 import { COMMANDS, each, landing, patterned, reading, signalOf, strict } from './commands.js';
 import { each as every, fits, nullable, optional } from './course-save.js';
 import { compile, matches } from './regex.js';
-import { journal, loadUnit, parseUnit, stopProcess, systemctl as control, unitFile } from './services.js';
+import { journal, loadUnit, parseUnit, stopProcess, systemctl as control, unitFile, wordsOf } from './services.js';
 import { derive, execute, look, noEntry } from './shell.js';
 import { noteSeen, stamp } from './world.js';
 
@@ -477,12 +477,14 @@ function attempt(work) {
     if (!(error instanceof vfs.FsError)) throw error;
   }
 }
-/** Co program stihne, když ho někdo slušně požádá o konec. Zámek je prázdný soubor, takže soubor s textem je hráčův a zůstane. Kam program ukládá, tam cizí text nejdřív odloží vedle. */
+/** Leží na cestě pořád ten prázdný soubor, který tam založil program? Co na jeho místo dal nebo co do něj napsal hráč, zámek není. */
+export const isLock = (fs, path) => fs[path]?.c === '' && `${fs[path].by}.lock` === path;
+/** Co program stihne, když ho někdo slušně požádá o konec: smaže svůj zámek a uloží, co má v paměti. Cizí věc z místa, kam ukládá, nejdřív odloží vedle. */
 function tidy({ fs }, { lock, saves: [path, text] = [], user }) {
-  if (fs[lock]?.c === '') attempt(() => vfs.remove(fs, lock, user));
+  if (isLock(fs, lock)) attempt(() => vfs.remove(fs, lock, user));
   if (!path) return;
   attempt(() => {
-    if (fs[path]?.c && fs[path].c !== text) vfs.move(fs, path, vfs.spare(fs, path), user);
+    if (fs[path]) vfs.move(fs, path, vfs.spare(fs, path), user);
     vfs.write(fs, path, text, user);
   });
 }
@@ -620,9 +622,11 @@ const since = (t, clock) => { const d = new Date(t * 1000); return `since ${DAYS
 const running = ({ pid, cmd }, name) => `   Main PID: ${pid} (${nameOf(cmd)})\n      Tasks: 1 (limit: 2315)\n     Memory: 3.8M (peak: 3.8M)\n        CPU: 8ms\n     CGroup: /system.slice/${name}\n             └─${pid} ${cmd}\n`;
 const CHANGED = (name) => `Warning: The unit file, source configuration file or drop-ins of ${name} changed on disk. Run 'systemctl daemon-reload' to reload units.\n`;
 
+/** Služba, kterou si přinesl systém. */
+const systemUnit = (name) => SYSTEM.find(({ unit }) => unit && `${unit}.service` === name);
 /** Naběhne služba po startu serveru? Řekne to její soubor na disku: bez [Install] ji zapnout nejde, je `static`. */
 function keptOf({ S, H: host }, name) {
-  const system = SYSTEM.find(({ unit }) => `${unit}.service` === name);
+  const system = systemUnit(name);
   if (system) return system.kept ?? 'enabled';
   if (!unitFile(host, name)) return null;
   return loadUnit(S, host, name).enabled ? 'enabled' : parseUnit(unitFile(host, name).c).wanted.length ? 'disabled' : 'static';
@@ -630,7 +634,7 @@ function keptOf({ S, H: host }, name) {
 
 function status(ctx, name) {
   const { S, H: host } = ctx;
-  const system = SYSTEM.find(({ unit }) => `${unit}.service` === name);
+  const system = systemUnit(name);
   if (system) {
     ctx.out(`● ${name} - ${system.about}\n     Loaded: loaded (/usr/lib/systemd/system/${name}; ${keptOf(ctx, name)}; preset: enabled)\n     Active: active (running) ${since(host.booted, S.clock)}\n${system.unit === 'ssh' ? 'TriggeredBy: ● ssh.socket\n' : ''}${running(system, name)}`);
     return 0;
@@ -701,8 +705,9 @@ function systemctl(ctx, args) {
   if (verb === 'is-enabled' && names.length) {
     const codes = names.map((name) => {
       const kept = keptOf(ctx, name);
-      ctx.out(`${kept ?? 'not-found'}\n`);
-      return { enabled: 0, static: 0, disabled: 1 }[kept] ?? 4;
+      if (kept === null) return control(ctx, [verb, name]) && 4; // neznámá jednotka, nebo časovač
+      ctx.out(`${kept}\n`);
+      return kept === 'disabled' ? 1 : 0;
     });
     return codes.includes(0) ? 0 : Math.max(...codes); // stačí jedna zapnutá
   }
@@ -787,8 +792,7 @@ function man(ctx, args) {
 // ---------------------------------------------------------------- co si téma nese
 
 /** Skutečné rm a mv se u souboru, do kterého nesmíš psát, zeptají. Dotaz simulátor neumí, tak to aspoň neudělá potichu. */
-const asking = (name) => (ctx, args) => {
-  const { flags, words } = strict(ctx, name, args, OPTIONS[name]);
+const asking = (name, { flags, words }) => (ctx, args) => {
   const paths = name === 'mv' ? words.slice(0, -1).map((word) => ctx.path(landing(ctx, word, words.at(-1)))) : words.filter((word) => look(ctx, word).node).flatMap((word) => (/[rR]/.test([...flags].join('')) ? vfs.subtree(ctx.fs, ctx.path(word)) : [ctx.path(word)]));
   const guarded = paths.find((path) => ctx.fs[path]?.t === 'f' && !vfs.can(ctx.fs[path], ctx.user, 2, ctx.fs));
   if (!guarded || flags.has('f')) return COMMANDS[name].run(ctx, args);
@@ -812,8 +816,9 @@ function ss(ctx, args) {
 const OPTIONS = { whoami: '', pwd: '', less: '', more: '', nano: '', uname: 'a', uptime: '', nproc: '', free: '', df: 'h', du: 'hsa', cp: 'rRafp', mv: 'f', rm: 'rRf', mkdir: 'p', rmdir: '', clear: '' };
 const picky = (name, known) => (ctx, args) => {
   const start = ['less', 'more', 'nano'].includes(name) ? args.map((arg) => arg.replace(/^\+/, '-')) : args; // `less +F` je taky volba
-  if (!strict(ctx, name, start, known, { mkdir: 'm', du: 'd' }[name])) return 1;
-  const run = ['rm', 'mv'].includes(name) ? asking(name) : COMMANDS[name].run;
+  const found = strict(ctx, name, start, known, { mkdir: 'm', du: 'd' }[name]);
+  if (!found) return 1;
+  const run = ['rm', 'mv'].includes(name) ? asking(name, found) : COMMANDS[name].run;
   return (['whoami', 'pwd'].includes(name) ? noted(name, run) : run)(ctx, args);
 };
 const shared = (name) => ({ help: COMMANDS[name].help, run: noted(name, COMMANDS[name].run) });
@@ -862,6 +867,6 @@ export function whole({ clock, hosts, shell, course }) {
   };
   const frames = [shell, ...course.windows.filter(Boolean).map((window) => window.shell)].flat();
   return clock < 1e11 && fits([{ at: optional(moment) }], frames) && Object.values(hosts).every(({ fs, procs, units, booted, journal: entries }) => fits(optional(moment), booted) && fits([{ t: moment }], entries)
-    && fits([process], procs) && fits(every(service), units) && fits(every({ g: optional('string'), at: optional(nullable(moment)) }), fs)
-    && procs.every(({ svc }) => svc === null || Object.hasOwn(units, svc)) && Object.values(units).every(({ def, active, since: from }) => (!active || from !== undefined) && (def.problem !== null || /[^-@:+!\s"']/.test(def.exec))));
+    && fits([process], procs) && fits(every(service), units) && fits(every({ g: optional('string'), by: optional('string'), at: optional(nullable(moment)) }), fs)
+    && procs.every(({ svc }) => svc === null || Object.hasOwn(units, svc)) && Object.values(units).every(({ def, active, since: from }) => (!active || from !== undefined) && (def.problem !== null || wordsOf(def.exec).length > 0)));
 }

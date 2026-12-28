@@ -206,6 +206,8 @@ export const boots = ({ targets }) => !targets || targets.some((name) => BOOT_TA
 
 /** Znaky před cestou v ExecStart=, třeba `-` pro „chyba nevadí“. K příkazu nepatří. */
 const PREFIX = /^[-@:+!]+/;
+/** Příkaz z ExecStart= po slovech, první je program. */
+export const wordsOf = (exec) => [...exec.replace(PREFIX, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
 export function parseUnit(text) {
   const def = { exec: '', user: 'root', cwd: '/', restart: 'no', wanted: [], description: '', problem: null };
   let section = '';
@@ -297,7 +299,7 @@ function launch(S, host, name, budget) {
   };
   journal(S, host, name, `Started ${name}${def.description ? ` - ${def.description}` : ''}.`);
   if (def.user !== 'root' && def.user !== host.user && !userOf(host.fs, def.user)) return lost(217, 'USER');
-  const words = [...def.exec.replace(PREFIX, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
+  const words = wordsOf(def.exec);
   words[0] = vfs.resolve('/usr/bin', words[0]);
   const ctx = makeContext(S, {
     host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', stdin: '', budget, muted: true,

@@ -2,7 +2,7 @@
 // Výpisy v textech odpovídají dig a BIND 9.18 z Ubuntu 24.04, jména končí na .example a adresy jsou z rozsahů pro dokumentaci (RFC 2606 a RFC 5737).
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { MOBILE, RESOLVER, addressesOf, checkzone, configured, dig, getent, hostsRows, peek, publish, resolvectl, rndc, sameZone, seenKey, services, staleUntil, startDns, startNamed, startTrouble, stragglers, warm, whole } from '../engine/dns.js';
+import { MOBILE, RESOLVER, addressesOf, checkzone, configured, dig, follow, getent, hostsRows, peek, publish, resolvectl, rndc, sameZone, seenKey, services, staleUntil, startDns, startNamed, startTrouble, stragglers, warm, whole } from '../engine/dns.js';
 import { newer, parseZone, targetOf } from '../engine/zone.js';
 import { explain } from './course-errors.js';
 
@@ -80,15 +80,7 @@ const HOST = ['A', 'AAAA'];
 const together = (rows) => (rows.length ? { ...rows[0], data: [...new Set(rows.map(({ data }) => data))].sort().join(' a ') } : null);
 /** Všechny adresy jména, jak je dává `server`. Platí nejkratší TTL z celé cesty, i z přezdívek. */
 function addressesFrom(S, server, name) {
-  // K přezdívce do jiné zóny dá ns1 jen ji. Kdo se ptá, jde dál za jejím cílem.
-  const follow = (type, from, been = []) => {
-    const { status, answer } = peek(S, server, from, type) ?? { answer: [] };
-    if (status !== 'NOERROR' || !answer.length || been.includes(from)) return [];
-    if (answer.at(-1).type === type) return answer;
-    const more = follow(type, targetOf(answer.at(-1)), [...been, from]);
-    return more.length ? [...answer, ...more] : [];
-  };
-  const rows = HOST.flatMap((type) => follow(type, name));
+  const rows = HOST.flatMap((type) => follow((from) => peek(S, server, from, type), name, type));
   const found = together(rows.filter(({ type }) => HOST.includes(type)));
   return found && { ...found, ttl: Math.min(...rows.map(({ ttl }) => ttl)), rows };
 }
@@ -120,14 +112,15 @@ function differs(before, now, changes, { more = null, ttl = true } = {}) {
     ?? now.records.find((one) => stay(one) && one.type !== more && !before.records.some((other) => same(one, other))) ?? null;
 }
 const CHANGED = ({ name, type }) => `Záznam ${type} u \`${name}\` není v zóně tak jako na začátku úkolu: chybí, přibyl, nebo má jiný obsah či kratší TTL.${type === 'SOA' ? ' V SOA se mění jen serial.' : ''}`;
-/** Zóna, jak byla na začátku úkolu. Když tam server zrovna nejel, platí ta, se kterou ho hráč pustil. */
-const today = (S) => loaded(S.course.backup) ?? loaded(S);
+/** Zóna, jak byla na začátku úkolu. Když tam server zrovna nejel, platí její soubor, a když ani ten nebyl v pořádku, první zóna, kterou hráč načetl. */
+const today = (S) => loaded(S.course.backup) ?? draft(S.course.backup).zone ?? loaded(S);
 /** Co hráč v zóně cestou pokazil, nebo null. `changes` jsou jména, která se v úkolu mění. Dokud se hráč na změnu teprve chystá (`soon`), kratší TTL celé zóny nevadí. */
 function harm(S, changes, soon = false) {
   const now = loaded(S);
   const bad = now && differs(today(S), now, changes, { ttl: !soon });
   if (bad) return `${CHANGED(bad)} Nejpozději s poslední změnou zóny to vrať, zvedni serial a načti ji, nebo začni úkol znovu.`;
-  const warning = now && flaw(draft(S).log);
+  const { zone, log } = draft(S);
+  const warning = sameZone(now, zone) && flaw(log); // soubor, který ještě není načtený, sem nepatří
   return warning ? `Zóna se načetla, ale \`named-checkzone\` v ní vidí chybu: \`${warning}\`. Oprav ji, zvedni serial a načti zónu znovu.` : null;
 }
 /** Proč resolver u jména ještě nedává to, co ns1. */
@@ -423,14 +416,13 @@ function level(zone, name) {
   const wanted = (one) => (name ? targetOf(one) === `${name}.${KRYPTA}` : !['mail', 'zaloha'].some((other) => targetOf(one) === `${other}.${KRYPTA}`));
   return Math.min(...(zone?.records ?? []).filter((one) => one.type === 'MX' && one.name === KRYPTA && wanted(one)).map(({ data }) => Number(data.split(' ')[0])));
 }
-/** Vede ns1 zónu, její soubor i záložní servery pořád tak jako na začátku úkolu a nic jiného mezitím nerozdával? */
+/** Vede ns1 zónu i její soubor pořád tak jako na začátku úkolu a nic jiného mezitím nerozdával? */
 function untouched(S) {
   const from = S.course.backup;
-  const [was, is] = [from, S].map((world) => ns1(world).named.past.zones.filter(({ type }) => type !== 'via').map((one) => JSON.stringify(one)));
-  const known = ({ name, type, data }) => today(S).records.some((one) => one.name === name && (!data || (one.type === type && one.data === data)));
   const safe = [unset(KRYPTA), missingFile(FILE)].every((wrong) => !wrong(S) || wrong(from));
-  return safe && sameZone(loaded(S), today(S)) && sameZone(copy(S), copy(from)) && is.filter((one) => !was.includes(one)).every((one) => known(JSON.parse(one)))
-    && (text(S, 'ns1', FILE) === text(from, 'ns1', FILE) || sameZone(draft(S).zone, draft(from).zone));
+  const changes = ns1(S).named.changes - ns1(from).named.changes;
+  return safe && sameZone(loaded(S), today(S)) && changes <= 1 // zveřejnit něco a vrátit to jsou změny dvě, jednu potřebuje, kdo začal bez zóny
+    && (text(S, 'ns1', FILE) === text(from, 'ns1', FILE) || sameZone(draft(S).zone, today(S)));
 }
 const kept = (S) => { const { zone, log } = planned(S); return Boolean(zone) && untouched(S) && !flaw(log) && !differs(today(S), zone, [], { more: 'MX' }); };
 const l3 = {

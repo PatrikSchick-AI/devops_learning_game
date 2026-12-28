@@ -47,7 +47,7 @@ export function startNamed(S, host, zones) {
   host.fs['/etc/bind/named.conf.options'] = vfs.file('options {\n    directory "/var/cache/bind";\n    recursion no;\n};\n');
   host.fs[CONF] = vfs.file(Object.keys(zones).map((name) => `zone "${name}" {\n    type primary;\n    file "/etc/bind/db.${name}";\n};\n`).join('\n'));
   for (const [name, text] of Object.entries(zones)) host.fs[`/etc/bind/db.${name}`] = vfs.file(text);
-  host.named = { active: true, pid: 812, zones: {}, copies: {}, files: {}, past: { zones: [], copies: [] }, left: {} };
+  host.named = { active: true, pid: 812, zones: {}, copies: {}, files: {}, past: { zones: [], copies: [] }, left: {}, changes: 0 };
   restart(S, host);
 }
 
@@ -92,6 +92,8 @@ function load(S, host, name, path, fresh = false) {
   if (old && !fresh && newer(old.serial, zone.serial)) note(S, host, about(`zone serial (${zone.serial}/${old.serial}) has gone backwards`));
   note(S, host, about(`loaded serial ${zone.serial}`));
   named.zones[name] = { ...zone, text: node.c };
+  const left = old ? null : named.left[name];
+  if ((old || left) && !sameZone(old ?? left.zone, zone)) named.changes += 1; // kolikrát server začal dávat něco jiného
   // Záložní servery si novou verzi vezmou, jen když má vyšší serial než ta, kterou už mají.
   if (!named.copies[name] || newer(zone.serial, named.copies[name].serial)) {
     forget(named, 'copies', named.copies[name], zone, S.clock);
@@ -99,7 +101,6 @@ function load(S, host, name, path, fresh = false) {
   }
   forget(named, 'zones', old, zone, S.clock);
   // Zónu server znal, přestal ji dávat a teď ji má zase. Pár vteřin restartu nikdo nepozná, delší výpadek ano.
-  const left = old ? null : named.left[name];
   if (left) unanswered(named.past.zones, left.zone, zone, left.at);
   if (left && S.clock - left.at > 60) gone(named.past.zones, zone.records, 0, S.clock);
   return { error: null, was: old };
@@ -114,12 +115,20 @@ function forget({ past, left, zones }, whose, old, now, clock) {
   if (old && now) unanswered(past[whose], old, now, clock);
   if (old && !now) left[domainOf(old)] = { zone: old, at: clock };
   if (old && whose === 'zones') for (const one of led({ ...zones, [domainOf(old)]: old })) recall(past.zones, one, clock);
-  for (const one of old?.records.filter(({ type }) => type !== 'SOA') ?? []) if (!kept(one)) recall(past[whose], one, clock);
+  for (const one of old?.records.filter(ways) ?? []) if (!kept(one)) recall(past[whose], one, clock);
 }
+/** Záznamy, po kterých se dá dojít k adrese. */
+const ways = ({ type }) => ['A', 'AAAA', 'CNAME'].includes(type);
 const domainOf = ({ records }) => records.find(({ type }) => type === 'SOA').name;
 /** Ke kterým adresám dojdou přezdívky v zónách serveru. Sama přezdívka to neřekne, její cíl se mění zvlášť. */
 const led = (zones) => Object.values(zones).flatMap((zone) => zone?.records.filter(({ type }) => type === 'CNAME') ?? [])
-  .flatMap(({ name }) => ['A', 'AAAA'].flatMap((type) => authoritative(zones, name, type).answer.filter((one) => one.type === type).map(({ data }) => ({ name, type: 'via', data, ttl: 0 }))));
+  .flatMap(({ name }) => ['A', 'AAAA'].flatMap((type) => follow((at) => authoritative(zones, at, type), name, type).filter((one) => one.type === type).map(({ data }) => ({ name, type: 'via', data, ttl: 0 }))));
+/** Cesta od jména k adrese, kam až se dá dojít. K přezdívce do jiné zóny dá server jen ji, kdo se ptá, jde dál za jejím cílem. */
+export function follow(ask, name, type, been = []) {
+  const { status, answer } = ask(name) ?? { answer: [] };
+  if (status !== 'NOERROR' || !answer.length || been.includes(name)) return [];
+  return answer.at(-1).type === type ? answer : [...answer, ...follow(ask, targetOf(answer.at(-1)), type, [...been, name])];
+}
 /** Přidá do historie odpověď, která právě přestala platit. Stejná tam je jen jednou, s nejdelší platností. */
 function recall(list, { name, type, data, ttl }, clock) {
   const at = list.findIndex((one) => one.name === name && one.type === type && one.data === data);
@@ -268,7 +277,7 @@ const RECORD = (row) => fits({ name: 'string', ttl: 'number', type: 'string', da
 const RECORDS = (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA');
 const GONE = { name: 'string', type: 'string', data: 'string', at: 'number', until: 'number' };
 const COPY = { serial: 'number', records: RECORDS };
-const NAMED = { active: 'boolean', pid: 'number', zones: each(nullable(COPY)), copies: each(COPY), files: each('string'), past: { zones: [GONE], copies: [GONE] }, left: each({ zone: COPY, at: 'number' }) };
+const NAMED = { active: 'boolean', pid: 'number', zones: each(nullable(COPY)), copies: each(COPY), files: each('string'), past: { zones: [GONE], copies: [GONE] }, left: each({ zone: COPY, at: 'number' }), changes: 'number' };
 /** Záporná odpověď bez SOA by neměla z čeho říct, jak dlouho platí. */
 const CACHE = each(each((one) => fits({ until: 'number', rows: [RECORD], soa: optional(RECORD) }, one) && Boolean(one.rows.length || one.soa)));
 /** Je v uloženém světě celé DNS? Cizí servery se během lekce nemění a každý resolver má svoji paměť. */
@@ -374,7 +383,7 @@ export const warm = (S, server, name, type = 'A') => { recursive(S, server, name
 export function stragglers({ named }, name, old, right) {
   const live = (records) => records.map((one) => ({ ...one, at: Infinity, until: Infinity }));
   const recordsOf = (zones) => Object.values(zones).flatMap((zone) => zone?.records ?? []);
-  const all = [...Object.values(named.past).flat(), ...live(recordsOf(named.zones)), ...live(recordsOf(named.copies))].filter(({ type }) => ['A', 'AAAA', 'CNAME'].includes(type));
+  const all = [...Object.values(named.past).flat(), ...live(recordsOf(named.zones)), ...live(recordsOf(named.copies))].filter(ways);
   /** Do kdy může někdo skončit jinde než na `right`. Jméno, které teď v žádné zóně není, nevede nikam a samo se to nespraví. */
   const astray = (from, been = []) => {
     const mine = all.filter((one) => one.name === from);
@@ -385,7 +394,7 @@ export function stragglers({ named }, name, old, right) {
   return at === -Infinity ? null : astray(name) - at;
 }
 /** Do kdy si nejpozději někdo nechá odpověď, která už neplatí. */
-export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.named.past).flat().filter((one) => one.name === name && ['A', 'AAAA', 'CNAME'].includes(one.type)).map(({ until }) => until));
+export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.named.past).flat().filter((one) => one.name === name && ways(one)).map(({ until }) => until));
 
 // ---------------------------------------------------------------- jména očima počítače
 
@@ -629,7 +638,7 @@ export function resolvectl(ctx, args) {
 /** Dá na server zóny tak, jak je potřebuje další úkol, jako kdyby tam ležely odjakživa. Resolvery zapomenou, co znaly. */
 export function publish(S, host, zones) {
   for (const [name, text] of Object.entries(zones)) host.fs[host.named.files[name] ?? `/etc/bind/db.${name}`] = vfs.file(text);
-  Object.assign(host.named, { zones: {}, copies: {}, past: { zones: [], copies: [] }, left: {} });
+  Object.assign(host.named, { zones: {}, copies: {}, past: { zones: [], copies: [] }, left: {}, changes: 0 });
   restart(S, host);
   for (const ip of Object.keys(S.dns.cache)) S.dns.cache[ip] = {};
 }

@@ -604,7 +604,7 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
   type(late, 'sudo systemctl stop named', `cp ${FILE} pokus.zone; echo '@ IN CNAME play' >> pokus.zone`, 'named-checkzone krypta.example pokus.zone');
   assert.ok(course.isTask(late));
   type(late, `sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
-  assert.deepEqual(met(late), [false, false, true, true]);
+  assert.deepEqual(met(late), [false, true, true, true]);
   assert.match(late.course.advice, /neběží.*sudo systemctl start named/);
   type(late, 'sudo systemctl start named');
   assert.ok(late.course.finished);
@@ -614,6 +614,13 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
   assert.ok(course.isTask(spoiled));
   type(spoiled, "sed 's/2027010801/2027010802/' dobra.zone > nova.zone", "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
   assert.ok(spoiled.course.finished, spoiled.course.advice);
+  // Totéž, když chybu opravuje až v úkolu, i po restartu, po kterém server tu zónu nedal.
+  for (const [restart, change] of [['true', 'true'], ['sudo systemctl restart named', "sed -i 's/2027010801/2027010802/' dobra.zone"]]) {
+    const broken = await atStep('druhy-zaznamu', 'hola-domena');
+    type(broken, `cp ${FILE} dobra.zone; echo chyba | sudo tee -a ${FILE}; ${restart}`, "cp dobra.zone pokus.zone; echo '@ IN CNAME play' >> pokus.zone", 'named-checkzone krypta.example pokus.zone');
+    type(broken, `${change}; sudo cp dobra.zone ${FILE}; ${RELOAD}`, "sed 's/202701080./2027010803/' dobra.zone > nova.zone; printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
+    assert.ok(broken.course.finished, `${restart}: ${broken.course.advice}`);
+  }
 });
 
 test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů', async () => {
@@ -633,7 +640,7 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     ['přezdívka vedla do prázdna a její cíl dostal starou adresu, až když už byla pryč', 'stehovani', [...move, 'sleep 100', wiki('07', '300 CNAME pom'), wiki('08', NOW), 'sleep 600', wiki('09', 'A 203.0.113.12', 'pom A 203.0.113.11\\n')], false, /moc brzy/],
     ['TXT u cíle přezdívky není adresa', 'stehovani', [wiki('05', OLD), WAIT, wiki('06', 'CNAME pom', 'pom A 203.0.113.12\\npom TXT web\\n')], true],
     ['zveřejněná zítřejší zóna se stejným serialem, i když se vrátila', 'druhy-zaznamu', [`cp ${FILE} dnes; echo 'chat CNAME play' | sudo tee -a ${FILE}; ${RELOAD}; sudo cp dnes ${FILE}; ${RELOAD}`, tomorrow], false, /na ns1 změnil/],
-    ['pouhý restart nic nezveřejní', 'druhy-zaznamu', ['sudo systemctl stop named; sleep 120; sudo systemctl start named', tomorrow], true],
+    ['pouhý restart nic nezveřejní', 'druhy-zaznamu', ['sudo systemctl stop named; sleep 120; sudo systemctl start named', again, tomorrow], true],
     ['jméno, které by server odmítl', 'druhy-zaznamu', [`${tomorrow}; echo 'z_z A 192.0.2.3' >> nova.zone`], false, /bad owner name/],
     ['komentář připsaný po načtení nic nemění', 'ttl-a-cache', [soon('s/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/'), `echo '; OK' | sudo tee -a ${FILE}`, WAIT], true],
     ['stats má u resolveru ještě starou IPv6', 'kdyz-jmeno-nefunguje', [...task, RELOAD, WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], false, /`stats.krypta.example` dává správnou odpověď.*ještě 60 minut/],
@@ -656,6 +663,10 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     ['krátké TTL má jen přezdívka', 'stehovani', [wiki('05', '60 CNAME pom', 'pom A 203.0.113.11\\n')], false, /`pom.krypta.example` má TTL 3600/],
     ['cíl přezdívky měl dlouhé TTL', 'stehovani', [wiki('05', '60 CNAME pom', 'pom A 203.0.113.11\\n'), WAIT, wiki('06', '60 CNAME pom', 'pom 60 A 203.0.113.11\\n')], false, /Krátké TTL už platí.*60 minut/],
     ['přezdívka měla dlouhé TTL', 'stehovani', [wiki('05', 'CNAME pom', 'pom 60 A 203.0.113.11\\n'), WAIT, wiki('06', '60 CNAME pom', 'pom 60 A 203.0.113.11\\n')], false, /Krátké TTL už platí.*60 minut/],
+    ['odebraný záznam, který se vrátil', 'druhy-zaznamu', [`cp ${FILE} dnes; ${sed(['/TXT/d'])}; ${again}; sudo cp dnes ${FILE}; ${again}`, tomorrow], false, /na ns1 změnil/],
+    ['chyba v souboru, který ještě není načtený', 'stehovani', [sed(['s/^mail .*/mail CNAME www/'])], false, /^Serial v/],
+    ['dlouhé TTL u přezdívky do druhé zóny', 'kdyz-jmeno-nefunguje', [task[1], soon('s/^play .*/play CNAME hra.liga.example./', 's/^stats .*/stats CNAME play/', 's/2027010803/2027010804/'), `echo 'hra 60 A 203.0.113.11' | sudo tee -a /etc/bind/db.liga.example; ${task[2]}`, WAIT], false, /^`play.krypta.example` má TTL 3600/],
+    ['hra se přestěhuje přes přezdívku do ligy', 'kdyz-jmeno-nefunguje', [task[1], soon('s/^play .*/play 60 CNAME hra.liga.example./', 's/^stats .*/stats CNAME play/', 's/2027010803/2027010804/'), `echo 'hra 60 A 203.0.113.11' | sudo tee -a /etc/bind/db.liga.example; ${task[2]}`, WAIT, "sudo sed -i -e 's/^hra .*/hra 60 A 203.0.113.12/' -e 's/2027010804/2027010805/' /etc/bind/db.liga.example; sudo rndc reload liga.example", WAIT], true],
     ['stats bez staré odpovědi', 'kdyz-jmeno-nefunguje', [...task, RELOAD, WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
   ]) {
     const { S } = (await atTask(id)).box;

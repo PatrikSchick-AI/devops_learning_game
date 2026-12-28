@@ -144,7 +144,7 @@ export function retryTask(S) {
   const { backup, helped } = S.course;
   if (!backup) return [];
   rewind(S, backup);
-  Object.assign(S.course, { backup, helped, just: [], advice: topicOf(S).warning?.(S, '') || null }); // kopie nese ještě radu z předchozího kroku
+  Object.assign(S.course, { backup, helped, just: [], advice: null }); // kopie nese ještě radu z předchozího kroku
   S.term.push({ k: 'note', s: 'Úkol začíná znovu, servery i notebook jsou zase jako na jeho začátku. Kdyby nestačilo ani to, otevři v přehledu celou lekci od začátku.\n' });
   return [];
 }

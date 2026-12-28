@@ -59,6 +59,9 @@ function configured(host) {
   return rest.trim() || Object.values(found).some((file) => !file?.startsWith('/')) ? null : found;
 }
 
+/** Poznají záložní servery, že je zóna nová? Beze změny záznamů platí, co platilo předtím. */
+const raised = (old, now) => !old || now.serial > old.serial || (now.serial === old.serial && old.raised && JSON.stringify(old.records) === JSON.stringify(now.records));
+
 /** Načte jednu zónu ze souboru. S chybou nechá platit to, co server znal dřív. Vrací { error, unable, was }. */
 function load(S, host, name, path) {
   const { named } = host;
@@ -76,7 +79,7 @@ function load(S, host, name, path) {
   if (old && old.serial === zone.serial) note(S, host, about(`zone serial (${zone.serial}) unchanged. zone may fail to transfer to secondaries.`));
   if (old && old.serial > zone.serial) note(S, host, about(`zone serial (${zone.serial}/${old.serial}) has gone backwards`));
   note(S, host, about(`loaded serial ${zone.serial}`));
-  named.zones[name] = { ...zone, text: node.c, raised: !old || zone.serial > old.serial };
+  named.zones[name] = { ...zone, text: node.c, raised: raised(old, zone) };
   if (old) named.past = [...named.past, ...replaced(old, zone, S.clock)].slice(-60);
   return { error: null, was: old };
 }
@@ -113,7 +116,7 @@ function restart(S, host) {
     const [old, now] = [before[name], named.zones[name]];
     if (!old || !now) continue;
     named.past = [...named.past, ...replaced(old, now, S.clock)].slice(-60);
-    now.raised = now.serial > old.serial || (now.serial === old.serial && old.raised);
+    now.raised = raised(old, now);
   }
   note(S, host, 'all zones loaded');
   note(S, host, 'running');

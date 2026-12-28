@@ -93,8 +93,67 @@ test('každý úkol jde splnit i jinak než podle ukázaného postupu', async ()
   }
 });
 
+test('zóna s chybou nic nerozbije, dokud server neztratí tu starou, a „neexistuje“ platí pro všechny typy', () => {
+  const { S } = start('kdyz-jmeno-nefunguje');
+  const asked = (line) => output(S, line).trim();
+  assert.match(asked('dig AAAA foto.krypta.example'), /NXDOMAIN/);
+  assert.equal(asked(`ssh ns1 "${sed(['s/^play .*/play IN A 203.0.113.300/', 's/2027010801/2027010802/'])}; ${RELOAD}"`), 'zone reload queued', 'o chybě rndc neřekne nic');
+  assert.equal(asked('dig +short @ns1.krypta.example play.krypta.example'), '203.0.113.11', 'platí poslední dobrá verze');
+  type(S, `ssh ns1 "echo 'foto IN A 203.0.113.12' | sudo tee -a ${FILE}"`, remote('s/^play .*/play IN A 203.0.113.11/'));
+  assert.equal(asked('dig +short @ns1.krypta.example foto.krypta.example'), '203.0.113.12');
+  assert.match(asked('dig foto.krypta.example'), /NXDOMAIN/, 'resolver si pamatuje, že jméno není, ať se ptal na cokoliv');
+  type(S, `ssh ns1 "${sed(['s/^play .*/play IN A 203.0.113.300/'])}; sudo systemctl restart named"`);
+  assert.match(asked('dig @ns1.krypta.example play.krypta.example'), /SERVFAIL/, 'po restartu už starou verzi nemá');
+});
+
+test('na začátku úkolu není splněné nic', async () => {
+  for (const { id } of course.COURSES.find((topic) => topic.id === 'dns').lessons) {
+    const { S } = (await atTask(id)).box;
+    assert.deepEqual(course.view(S).step.goals.filter(({ met }) => met), [], id);
+  }
+});
+
+test('ani restart služby nenahradí vyšší serial a zónu, kterou BIND nesmí číst, server nemá', async () => {
+  const { S } = (await atTask('ttl-a-cache')).box;
+  if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
+  type(S, `ssh ns1 "${sed(['s/203.0.113.25/203.0.113.26/'])}; sudo systemctl restart named"`);
+  assert.equal(course.view(S).step.goals[0].met, false);
+  assert.equal(output(S, 'dig +short @ns1.krypta.example mail.krypta.example').trim(), '203.0.113.26');
+  type(S, `ssh ns1 "sudo chmod 600 ${FILE}; sudo systemctl restart named"`);
+  assert.match(output(S, 'dig @ns1.krypta.example mail.krypta.example'), /SERVFAIL/);
+  assert.match(S.course.advice, /nebo ho BIND nesmí číst/);
+});
+
+test('úkol, který vrací zóny, začíná s resolvery bez odpovědí z kroků', async () => {
+  const { S } = (await atTask('kdyz-jmeno-nefunguje')).box;
+  assert.equal(Object.keys(S.dns.cache['198.51.100.53']).some((key) => key.startsWith('forum.')), false);
+});
+
 test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočítá', async () => {
   const met = (S) => course.view(S).step.goals.map((goal) => goal.met);
+  // Řádek v /etc/hosts se stejnou adresou, jakou dává DNS, není úklid. A dvě adresy v souboru nejsou odpověď.
+  const first = (await atTask('jmeno-a-adresa')).box.S;
+  type(first, "sudo sed -i 's/^203.0.113.12 play/203.0.113.11 play/' /etc/hosts");
+  assert.equal(met(first)[0], false);
+  const second = (await atTask('kdo-odpovida')).box.S;
+  type(second, 'dig +short NS arena.example', 'dig +short @dns.arena.example www.arena.example > arena.txt', 'dig +short www.arena.example >> arena.txt');
+  assert.deepEqual(met(second), [true, false, false]);
+  const asked = (await atTask('kdo-odpovida')).box.S;
+  type(asked, 'dig @192.0.2.77 www.arena.example');
+  assert.deepEqual(met(asked), [false, true, false], 'kdo je autoritativní, z téhle odpovědi nevíš');
+  // Záložní pošta se stejným pořadím není záložní a verze se starým serialem není nová.
+  const planned = (await atTask('druhy-zaznamu')).box.S;
+  if (planned.shell.at(-1).host !== 'ns1') type(planned, 'ssh ns1');
+  type(planned, `cp ${FILE} nova.zone`, "printf 'chat IN CNAME play\\nzaloha IN A 203.0.113.26\\n@ IN MX 10 zaloha\\n' >> nova.zone");
+  assert.deepEqual(met(planned), [true, false, true, false]);
+  assert.match(planned.course.advice, /musí mít vyšší číslo než `mail`/);
+  // Opravené jméno, o kterém si resolver ještě pamatuje, že neexistuje.
+  const monday = (await atTask('kdyz-jmeno-nefunguje')).box.S;
+  if (monday.shell.at(-1).host === 'ns1') type(monday, 'exit');
+  type(monday, `ssh ns1 "echo 'api IN A 203.0.113.12' | sudo tee -a ${FILE}"`, remote('s/2027010803/2027010804/'));
+  assert.deepEqual(met(monday), [false, false, false, false]);
+  type(monday, 'sleep 300');
+  assert.deepEqual(met(monday), [true, false, false, false]);
   // Zápis do /etc/hosts na notebooku DNS nezmění.
   let { S } = (await atTask('ttl-a-cache')).box;
   type(S, "echo '203.0.113.26 mail.krypta.example' | sudo tee -a /etc/hosts", 'dig mail.krypta.example');
@@ -144,6 +203,7 @@ test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', a
 test('kontrola cílů je jen pohled, resolver se při ní na nic neptá', async () => {
   for (const { id } of course.COURSES.find((topic) => topic.id === 'dns').lessons) {
     const { S } = (await atTask(id)).box;
+    S.clock += 100000; // paměť resolveru vypršela, takže by se dotaz kurzu na cache poznal
     const before = course.serialize(S);
     course.view(S);
     assert.equal(course.serialize(S), before, id);

@@ -124,7 +124,8 @@ function advice(S, step, output) {
     return `Služba \`named\` na ns1 neběží, takže za ${KRYPTA} nikdo neodpovídá. ${trouble ? `A takhle ji nespustíš, ${trouble.replace(/^simulátor: |\. Nic se nezměnilo\n$/g, '')}. ${wayBack(S, (from) => Boolean(startTrouble(ns1(from))))}` : 'Spustíš ji na ns1: `sudo systemctl start named`.'}`;
   }
   if (!/^nameserver 127\.0\.0\.53$/m.test(text(S, 'notebook', '/etc/resolv.conf'))) return `Notebook se kvůli změně v \`/etc/resolv.conf\` ptá jiného serveru, než se kterým lekce počítá. ${wayBack(S, (from) => !text(from, 'notebook', '/etc/resolv.conf').includes('127.0.0.53'))}`;
-  return TOOLS.some(([pattern]) => pattern.test(output)) ? explain(output, TOOLS) : null;
+  if (TOOLS.some(([pattern]) => pattern.test(output))) return explain(output, TOOLS);
+  return loaded(S) ? null : `Server ns1 teď o ${KRYPTA} nic neví. ${zoneTrouble(S)}`;
 }
 /** Co brání tomu, aby platilo, co má hráč v zónovém souboru. Null, když je načtený a v pořádku. */
 function zoneTrouble(S, domain = KRYPTA) {
@@ -471,7 +472,7 @@ const l4 = {
       link: ['RFC 1912: serial v záznamu SOA', rfc(1912, '2.2')],
       advice(S) {
         const { zone, error } = draft(S);
-        if (!zone || error || !loaded(S)) return zoneTrouble(S);
+        if (!zone || error) return zoneTrouble(S);
         const data = find(zone, PLAY)?.data;
         return data === IP['vps-02'] ? zoneTrouble(S) : zone.serial > loaded(S).serial ? `Serial máš, ale \`play\` má v souboru pořád ${data ? `adresu ${data}` : 'něco jiného než adresu'}.` : null;
       },

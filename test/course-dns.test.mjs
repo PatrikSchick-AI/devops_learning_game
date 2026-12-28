@@ -186,6 +186,14 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   }
 });
 
+test('kdo si rozbije zónu v lekci, která s ní nepracuje, dozví se, čím to je', async () => {
+  const { S } = (await atTask('jmeno-a-adresa')).box;
+  type(S, `ssh ns1 "sudo chmod 600 ${FILE}; sudo systemctl restart named; sudo chmod 644 ${FILE}"`, "echo '203.0.113.12 test.krypta.example' | sudo tee /etc/hosts", 'dig +short mail.krypta.example > ~/posta.txt');
+  assert.match(S.course.advice, /ns1 teď o krypta\.example nic neví\. .*`sudo rndc reload krypta\.example`/);
+  type(S, `ssh ns1 '${RELOAD}'`, 'sleep 3600', 'dig +short mail.krypta.example > ~/posta.txt');
+  assert.ok(S.course.finished, 'a podle rady úkol dokončí');
+});
+
 test('stará adresa vedle nové není stěhování', async () => {
   const { S } = (await atTask('stehovani')).box;
   if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
@@ -278,7 +286,7 @@ test('poškozené uložení lekce o DNS hru neshodí', () => {
         const copy = JSON.parse(course.serialize(S));
         here.slice(0, -1).reduce((at, one) => at[one], copy)[key] = wrong;
         const back = course.restore(JSON.stringify(copy), 1);
-        type(back, 'dig foto.krypta.example', 'dig forum.krypta.example', 'dig play.krypta.example', 'dig MX krypta.example', 'getent hosts www.krypta.example', `ssh ns1 '${RELOAD}; systemctl status named; journalctl -u named'`, 'ls');
+        type(back, 'dig foto.krypta.example', 'dig forum.krypta.example', 'dig play.krypta.example', 'dig MX krypta.example', 'getent hosts www.krypta.example', `ssh ns1 '${RELOAD}; systemctl status named; journalctl -u named; sudo systemctl restart named'`, 'ls');
         course.view(back);
         tried += 1;
       }

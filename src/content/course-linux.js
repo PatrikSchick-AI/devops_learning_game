@@ -1208,9 +1208,15 @@ function tried(S, line) {
   runText(makeContext(copy, { host: NAME, user: 'deploy', cwd: S.shell.at(-1).cwd, emit() {}, muted: true }), line);
   return copy;
 }
-/** Soubor, o který by hráč příkazem přišel: přepsal se, nebo zmizel a stejný nikde jinde není. Nepočítají se zámky po programech, účty a to, co má krok zničit (`spends`). */
-function endangered(S, after, line, { spends = () => [], folder }) {
+/** Soubor, na jehož místo má přijít něco jiného: složka kroku, nebo text do editoru, když v souboru zatím není ani řádek z ukázky. */
+function inTheWay(S, line, text, folder) {
   if (folder && nodeAt(S, folder)?.t === 'f' && line === `mkdir ${short(folder)}`) return folder;
+  const path = /^(?:sudo )?nano (\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
+  const own = path && nodeAt(S, path)?.t === 'f' ? lines(textOf(S, path)) : [];
+  return own.length && !own.some((row) => lines(text).includes(row)) ? path : null;
+}
+/** Soubor, o který by hráč příkazem přišel: přepsal se, nebo zmizel a stejný nikde jinde není. Nepočítají se zámky po programech, účty a to, co má krok zničit (`spends`). */
+function endangered(S, after, { spends = () => [] }) {
   const [{ fs }, next] = [vps(S), vps(after).fs];
   const left = Object.values(next).filter(({ t }) => t === 'f');
   const skip = [PASSWD, GROUP, '/etc/shadow', ...spends(S)];
@@ -1225,14 +1231,15 @@ function endangered(S, after, line, { spends = () => [], folder }) {
 function careful(S, rows, step) {
   let world = S;
   return rows.map(([line, text = '']) => {
-    let safe = line;
+    const place = inTheWay(world, line, text, step.folder);
+    let safe = place ? `${moveAway(world, place, sudoIn(world, vfs.parent(place)))} && ${line}` : line;
     let next = tried(world, safe);
-    for (let n = 0, path; n < 50 && (path = endangered(world, next, line, step)); n += 1) {
+    for (let n = 0, path; n < 50 && !place && (path = endangered(world, next, step)); n += 1) {
       const doomed = /^rm (?:-\w+ )?(\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
       const aside = moveAway(world, doomed ?? path, sudoIn(world, vfs.parent(doomed ?? path)));
       safe = doomed ? aside : `${aside} && ${safe}`;
       next = tried(world, safe);
-      if (doomed || path === step.folder) break;
+      if (doomed) break;
     }
     world = next;
     if (safe === line) return [line, text];
@@ -1243,7 +1250,7 @@ function careful(S, rows, step) {
 function instead(S, step) {
   if (S.shell.at(-1).host !== NAME || (step.goals && !S.course.helped)) return null;
   if (step.goals) return { help: careful(S, step.rows?.(S) ?? step.help, step) };
-  const command = careful(S, step.command.split('\n').map((line) => [line]), step).map(([line]) => line).join('\n');
+  const command = careful(S, step.command.split('\n').map((line) => [line, step.file?.[1]]), step).map(([line]) => line).join('\n');
   return command === step.command ? null : { command, parts: [['mv', 'uklidí stranou tvůj soubor, o který bys jinak přišel'], ...(command.includes(' && ') ? [['&&', 'zbytek pustí, jen když se to povede']] : []), ...step.parts] };
 }
 

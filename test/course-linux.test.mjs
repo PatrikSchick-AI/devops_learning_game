@@ -601,6 +601,17 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
     await createPlayer(screenOf(before)).lesson();
     says(before.S, `cat ${place}`, 'poklad\n');
   }
+  // Do editoru patří celý nový text, takže cizí obsah jde stranou. Rozepsaný vlastní pokus ne.
+  const units = start('sluzby');
+  type(units.S, 'echo poklad | sudo tee /etc/systemd/system/krypta-test.service /etc/systemd/system/turnaj.service');
+  await createPlayer(screenOf(units)).lesson();
+  says(units.S, 'cd /etc/systemd/system; cat krypta-test.service_stary turnaj.service_stary', 'poklad\npoklad\n');
+  const draft = at('soubory', 'nano');
+  const shown = () => screenOf(draft).view().step.command;
+  type(draft.S, "sed -i 's/8080/808/' ~/pokus/config.ini");
+  assert.equal(shown(), 'nano ~/pokus/config.ini');
+  type(draft.S, 'echo poklad > ~/pokus/config.ini');
+  assert.equal(shown(), 'mv ~/pokus/config.ini ~/pokus/config.ini_stary && nano ~/pokus/config.ini');
   const still = await atTask('soubory');
   still.screen.type('echo poklad > mapy');
   still.screen.help();

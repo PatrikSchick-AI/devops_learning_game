@@ -232,9 +232,9 @@ export function write(fs, path, content, user, { append = false, mode = 0o666 & 
     return fs[path];
   }
   if (!can(node, user, 2, fs)) throw new FsError('Permission denied');
+  if (!append && node.c !== content) delete node.bin; // z přepsaného programu je obyčejný text
   node.mine = true;
   node.c = append ? node.c + content : content;
-  if (!append) delete node.bin; // z přepsaného programu je obyčejný text
   if (node.at) node.at = null; // čas změny zná jen kurz Linux a doplní ho při nejbližším výpisu
   // Soubor s předstíranou velikostí (log): přepsání ho vyprázdní, přidání řádku na ní nic nezmění.
   if (!append && node.size !== undefined) node.size = content.length;
@@ -260,10 +260,17 @@ export function mkdirs(fs, path, user) {
   return full;
 }
 
+/** Ve složce jako /tmp smí každý zakládat, ale mazat a přesouvat jen svoje. */
+function sticky(fs, path, user) {
+  const up = fs[parent(path)];
+  if (up.m & 0o1000 && fs[path] && ![up.o, fs[path].o, 'root'].includes(user)) throw new FsError('Operation not permitted');
+}
+
 export function remove(fs, path, user) {
   if (!fs[path]) throw new FsError('No such file or directory');
   if (path === '/') throw new FsError('Permission denied');
   writableParent(fs, path, user);
+  sticky(fs, path, user);
   const keys = subtree(fs, path);
   // Obsah složky smí smazat jen ten, kdo do ní smí psát, i když je složka sama v jeho domovské.
   const locked = keys.some((key) => fs[key].t === 'd' && !(can(fs[key], user, 2, fs) && can(fs[key], user, 1, fs)) && children(fs, key).length);
@@ -287,6 +294,7 @@ export function copyFile(node, targetFs, target, user, keep = false) {
   const made = write(targetFs, target, node.c, user);
   if (fresh || keep) made.m = keep ? node.m : node.m & ~copyMask(targetFs, user);
   if (keep && user === 'root') own(made, node);
+  if (keep && node.at) made.at = node.at;
   if (node.bin) made.bin = node.bin;
 }
 
@@ -311,6 +319,7 @@ export function copy(fs, from, to, user, keep = false) {
   for (const [node, target] of folders) {
     fs[target].m = keep ? node.m : node.m & ~copyMask(fs, user);
     if (keep && user === 'root') own(fs[target], node);
+    if (keep && node.at) fs[target].at = node.at;
   }
 }
 
@@ -326,6 +335,7 @@ export function move(fs, from, to, user) {
   if (to === from || to.startsWith(prefix(from))) throw new FsError('Invalid argument');
   writableParent(fs, from, user);
   writableParent(fs, to, user);
+  for (const path of [from, to]) sticky(fs, path, user);
   if (fs[to]?.t === 'd') throw new FsError('Is a directory');
   if (fs[to] && fs[from].t === 'd') throw new FsError('cannot overwrite non-directory with directory');
   for (const key of subtree(fs, from)) {
@@ -339,7 +349,8 @@ export function modeText(node) {
     const value = (node.m >> shift) & 7;
     return (value & 4 ? 'r' : '-') + (value & 2 ? 'w' : '-') + (value & 1 ? 'x' : '-');
   });
-  return (node.t === 'd' ? 'd' : '-') + bits.join('');
+  const text = (node.t === 'd' ? 'd' : '-') + bits.join('');
+  return node.m & 0o1000 ? text.slice(0, -1) + (node.m & 1 ? 't' : 'T') : text;
 }
 
 /** Složky, bez kterých by se simulovaný stroj rozpadl. Mazat ani přesouvat je nejde ani se sudo. */

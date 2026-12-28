@@ -161,8 +161,10 @@ class Question extends Error {
 
 /** Napsal hráč přesně to, co krok chce, a tam, kde to chce? */
 function asTold(S, text) {
-  const { command, on, window } = stepOf(S) ?? {};
-  return command?.split('\n').at(-1).trim() === text.trim() && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window);
+  const { command = '', on, window, stands } = stepOf(S) ?? {};
+  const rows = command.split('\n').map((row) => row.trim());
+  // Poslední řádek sám nestačí: komu chybí ten před ním nebo mezi ně něco napsal, tomu se nic rozbít nemuselo.
+  return rows.pop() === text.trim() && S.history.slice(S.history.length - rows.length).join('\n') === rows.join('\n') && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window) && (!stands || stands === S.shell.at(-1).cwd);
 }
 
 /** Doběhl příkaz až do konce? Otevřený editor, špatné heslo a nepotvrzený otisk jsou na hráči, ne na světě kolem. */

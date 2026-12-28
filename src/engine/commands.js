@@ -220,10 +220,14 @@ function removeFiles(ctx, args) {
   if (!found) return 1;
   const { flags, words } = found;
   if (!words.length && flags.has('f')) return 0;
+  if (/[rR]/.test([...flags].join('')) && words.some((word) => ctx.path(word) === '/')) {
+    ctx.err("rm: it is dangerous to operate recursively on '/'\nrm: use --no-preserve-root to override this failsafe\n");
+    return 1;
+  }
   return each(ctx, 'rm', words, (word) => {
     const path = ctx.path(word);
     if (/(?:^|\/)\.\.?\/*$/.test(word)) throw new vfs.FsError("refusing to remove '.' or '..' directory");
-    if (vfs.essential(path)) throw new vfs.FsError(FORBIDDEN);
+    if (vfs.essential(path) && ctx.fs[path]?.t !== 'f') throw new vfs.FsError(FORBIDDEN);
     if (flags.has('f') && look(ctx, word).problem === MISSING) return;
     if (existing(ctx, word).t === 'd' && !flags.has('r') && !flags.has('R')) throw new vfs.FsError('Is a directory');
     erase(ctx.H, path, ctx.user);
@@ -280,7 +284,7 @@ const copyMove = (name) => (ctx, args) => {
     if (made.has(to) && (name === 'mv' || node.t !== 'd')) throw new vfs.FsError(`will not overwrite just-created '${to}'`);
     made.add(to);
     if (node.t === 'd' && to.startsWith(`${from}/`)) throw new vfs.FsError('cannot copy or move a directory into itself');
-    if (name === 'mv' && vfs.essential(from)) throw new vfs.FsError(FORBIDDEN);
+    if (name === 'mv' && vfs.essential(from) && node.t !== 'f') throw new vfs.FsError(FORBIDDEN);
     if (name === 'cp' && node.t === 'd' && !['r', 'R', 'a'].some((flag) => flags.has(flag))) throw new vfs.FsError('-r not specified; omitting directory');
     vfs.subtree(ctx.fs, from).forEach((path) => noteLog(ctx.S, ctx.H, path));
     if (name === 'mv') relocate(ctx.H, from, to, ctx.user);
@@ -822,13 +826,19 @@ export const COMMANDS = {
       if (!asked) return 1;
       const { flags, words } = asked;
       const read = inputs(ctx, 'wc', words);
+      const rows = [];
+      let size = 0;
       for (const { name, text } of read.list) {
         const lines = (text.match(/\n/g) ?? []).length;
         const count = text.split(/\s+/).filter(Boolean).length;
         const bytes = name && name !== '-' ? vfs.sizeOf(look(ctx, name).node) : new TextEncoder().encode(text).length;
         const parts = [['l', lines], ['w', count], ['m', [...text].length], ['c', bytes]].filter(([flag]) => (flags.size ? flags.has(flag) : flag !== 'm'));
-        ctx.out(`${parts.map(([, value]) => value).join(' ')}${name ? ` ${name}` : ''}\n`);
+        rows.push([...parts.map(([, value]) => value), name]);
+        size += bytes;
       }
+      if (words.length > 1) rows.push([...rows[0]?.slice(0, -1).map((_, at) => rows.reduce((sum, row) => sum + row[at], 0)) ?? [0], 'total']);
+      const width = words.length > 1 ? String(size).length : 1;
+      for (const row of rows) ctx.out(`${row.slice(0, -1).map((value) => String(value).padStart(width)).join(' ')}${row.at(-1) ? ` ${row.at(-1)}` : ''}\n`);
       return read.code;
     },
   },

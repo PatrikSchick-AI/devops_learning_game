@@ -240,7 +240,7 @@ export function parseUnit(text) {
   if (starts > 1) def.problem = 'Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.';
   if (!['simple', 'exec', 'idle'].includes(type)) def.problem = `simulátor umí jen služby Type=simple, ${type || 'prázdný typ'} ne`;
   if (!def.exec) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
-  else if (!/^[-@:+!]*["']?\//.test(def.exec)) { // cesta s mezerou patří do uvozovek
+  else if (/^[-@:+!]*["']?[^/\s"']+\//.test(def.exec)) { // samotné jméno systemd hledá mezi nainstalovanými programy
     def.problem = `Neither a valid executable name nor an absolute path: ${def.exec.split(/\s+/)[0]}`;
   }
   return def;
@@ -264,7 +264,8 @@ export function loosenUnit(host, name, { note = '', boot = false } = {}) {
 /** Značka `death` patří řádku, kterým systemd hlásí konec hry. Totéž si služba může vypsat i sama. */
 export function journal(S, host, unit, text, mark = {}) {
   host.journal.push({ t: S.clock, unit, text: text.slice(0, 2000), ...mark });
-  if (host.journal.length > 120) host.journal.splice(0, host.journal.length - 120);
+  // Strop má každá služba svůj: ta, která pořád padá, nesmí vytlačit zápisy ostatních.
+  if (host.journal.filter((entry) => entry.unit === unit).length > 120) host.journal.splice(host.journal.findIndex((entry) => entry.unit === unit), 1);
 }
 
 export function loadUnit(S, host, name, reload = false) {
@@ -294,7 +295,7 @@ function launch(S, host, name, budget) {
   journal(S, host, name, `Started ${name}${def.description ? ` - ${def.description}` : ''}.`);
   if (def.user !== 'root' && def.user !== host.user && !userOf(host.fs, def.user)) return lost(217, 'USER');
   const words = [...def.exec.replace(/^[-@:+!]+/, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
-  words[0] = vfs.resolve('/', words[0]);
+  words[0] = vfs.resolve('/usr/bin', words[0]);
   const ctx = makeContext(S, {
     host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', stdin: '', budget, muted: true,
     emit: (kind, text) => text.split('\n').filter(Boolean).forEach((line) => journal(S, host, name, line)),
@@ -428,7 +429,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     const unit = loadUnit(S, host, name, true); // enable si jednotky načte znovu sám
     if (verb === 'enable' && !unit.def.wanted.length) {
       ctx.err('The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, or Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n');
-      return 1;
+      return flags.includes('--now') ? unitService(ctx, 'start', name, { flags: [], root, deny }) : 0; // je to jen upozornění
     }
     // Zapnutí přidá odkaz do složky každého cíle z WantedBy. Starý odkaz zmizí až s disable.
     const before = unit.enabled ? unit.targets ?? BOOT_TARGETS.slice(0, 1) : [];

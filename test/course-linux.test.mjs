@@ -11,6 +11,19 @@ const vps = (S) => S.hosts['vps-01'];
 const type = (S, ...lines) => { S.term = []; for (const line of lines) course.run(S, line); return S.term.filter(({ k }) => k !== 'cmd').map(({ s }) => s).join(''); };
 const says = (S, line, expected) => assert.equal(type(S, line), expected, line);
 const task = async (id) => { const { box, met } = await atTask(id); return { S: box.S, box, met, go: (...lines) => type(box.S, ...lines) }; };
+/** Lekce dohraná podle textu až ke kroku `step`. */
+function at(id, step) {
+  const { S } = start(id);
+  while (course.stepOf(S).id !== step) {
+    const { command, file, id: now } = course.stepOf(S);
+    for (const line of command.split('\n')) {
+      course.run(S, line);
+      if (S.mode?.type === 'editor') { course.saveFile(S, file[1]); course.closeEditor(S); }
+    }
+    assert.notEqual(course.stepOf(S).id, now, S.course.advice);
+  }
+  return { S };
+}
 const save = (S, path, text) => { course.run(S, `sudo nano ${path}`); assert.equal(course.saveFile(S, text), null); course.closeEditor(S); };
 const goals = (S) => course.view(S).step?.goals.map(({ met }) => met) ?? 'hotovo';
 
@@ -146,6 +159,23 @@ test('služba vypisuje stav a log jako systemd 255', () => {
   assert.match(type(S, 'sudo systemctl daemon-reload'), /^simulátor: řádku „MemoryMax=1G“/m, 'klíč, kterému simulátor nerozumí, nepřejde potichu');
 });
 
+test('bit na složce /tmp, dotaz před smazáním cizího souboru a volby, které simulátor nemá', () => {
+  const { S } = start('prava');
+  type(S, 'sudo touch /tmp/cizi', 'touch /tmp/moje');
+  says(S, 'ls -ld /tmp', 'drwxrwxrwt 2 root root 4096 Jan  8 20:00 /tmp\n');
+  says(S, 'rm -f /tmp/cizi', "rm: cannot remove '/tmp/cizi': Operation not permitted\n");
+  says(S, 'mv /tmp/cizi ~/x', "mv: cannot move '/tmp/cizi' to '/home/deploy/x': Operation not permitted\n");
+  says(S, 'rm /tmp/moje', '');
+  type(S, 'touch a', 'chmod 444 a');
+  assert.match(type(S, 'rm a'), /^simulátor: /);
+  assert.ok(vps(S).fs['/home/deploy/a']);
+  says(S, 'rm -f a', '');
+  type(S, 'sudo chown nobody /dev/null');
+  says(S, 'wc -l /etc/hostname /srv/krypta/config.ini', ' 1 /etc/hostname\n 4 /srv/krypta/config.ini\n 5 total\n');
+  for (const line of ['cp -v uklid.sh b', 'rm -v uklid.sh', 'mkdir -v b', 'less +F uklid.sh', 'free -h', 'uname -r', 'df -T', 'whoami --help', 'nano -l uklid.sh']) assert.match(type(S, line), /^simulátor: |^whoami: /, line);
+  assert.equal(vps(S).fs['/home/deploy/b'], undefined);
+});
+
 test('co simulátor neumí, to řekne a nic nezmění', () => {
   const { S } = start('prava');
   const world = () => JSON.stringify([vps(S).fs, vps(S).procs, vps(S).units]);
@@ -198,13 +228,20 @@ test('zkratka, po které by svět v pořádku nebyl, se nepočítá a kurz řekn
     ['prava', ['chmod -R 777 /srv/turnaj'], 1, /zapisovat kdokoli/],
     ['prava', ['chmod 700 /srv/turnaj/losovani.sh', 'chmod 000 /srv/turnaj/rozhodci'], 2, null],
     ['uzivatele', ['sudo groupadd grafici', 'sudo usermod -G grafici jana'], 1, /bez `-a`/],
-    ['uzivatele', ['sudo useradd petr'], 0, /domovská složka chybí/],
+    ['uzivatele', ['sudo useradd petr'], 0, /nemá domovskou složku/],
     ['uzivatele', ['sudo useradd -m -s /bin/bash petr', 'mkdir /srv/krypta/grafika', 'chmod 777 /srv/krypta/grafika'], 2, /pořád smí i ostatní/],
     ['procesy', ['pkill -9 pocitadlo'], 1, /Začít úkol znovu/],
     ['procesy', ['pkill odesilac'], 2, /Slušně už to nepůjde/],
-    ['procesy', ['pkill -9 odesilac'], 2, /zůstal po něm zámek/],
+    ['procesy', ['pkill -9 odesilac'], 2, /už neběží, takže zámek jen překáží/],
     ['procesy', ['pkill krypta-server'], 3, /Ukončil jsi i samotnou hru/],
     ['sluzby', ['sudo systemctl stop krypta'], 3, /Ostrá hra teď neběží/],
+    // Ostatní nejsou jen nobody: dostane se k tomu i účet, který je ve skupině souboru.
+    ['prava', ['sudo chgrp adm /srv/turnaj/losovani.sh', 'sudo usermod -aG adm www-data', 'chmod 750 /srv/turnaj/losovani.sh', 'chmod 755 /srv/turnaj'], 0, /dostane účet `www-data`/],
+    ['uzivatele', ['sudo groupadd grafici', 'sudo useradd -m -s /bin/bash -G grafici petr', 'sudo usermod -aG grafici jana', 'sudo usermod -aG grafici www-data', 'mkdir /srv/krypta/grafika', 'sudo chgrp grafici /srv/krypta/grafika', 'chmod 770 /srv/krypta/grafika'], 2, /i účet `www-data`/],
+    // Hledaný soubor musí na té cestě opravdu ležet.
+    ['kde-jsem', ['cd /srv/krypta/mapy/archiv/2026', 'rm drak.map'], 0, /`drak\.map` už pod .* není/],
+    ['cteni', ['find /srv -name duchove.ini > ~/kde.txt', 'rm -r /srv/krypta/mapy/archiv/2025'], 1, /`duchove\.ini` už pod .* není/],
+    ['procesy', ['sudo rm -r /srv/turnaj', 'pkill pocitadlo'], 1, /už na serveru není/],
   ];
   for (const [id, lines, goal, advice] of cases) {
     const { S, go } = await task(id);
@@ -238,6 +275,89 @@ test('turnaj jako služba platí, až když vydrží i restart a běží pod vla
   assert.match(S.course.advice, /podle staré verze/);
   go('sudo systemctl daemon-reload', 'sudo systemctl enable turnaj');
   assert.ok(S.course.finished, S.course.advice);
+});
+
+test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor opravdu je', async () => {
+  const deep = await task('soubory');
+  deep.go('mkdir -p ~/zaloha/leden ~/mapy', 'cp -r ~/stahovani ~/zaloha/leden/kopie', 'mv ~/stahovani/*.map ~/mapy', 'rm -r ~/stahovani');
+  assert.ok(deep.S.course.finished, deep.S.course.advice);
+  const moved = await task('cteni');
+  moved.go('mv /srv/krypta/mapy/archiv/2025 /srv/krypta/stare', 'find /srv -name duchove.ini > ~/kde.txt');
+  assert.deepEqual(goals(moved.S), [false, true]);
+  const near = await task('kde-jsem');
+  near.go('okno 1', 'mv /srv/krypta/mapy/archiv/2026/drak.map /srv/krypta/mapy', 'cd /srv/krypta/mapy');
+  assert.equal(goals(near.S)[0], true);
+});
+
+test('služba, která naběhne jen teď, za hotovou neplatí', async () => {
+  const { S, go } = await task('sluzby');
+  go('sudo useradd -r turnaj', 'sudo chown turnaj /srv/turnaj/config.ini', 'sudo chmod 600 /srv/turnaj/config.ini', 'pkill turnaj-server');
+  const path = '/etc/systemd/system/turnaj.service';
+  const unit = (target) => `[Service]\nUser=turnaj\nWorkingDirectory=/srv/turnaj\nExecStart=/srv/turnaj/turnaj-server\n[Install]\nWantedBy=${target}\n`;
+  save(S, path, unit('multiuser.target'));
+  go('sudo systemctl enable --now turnaj');
+  assert.deepEqual(goals(S), [false, true, true, true]);
+  assert.match(S.course.advice, /v cíli, kterého server při startu nedosáhne/);
+  save(S, path, unit('multi-user.target'));
+  go('sudo chmod 000 /srv/turnaj/turnaj-server', 'sudo systemctl daemon-reload', 'sudo systemctl enable turnaj');
+  assert.equal(S.course.finished, false, 'program po restartu nejde spustit');
+  go('sudo chmod 755 /srv/turnaj/turnaj-server', 'sudo systemctl restart turnaj');
+  assert.ok(S.course.finished, S.course.advice);
+});
+
+test('po opravě příčiny kurz řekne, že službu je potřeba pustit znovu', () => {
+  const { S } = at('sluzby', 'oprava');
+  type(S, 'sudo chown deploy:deploy /srv/krypta-test/config.ini', 'journalctl -u krypta-test -n 20');
+  assert.match(S.course.advice, /Příčina pádu je pryč.*`sudo systemctl restart krypta-test`/);
+  type(S, 'sudo systemctl restart krypta-test', 'systemctl status krypta-test');
+  assert.equal(course.stepOf(S).id, 'sam');
+});
+
+test('rada vede ven i z rozbitého světa', async () => {
+  // [lekce, čím to hráč rozbil, co rada řekne, co z ní udělá]
+  const cases = [
+    ['cteni', ['sudo touch ~/chyby.txt'], /patří účtu `root`/, ['sudo chown deploy ~/chyby.txt']],
+    ['cteni', ['mkdir ~/chyby.txt'], /je složka, výsledek patří do souboru/, ['mv ~/chyby.txt ~/chyby.txt-slozka']],
+    ['cteni', ['chmod 600 /srv/krypta/logs'], /`sudo chmod \+rx \/srv\/krypta\/logs`/, ['sudo chmod +rx /srv/krypta/logs']],
+    ['cteni', ['chmod 000 /srv/krypta/logs/server.log.1'], /teď nepřečteš/, ['sudo chmod +r /srv/krypta/logs/server.log.1']],
+    ['soubory', ['mv ~/stahovani/drak.map ~/mapy'], /je soubor, ne složka/, ['mv ~/mapy ~/stahovani/drak.map', 'mkdir ~/mapy']],
+    ['soubory', ['cp -r ~/stahovani ~/zaloha; rm -r ~/stahovani'], /v záloze zůstaly/, ['mkdir -p ~/mapy', 'cp ~/zaloha/*.map ~/mapy/']],
+    ['uzivatele', ['sudo touch /home/petr', 'sudo useradd -m -s /bin/bash petr'], /je soubor, domov musí být složka/, ['sudo rm /home/petr', 'sudo mkdir /home/petr', 'sudo chown petr:petr /home/petr']],
+    ['procesy', ['echo x | sudo tee /srv/krypta/x.lock'], /`rm -f \/srv\/krypta\/x\.lock`/, ['rm -f /srv/krypta/x.lock']],
+    ['sluzby', ['sudo groupadd turnaj', 'sudo useradd -r turnaj', 'exit'], /`ssh vps-01`/, ['ssh vps-01', 'sudo useradd -r -g turnaj turnaj']],
+  ];
+  for (const [id, wrong, advice, fix] of cases) {
+    const { box, S, go } = await task(id);
+    go(...wrong);
+    assert.match(S.course.advice ?? '', advice, `${id}: ${wrong.join('; ')}`);
+    go(...fix);
+    screenOf(box);
+    for (const [line, text] of course.stepOf(S)?.help ?? []) {
+      if (line.startsWith('sudo nano')) save(S, line.slice(10), text.slice(text.indexOf('\n') + 1));
+      else go(line);
+    }
+    assert.ok(S.course.finished, `${id}: ${wrong.join('; ')} -> ${S.course.advice}`);
+  }
+  // Bez práva na sudo nebo bez klíče už cesta zpátky není, zbývá tlačítko, a to takové, které pomůže.
+  for (const line of ['echo x | sudo tee /etc/group', 'echo x | sudo tee /etc/passwd']) {
+    const { S, go } = await task('uzivatele');
+    go(line);
+    assert.match(S.course.advice, /správce nepůjčíš.*„Začít úkol znovu“/, line);
+  }
+  const { S, go } = await task('prava');
+  go('rm ~/.ssh/authorized_keys', 'exit', 'ssh vps-01');
+  assert.match(S.course.advice, /Přihlášení na `vps-01` se cestou rozbilo.*„Od začátku“/);
+});
+
+test('správný příkaz ve špatné složce není rozbitý svět', () => {
+  const { S } = at('kde-jsem', 'pwd');
+  type(S, 'cd /srv', 'pwd', 'pwd', 'pwd');
+  assert.match(S.course.advice, /stojíš ve složce `\/srv` a krok vychází z `\/home\/deploy`/);
+  assert.doesNotMatch(S.course.advice, /„Od začátku“/);
+  // A polovina dvouřádkového kroku taky ne.
+  const half = start('kde-jsem');
+  type(half.S, 'hostname', 'hostname', 'hostname');
+  assert.doesNotMatch(half.S.course.advice ?? '', /„Od začátku“/);
 });
 
 test('dvouřádkový krok čeká, až si hráč výsledek ověří, a řekne to', () => {

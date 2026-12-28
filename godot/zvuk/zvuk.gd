@@ -103,7 +103,6 @@ func _napoj() -> void:
 	rezie.dvere_se_hnuly.connect(func(oteviraji: bool) -> void: _hraj(&"dvere_otevrit" if oteviraji else &"dvere_zavrit", DVERE))
 	rezie.ohlaseno.connect(_ohlaseno)
 	rezie.nocni_krok.connect(func(krok: StringName) -> void:
-		_zvoni_kuryr()  # kdo přišel těsně před probuzením, toho hráč zaspal
 		_spi = krok in [&"usnout", &"znovu_usnout"]
 		# Po zazvonění zůstane ticho až do rána, hudba by z nočního výpadku udělala pohodu.
 		_budi = krok == &"vzbudit" or _budi and _spi)
@@ -126,7 +125,7 @@ func _cinnost(id: StringName) -> void:
 	for jmeno: StringName in CINNOSTI.get(id, []): _hraj(jmeno, hrac.global_position)
 
 
-## Kdo stojí za dveřmi, ten nečeká, až se o něm hráč po činnosti nebo ráno dozví.
+## Kurýr zvoní a Karel odchází hned, i když se to hráč dozví až po činnosti nebo ráno. Karlovo klepání na to oznámení čeká.
 func _stalo_se(u: Dictionary) -> void:
 	if u.typ == &"karel" and u.kde == &"odchazi": _u_dveri.clear()
 	# V pravidlech je kurýr obyčejné oznámení, pozná se jen podle textu.
@@ -240,7 +239,7 @@ func _pod_perinou(kolik: float) -> void:
 
 
 func _ladi(jmeno: StringName, db: float, delta: float) -> void:
-	_prostredi[jmeno].volume_linear = move_toward(_prostredi[jmeno].volume_linear, db_to_linear(db), delta * 0.3)
+	Hudba.zesil(_prostredi[jmeno], move_toward(_prostredi[jmeno].volume_linear, db_to_linear(db), delta * 0.3))
 
 
 # ---------------------------------------------------------------- hlasitost

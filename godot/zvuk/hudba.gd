@@ -46,9 +46,14 @@ func _process(delta: float) -> void:
 	for i in 2:
 		_podil[i] = move_toward(_podil[i], 1.0 if i == _ted else 0.0, delta / PROLNUTI)
 		# Součet výkonů obou skladeb zůstává stejný, uprostřed prolnutí hudba neklesne.
-		_prehravace[i].volume_linear = sin(_podil[i] * PI * 0.5) * _sila
+		zesil(_prehravace[i], sin(_podil[i] * PI * 0.5) * _sila)
 		if _prehravace[i].playing and (ticho and _sila == 0.0 or i != _ted and _podil[i] == 0.0): _prehravace[i].stop()
 	if not ticho and _ma_se_vystridat(): _dalsi()
+
+
+## Zapíše jen změnu. Hlasitost přepisovaná v každém snímku dokáže v Godotu 4.8 shodit vlákno, které míchá zvuk.
+static func zesil(p: AudioStreamPlayer, sila_zvuku: float) -> void:
+	if not is_equal_approx(p.volume_linear, sila_zvuku): p.volume_linear = sila_zvuku
 
 
 func _ma_se_vystridat() -> bool:

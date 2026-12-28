@@ -55,6 +55,16 @@ test('u každé použité nahrávky je odkaz na její stránku', () => {
   for (const [cislo, stranka] of stranky) assert.match(stranka, new RegExp(`https://bigsoundbank\\.com/[a-z0-9-]+-s${cislo}\\.html`));
 });
 
+test('zvuk o sobě ostatním částem hry nic neříká, události chodí jen signály', () => {
+  const skripty = readdirSync(new URL('godot/', koren), { recursive: true }).filter((s) => /^(?!\.godot|podklady|nastroje|zvuk\/).*\.gd$/.test(s) && !/zkouska_/.test(s));
+  assert.ok(skripty.length > 30, `${skripty.length} skriptů`);
+  // Hlavní scéna uzel vytvoří a předá mu ostatní části, tím to končí.
+  const volani = skripty.flatMap((s) => [...readFileSync(new URL(`godot/${s}`, koren), 'utf8').matchAll(/\bzvuk\.\w+|\bZvuk\.\w+/g)].map((n) => n[0]));
+  assert.deepEqual([...new Set(volani)].toSorted(), ['Zvuk.new', 'zvuk.set']);
+  const kazdySnimek = readFileSync(new URL('godot/zvuk/zvuk.gd', koren), 'utf8').split('func _process(')[1].split('\nfunc ')[0];
+  assert.deepEqual([...new Set(kazdySnimek.match(/\brezie\.\w+/g))], ['rezie.cas']);
+});
+
 test('hudba na disku je ta, kterou zná hra i výrobní skript', () => {
   const hra = readFileSync(new URL('godot/zvuk/hudba.gd', koren), 'utf8');
   const jmena = zapsane.filter((s) => s.startsWith('hudba/')).map((s) => s.slice(6, -4)).toSorted();

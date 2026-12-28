@@ -19,6 +19,8 @@ export const OTHER_TYPES = ['CAA', 'DNAME', 'DNSKEY', 'DS', 'HINFO', 'HTTPS', 'L
 export const within = (name, domain) => name === domain || name.endsWith(`.${domain}`);
 /** Jméno, na které záznam ukazuje. */
 export const targetOf = ({ data }) => data.split(' ').at(-1).slice(0, -1);
+/** Je serial `one` novější než `other`? Počítá se dokola (RFC 1982), takže skok o víc než 2^31 je návrat. */
+export const newer = (one, other) => ((one - other) | 0) > 0;
 /** Čísla ze SOA: serial, refresh, retry, expire, minimum. */
 export const numbersOf = ({ data }) => data.split(' ').slice(2).map(Number);
 

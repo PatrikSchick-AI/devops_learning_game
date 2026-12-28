@@ -254,12 +254,14 @@ test('starou adresu má někdo v paměti i přes přezdívku, po IPv6 a po výpa
     [[[`wiki 60 ${OLD}`], ...Array(9).fill(failed), [`wiki ${NOW}`]], [true, false, true], /moc brzy/],
     [[[`wiki 60 ${OLD}`], "ssh ns1 'sudo systemctl stop named'", 'sleep 3600', [`wiki ${NOW}`], "ssh ns1 'sudo systemctl start named'"], [true, false, true], /moc brzy/],
     [[['wiki 60 CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', ['wiki CNAME play']], null],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', failed.replace(`; ${RELOAD}`, ''), [`wiki ${NOW}`]], null],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', ['wiki 60 CNAME play']], [true, true, false], /^/],
   ]) {
     const { S } = (await atTask('stehovani')).box;
     if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
     let serial = 2027010804;
     for (const move of moves) type(S, typeof move === 'string' ? move : `ssh ns1 "sudo sed -i -e '/^wiki/d' -e '/^pom/d' -e 's/${serial}/${serial += 1}/' ${FILE}; printf '${move.map((row) => `${row}\\n`).join('')}' | sudo tee -a ${FILE}; ${RELOAD}"`);
-    if (!goals) assert.ok(S.course.finished, 'přezdívka na jméno, které už na nový server vede, je taky stěhování');
+    if (!goals) assert.ok(S.course.finished, `tohle je taky správné stěhování: ${JSON.stringify(moves)}`);
     else assert.deepEqual([course.view(S).step.goals.map(({ met }) => met), advice.test(S.course.advice)], [goals, true], `${JSON.stringify(moves)}: ${S.course.advice}`);
   }
 });

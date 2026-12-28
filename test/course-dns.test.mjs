@@ -613,3 +613,38 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
   type(spoiled, "sed 's/2027010801/2027010802/' dobra.zone > nova.zone", "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
   assert.ok(spoiled.course.finished, spoiled.course.advice);
 });
+
+test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů', async () => {
+  const wiki = (serial, row, extra = '') => `sudo sed -i -e '/^wiki/d' -e '/^pom/d' -e 's/20270108../20270108${serial}/' ${FILE}; printf 'wiki ${row}\\n${extra}' | sudo tee -a ${FILE}; ${RELOAD}`;
+  const [OLD, NOW, WAIT] = ['60 A 203.0.113.11', '60 A 203.0.113.12', 'sleep 3600'];
+  const again = 'sudo systemctl stop named; sudo systemctl start named';
+  const move = [wiki('05', OLD), WAIT, wiki('06', NOW)];
+  const soon = (...changes) => `${sed(changes)}; ${RELOAD}`;
+  const tomorrow = `cp ${FILE} dnes; sed 's/2027010801/2027010802/' dnes > nova.zone; printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone`;
+  const task = [soon('s/^play .*/play 60 A 203.0.113.11/', 's/^stats .*/stats AAAA 2001:db8::11/', 's/2027010803/2027010804/'), `echo 'api A 203.0.113.12' | sudo tee -a ${FILE}`, `sudo sed -i -e '/^info .* A /d' -e 's/2027010803/2027010804/' /etc/bind/db.liga.example; sudo rndc reload liga.example`];
+  // [co se zkouší, úkol, příkazy na ns1, dokončeno, rada]
+  for (const [what, id, lines, finished, advice] of [
+    ['jméno bylo chvíli bez adresy a resolver si to pamatuje', 'stehovani', [...move, 'sleep 180', wiki('07', 'TXT x'), 'dig wiki.krypta.example', wiki('08', 'A 203.0.113.12')], false, /moc brzy/],
+    ['totéž, když se server mezitím zastavil', 'stehovani', [...move, 'sleep 180', wiki('07', 'TXT x'), wiki('08', NOW).replace(RELOAD, again), wiki('09', 'A 203.0.113.12')], false, /moc brzy/],
+    ['totéž bez mezistavu', 'stehovani', [...move, 'sleep 180', wiki('07', 'A 203.0.113.12')], true],
+    ['přezdívka vedla do prázdna a její cíl dostal starou adresu, až když už byla pryč', 'stehovani', [...move, 'sleep 100', wiki('07', '300 CNAME pom'), wiki('08', NOW), 'sleep 600', wiki('09', 'A 203.0.113.12', 'pom A 203.0.113.11\\n')], false, /moc brzy/],
+    ['TXT u cíle přezdívky není adresa', 'stehovani', [wiki('05', OLD), WAIT, wiki('06', 'CNAME pom', 'pom A 203.0.113.12\\npom TXT web\\n')], true],
+    ['zveřejněná zítřejší zóna se stejným serialem, i když se vrátila', 'druhy-zaznamu', [`cp ${FILE} dnes; echo 'chat CNAME play' | sudo tee -a ${FILE}; ${RELOAD}; sudo cp dnes ${FILE}; ${RELOAD}`, tomorrow], false, /na ns1 změnil/],
+    ['pouhý restart nic nezveřejní', 'druhy-zaznamu', ['sudo systemctl stop named; sleep 120; sudo systemctl start named', tomorrow], true],
+    ['jméno, které by server odmítl', 'druhy-zaznamu', [`${tomorrow}; echo 'z_z A 192.0.2.3' >> nova.zone`], false, /bad owner name/],
+    ['komentář připsaný po načtení nic nemění', 'ttl-a-cache', [soon('s/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/'), `echo '; OK' | sudo tee -a ${FILE}`, WAIT], true],
+    ['stats má u resolveru ještě starou IPv6', 'kdyz-jmeno-nefunguje', [...task, soon(), WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], false, /`stats.krypta.example` dává správnou odpověď.*ještě 60 minut/],
+    ['stats bez staré odpovědi', 'kdyz-jmeno-nefunguje', [...task, soon(), WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
+  ]) {
+    const { S } = (await atTask(id)).box;
+    if (S.shell.at(-1).host !== 'ns1') type(S, 'ssh ns1');
+    type(S, ...lines);
+    assert.equal(S.course.finished, finished, `${what}: ${S.course.advice}`);
+    if (advice) assert.match(S.course.advice, advice, what);
+  }
+  for (const [note, right] of [['2001:db8::192.0.2.80', false], ['::ffff:192.0.2.80', false], ['192.0.2.80/24', false], ['web:192.0.2.80', true], ['http://192.0.2.80:80/', true], ['www: 192.0.2.80.', true]]) {
+    const { S } = (await atTask('kdo-odpovida')).box;
+    type(S, `echo '${note}' > arena.txt`);
+    assert.equal(course.view(S).step.goals[1].met, right, note);
+  }
+});

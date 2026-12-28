@@ -62,6 +62,10 @@ dvere={
 "type": "float",
 "value": 1.0
 }
+opotrebeni={
+"type": "vec2",
+"value": Vector2(1, 1)
+}
 zastin_0={
 "type": "mat4",
 "value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)

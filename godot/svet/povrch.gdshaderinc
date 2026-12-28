@@ -36,12 +36,20 @@ uniform sampler2D lm_chodba : hint_default_black, filter_linear;
 uniform float na_chodbe = 0.0; // 1 = plocha za dveřmi, zavření dveří jí světlo nebere (kromě kousku stěny, který přesahuje do bytu)
 #endif
 
+#ifdef OPOTREBENI
+#include "res://svet/opotrebeni.gdshaderinc"
+#endif
+
 // Odrazová kamera se dívá zpod podlahy, takže nesmí vidět nic, co je pod ní.
 const uint VRSTVA_ZRCADLA = 524288u;
 varying vec3 misto;
 
 void vertex() {
 	misto = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+#ifdef OPOTREBENI
+	na_veci = VERTEX;
+	kolmo_na_veci = NORMAL;
+#endif
 }
 
 void fragment() {
@@ -55,9 +63,14 @@ void fragment() {
 	float m = kov * (dot(kov_kanal, vec3(1.0)) > 0.5 ? dot(arm, kov_kanal) : 1.0);
 	NORMAL_MAP = texture(t_normala, UV).rgb;
 	NORMAL_MAP_DEPTH = sila_normaly;
+	r = clamp(mix(r, 0.12, lak * 0.8), 0.06, 1.0);
+#ifdef OPOTREBENI
+	// Rozmazaný odraz v parketách opotřebení neukáže, tam by jen stálo čas.
+	if (opotrebeni.x + opotrebeni.y > 0.0 && (CAMERA_VISIBLE_LAYERS & VRSTVA_ZRCADLA) == 0u) opotrebuj(texture(maska, UV2), zaklad, m, r);
+#endif
 	ALBEDO = zaklad;
 	METALLIC = m;
-	ROUGHNESS = clamp(mix(r, 0.12, lak * 0.8), 0.06, 1.0);
+	ROUGHNESS = r;
 	vec3 kolmice = NORMAL;
 #ifdef OBJEM
 	// Z atlasu by vystoupila i kresba látky, tady ji do světla musí dostat normála. Rub pramene vlasů svítí jako jeho líc, jinak by vlasy zrnily.

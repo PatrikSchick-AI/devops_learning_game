@@ -27,7 +27,7 @@ const ERRORS = [
   [/already exists\./, 'Soubor s tímhle jménem už existuje. Přepsáním bys o původní klíč přišel napořád, radši vyber jiné jméno.'],
   [/(?:^|\s)([^\s:]+): command not found/, (match) => `Příkaz \`${match[1]}\` tu není. Nejspíš překlep, nebo jsi na jiném stroji, než si myslíš. Podívej se na začátek řádku.`],
   [/: (?:Is|Not) a directory/, 'Cesta ukazuje na složku místo souboru, nebo naopak. Zkontroluj ji.'],
-  [/No such file or directory/, 'Soubor na téhle cestě není. Zkontroluj překlepy a na kterém stroji jsi. Co ve složce je, vypíše `ls -la`.'],
+  [/No such file or directory/, 'Soubor na téhle cestě není. Zkontroluj překlepy, na kterém stroji jsi a v jaké složce. Co v ní je, vypíše `ls -la`, domů tě vrátí samotné `cd`.'],
   [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 

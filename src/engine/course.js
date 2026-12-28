@@ -50,6 +50,7 @@ export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.
 /** Před závěrečným úkolem si kurz schová svět, aby šel úkol zkusit znovu. */
 function prepare(S) {
   S.course.mark = S.course.count;
+  S.course.tries = 0;
   const note = stepOf(S)?.begin?.(S);
   if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
@@ -72,6 +73,15 @@ function noticed(S, output) {
   delete S.course.printed;
 }
 
+/** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
+const STUCK = 'Příkaz máš správně, ale krok ani podruhé neplatí, takže se cestou změnilo něco, s čím počítá: třeba soubor nebo klíč, který jsi smazal nebo přepsal. Lekci vrátí do pořádku tlačítko „Od začátku“.';
+function advise(S, output) {
+  const step = stepOf(S);
+  if (!step) return null;
+  const said = courseOf(S).advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output);
+  return !(S.course.tries >= 2) || S.mode || S.course.missed || said?.includes('„Od začátku“') ? said : [said, STUCK].filter(Boolean).join(' ');
+}
+
 /** Vyhodnotí svět po každé akci hráče. Vrací, co se povedlo. `output` je, co mu terminál právě vypsal. */
 function settle(S, output = '') {
   const { course } = S;
@@ -85,7 +95,7 @@ function settle(S, output = '') {
     prepare(S);
   }
   if (just.length) Object.assign(course, { just, advice: null });
-  else course.advice = stepOf(S) ? courseOf(S).advice?.(S, stepOf(S)) ?? stepOf(S).advice?.(S, output) ?? explain(output) : null;
+  else course.advice = advise(S, output);
   delete course.missed;
   if (!stepOf(S) && !course.finished) {
     course.finished = true;
@@ -122,12 +132,19 @@ class Question extends Error {
   }
 }
 
+/** Napsal hráč přesně to, co krok chce, a tam, kde to chce? */
+function asTold(S, text) {
+  const { command, on, window } = stepOf(S) ?? {};
+  return command?.split('\n').at(-1).trim() === text.trim() && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window);
+}
+
 /**
  * Spustí řádek. Když se příkaz na něco zeptá, zastaví se a s odpovědí se celý řádek přehraje od začátku na schovaném světě.
  * Simulace je celá daná stavem, takže skončí na stejném místě, a jde uložit i uprostřed otázky.
  */
 function play(S, { text, answers = [], before = copy(S) }) {
   let used = 0;
+  const counts = !answers.length && asTold(S, text); // kde se příkaz ptal nebo otevřel editor, může být chyba v tom, co hráč napsal, a ne ve světě kolem
   const ask = (prompt, kind = '') => {
     if (used === answers.length) throw new Question(prompt, kind);
     const given = answers[used];
@@ -137,6 +154,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   };
   try {
     game.run(S, text, undefined, ask);
+    if (counts && !S.mode) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;
     S.mode = { type: 'ask', prompt: error.prompt, kind: error.kind, text, answers, before };

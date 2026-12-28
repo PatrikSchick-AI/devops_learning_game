@@ -82,6 +82,17 @@ const intact = (S, path) => Boolean(before(S, path)) && keyAt(S, path)?.blob ===
 
 // ---------------------------------------------------------------- společné rady
 
+const passOf = (key) => [PASS, GIT_PASS].find((one) => secret(one) === key?.lock);
+/** Kterým klíčem se na server jde a proč ho ssh nepoužilo. */
+function rightKey(S, name) {
+  const fits = (world) => keys(world).find(({ path, blob }) => vfs.parent(path) === SSH && opens(world, name, blob)); // ztracený klíč v ~/zaloha se neradí
+  const none = (world) => !fits(world);
+  if (none(S)) return `Klíč, který server zná, už na notebooku není. ${wayBack(S, none)}`;
+  const { path, lock } = fits(S);
+  if (disk(S)[path].m & 0o077) return `Klíč \`${tilde(path)}\` ale může číst i někdo jiný, proto ho \`ssh\` nepoužilo. Vrať mu práva: \`chmod 600 ${tilde(path)}\`.`;
+  const pass = passOf({ lock });
+  return `Otevře ho klíč \`${tilde(path)}\`${pass ? `, heslo k němu je \`${pass}\`` : lock ? ' a heslo, které sis k němu zvolil sám' : ''}.`;
+}
 const PASSWORDS = { 'vps-01': 'vlak-mlha-42', 'vps-02': 'pes-okno-17', 'vps-03': 'most-sova-88' };
 /** Hráč právě spletl heslo. Rada musí vědět, kdo se ptal a na co, jinak by tvrdila, že správné je přesně to, co hráč napsal. */
 function slip(S, step) {
@@ -89,16 +100,15 @@ function slip(S, step) {
   const asks = S.mode?.type === 'ask';
   if (kind === 'key') {
     // Vlastní heslo ke klíči kurz neprozradí, zná z něj jen otisk.
-    const lock = parsePrivate(text(S, host, path))?.lock;
-    const right = [PASS, GIT_PASS].find((one) => secret(one) === lock);
-    const which = right ? `Správné je u klíče \`${tilde(path)}\` heslo \`${right}\`.` : 'Platí to, které sis u klíče zvolil sám, ne to z textu kurzu.';
+    const right = passOf(parsePrivate(text(S, host, path)));
+    const which = right ? `Správné je u klíče \`${tilde(path)}\` heslo \`${right}\`.` : 'Platí to, které sis u klíče zvolil sám, ne to z textu kurzu. Jestli si ho nepamatuješ, vrátí lekci tlačítko „Od začátku“.';
     const next = !asks ? 'Pusť příkaz znovu.' : /password: $/i.test(S.mode.prompt) ? '`ssh` to s klíčem po třech pokusech vzdalo a teď se ptá na heslo účtu. Zruš to přes Ctrl+C a pusť příkaz znovu.' : 'Napiš ho znovu.';
     return `Heslo ke klíči nesedělo. ${which} Při psaní se neukazuje, takže překlep nepoznáš. ${next}`;
   }
   if (kind !== 'account') return null;
   const stop = asks ? 'Zruš to přes Ctrl+C a napiš' : 'Napiš';
   const known = S.hosts[host].accounts.deploy === secret(PASSWORDS[host]);
-  if (user === 'deploy' && !known) return `Účet deploy na ${host} žádné heslo nemá, dovnitř se tam jde jen klíčem.${asks ? ' Dotaz zrušíš přes Ctrl+C.' : ''}`;
+  if (user === 'deploy' && !known) return `Účet deploy na ${host} žádné heslo nemá, dovnitř se tam jde jen klíčem. ${rightKey(S, host)}${asks ? ' Dotaz zrušíš přes Ctrl+C.' : ''}`;
   if (step.to && host !== step.to) return `Heslo účtu nesedělo. Ptá se na něj ${host}, ale teď potřebuješ ${step.to}. ${stop} adresu \`${IP[step.to]}\`.`;
   if (user !== 'deploy') return `Heslo účtu nesedělo, protože se hlásíš jako \`${user}\`. Tvůj účet na serveru je \`deploy\`. ${stop} ho před adresu: \`deploy@${IP[host]}\`.`;
   return `Heslo účtu nesedělo. Správné je \`${PASSWORDS[host]}\`. Terminál ho při psaní neukazuje, ani hvězdičky. Po třech špatných pokusech to \`ssh\` vzdá a pustíš příkaz znovu.`;
@@ -115,13 +125,29 @@ const lost = (S) => Object.keys(S.hosts).find((name) => S.hosts[name].role === '
 /** Tlačítko, které slepou uličku opravdu spraví. Úkol znovu nepomůže, když byla `wrong` už na jeho začátku. */
 const wayBack = (S, wrong) => (S.course.backup && !wrong(S.course.backup) ? 'Vrať se tlačítkem „Začít úkol znovu“.' : 'Vrať se tlačítkem „Od začátku“.');
 
+/** Server, který notebook na začátku lekce znal, a teď se na něj ssh ptá znovu. Kde se to hráč teprve učí, mluví krok sám. */
+function forgotten(S) {
+  if (S.mode?.kind !== 'host' || ['prvni-prihlaseni', 'zmeneny-klic'].includes(S.course.lesson)) return null;
+  const address = /\((203\.0\.113\.\d+)\)' can't be established/.exec(S.term.findLast(({ s }) => s.includes("can't be established"))?.s)?.[1];
+  const name = Object.keys(IP).find((one) => IP[one] === address);
+  const start = SSH_COURSE.lessons.find(({ id }) => id === S.course.lesson).world(S.seed);
+  return name && knows(start, name) ? `Záznam o ${name} zmizel z known_hosts, takže se \`ssh\` ptá jako při první návštěvě. Pravý otisk je \`${fingerprint(S.hosts[name].hostKey)}\`. Jestli sedí, napiš \`yes\`.` : null;
+}
+/** Server hráčův klíč nemá, takže se jím nejde přihlásit, ať se příkaz opakuje kolikrát chce. */
+const notThere = (S, name) => {
+  const mine = keyAt(S, KEY)?.blob;
+  return mine && !authorized(S.hosts[name], 'deploy').some(({ blob }) => blob === mine) ? `Klíč z notebooku ${name} v seznamu nemá, protože se jeden z nich mezitím změnil. Nahraj ho z notebooku znovu: \`ssh-copy-id -i ~/.ssh/id_ed25519.pub deploy@${IP[name]}\`.` : null;
+};
+
 /** Rady, které platí v každém kroku a mají přednost před jeho vlastní. */
-function advice(S, step) {
+function advice(S, step, output) {
   const name = lost(S);
   if (name) return `Na ${name} už se nedostaneš: ${S.hosts[name].sshd.active ? 'žádný tvůj klíč ho neotevře, heslem to nejde' : 'služba ssh tam po restartu s chybou neběží'} a nikde na něm nejsi přihlášený. ${wayBack(S, lost)}`;
   const from = S.shell.findLast(({ host }) => host !== here(S))?.host;
   const detour = from && from !== 'notebook' ? `Na ${here(S)} ses přihlásil z ${from}, ne z notebooku. Notebook o tom spojení nic neví a klíč serveru si nezapsal. Vrať se přes \`exit\` až na \`dev@notebook\` a přihlas se odtamtud.` : null;
-  return slip(S, step) ?? detour;
+  const alias = here(S) !== 'notebook' && /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
+  if (alias) return `Zkratku \`${alias}\` má v ~/.ssh/config jen notebook a ty jsi na ${here(S)}. Odhlas se přes \`exit\` a zkus to odtamtud.`;
+  return slip(S, step) ?? forgotten(S) ?? detour;
 }
 
 /** Přihlášení prošlo, ale terminál na serveru se neotevřel. */
@@ -166,6 +192,8 @@ function asAtStart(S, lesson, ...names) {
     disk(S)[SSH] ??= vfs.dir('dev', 0o700);
     disk(S)[KNOWN] = vfs.file(kept.map((line) => `${line}\n`).join(''), 'dev', 0o644);
   }
+  // Poznámky a soubory, se kterými úkol počítá, když je hráč cestou smazal.
+  for (const [path, file] of Object.entries(disk(start))) if (vfs.parent(path) === HOME && file.t !== 'd') disk(S)[path] ??= file;
   return changed.length ? `Kurz vrátil ${changed.join(' a ')} do stavu ze začátku lekce, i se záznamem v known_hosts. Další krok s ním počítá.` : null;
 }
 
@@ -414,7 +442,7 @@ const l3 = {
       check: (S) => login(S, 'vps-01', ({ how }) => how !== 'password') && here(S) === 'vps-01', done: 'jsi na vps-01 a pustil tě tam klíč',
       result: 'Heslo účtu po tobě nikdo nechtěl. Heslo ke klíči ses zeptal tvůj vlastní notebook, na server neodešlo. Dvě hesla, dvě různé věci.',
       link: ['ssh(1): přihlášení klíčem', man('ssh', 'AUTHENTICATION')],
-      advice: (S) => (login(S, 'vps-01', ({ how }) => how === 'password') ? 'Přihlásil ses heslem k serveru, ne klíčem. Odhlas se přes `exit`, zkus to znovu a na dotaz `Enter passphrase for key` odpověz heslem ke klíči.' : null),
+      advice: (S) => notThere(S, 'vps-01') ?? (login(S, 'vps-01', ({ how }) => how === 'password') ? 'Přihlásil ses heslem k serveru, ne klíčem. Odhlas se přes `exit`, zkus to znovu a na dotaz `Enter passphrase for key` odpověz heslem ke klíči.' : null),
     },
     {
       id: 'seznam', title: 'Najdi svůj klíč na serveru', on: 'vps-01',
@@ -497,6 +525,7 @@ const l3 = {
       check: (S) => login(S, 'vps-01', ({ how }) => how !== 'password'), done: 'na vps-01 tě znovu pustil klíč',
       result: 'Dotaz na heslo ke klíči znamená, že server klíč přijal. Kdyby ho odmítl, ptal by se rovnou na heslo účtu. Podle toho, na co se tě `ssh` ptá, poznáš, kde jsi.',
       link: ['ssh(1): přihlášení klíčem', man('ssh', 'AUTHENTICATION')],
+      advice: (S) => notThere(S, 'vps-01'),
     },
     {
       id: 'sam', title: 'Teď sám: server po někom jiném', to: 'vps-02', begin: (S) => asAtStart(S, l3, 'vps-02'),

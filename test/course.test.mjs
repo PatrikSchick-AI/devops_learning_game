@@ -853,3 +853,78 @@ test('druhá cesta pro heslo mluví jako OpenSSH 9.6 a zná i její starší jm�
   type(S, 'ssh -o PubkeyAuthentication=no -o SkeyAuthentication=no vps-02');
   assert.equal(S.mode, null, 'klient zná starší jméno taky');
 });
+
+test('po omylu, který krok rozbije, řekne kurz nejpozději napodruhé, jak zpátky', async () => {
+  const slips = [['rm -rf ~/.ssh'], ['rm ~/.ssh/config'], ['rm ~/.ssh/known_hosts'], ['chmod 644 ~/.ssh/id_ed25519'], ['ssh-keygen -t ed25519', '', 'y', 'x', 'x'], ['cd /tmp'], ['ssh deploy@203.0.113.12', 'yes', 'pes-okno-17']];
+  let stuck = 0;
+  for (const lesson of LESSONS) {
+    for (const { id, command, on, window } of lesson.steps) {
+      if (!command || !/^(ssh|scp|cat|ls|curl|gh)/.test(command)) continue;
+      for (const slip of slips) {
+        const S = await atStep(lesson.id, id);
+        if (S.mode) course.interrupt(S);
+        type(S, ...slip);
+        if (S.mode) course.interrupt(S);
+        for (let n = 0; n < 2 && now(S) === id; n += 1) {
+          if (window) course.switchWindow(S, window - 1);
+          type(S, ...command.split('\n'));
+          if (S.mode?.type === 'ask' && now(S) === id && n) break; // odpověď na dotaz je na hráči
+          if (S.mode) course.interrupt(S);
+        }
+        if (now(S) !== id || S.mode) continue;
+        stuck += 1;
+        assert.ok(/„Od začátku“/.test(S.course.advice) || (on && on !== S.shell.at(-1).host), `${lesson.id}.${id} po „${slip[0]}“: ${S.course.advice}`);
+      }
+    }
+  }
+  assert.ok(stuck > 20, `omyly musí opravdu něco rozbít: ${stuck}`);
+});
+
+test('správný příkaz, který ani podruhé neplatí, ukáže cestu zpátky, a jen tehdy', async () => {
+  const S = await atStep('vlastni-klice', 'verejny');
+  type(S, 'rm ~/.ssh/id_ed25519.pub', commandOf('vlastni-klice', 'verejny'));
+  assert.doesNotMatch(S.course.advice, /„Od začátku“/);
+  type(S, commandOf('vlastni-klice', 'verejny'));
+  assert.match(S.course.advice, /není.*Příkaz máš správně.*„Od začátku“/);
+  assert.doesNotMatch(type(await atStep('vlastni-klice', 'verejny'), 'ls', 'ls', 'pwd').course.advice ?? '', /Příkaz máš správně/);
+  // Kdo dotaz zrušil nebo otisk nepotvrdil, tomu se nic nerozbilo.
+  const quit = await atStep('prvni-prihlaseni', 'podruhe');
+  for (let n = 0; n < 3; n += 1) course.interrupt(type(quit, commandOf('prvni-prihlaseni', 'podruhe')));
+  type(quit, 'rm ~/.ssh/known_hosts', commandOf('prvni-prihlaseni', 'podruhe'), 'no', commandOf('prvni-prihlaseni', 'podruhe'), 'no');
+  assert.match(quit.course.advice, /nepotvrdil/);
+  assert.doesNotMatch(quit.course.advice, /Příkaz máš správně/);
+  const typo = await atStep('vic-klicu', 'config');
+  for (let n = 0; n < 3; n += 1) type(typo, commandOf('vic-klicu', 'config'), ['Host vps-01\n']);
+  assert.equal(now(typo), 'config');
+  assert.doesNotMatch(typo.course.advice ?? '', /Příkaz máš správně/);
+  // Příkaz napsaný na jiném stroji správně není, a lekce uložená starší verzí počítadlo nemá.
+  const away = type(await atStep('klic-na-server', 'nahraj'), 'ssh deploy@203.0.113.11', 'vlak-mlha-42');
+  delete away.course.tries;
+  assert.doesNotMatch(type(away, commandOf('klic-na-server', 'nahraj')).course.advice ?? '', /Příkaz máš správně/);
+});
+
+test('ztracený záznam, zavřený klíč a zkratka napsaná na serveru mají každý svoje vysvětlení', async () => {
+  const lost = type(await atStep('agent', 'ticho'), 'rm ~/.ssh/known_hosts', 'ssh vps-01');
+  assert.match(lost.course.advice, /Záznam o vps-01 zmizel z known_hosts/);
+  assert.ok(termText(lost).includes(/Pravý otisk je `(SHA256:[^`]+)`/.exec(lost.course.advice)[1]));
+  // Server, který notebook nikdy neznal, si hráč ověřit musí sám.
+  assert.equal(type((await atTask('ztraceny-notebook')).box.S, 'ssh deploy@203.0.113.13').course.advice, null);
+  const alarm = type(start('zmeneny-klic').S, 'ssh-keygen -R 203.0.113.13', 'ssh vps-03');
+  assert.doesNotMatch(alarm.course.advice ?? '', /napiš `yes`/);
+
+  const loose = type(await atStep('vic-klicu', 'zkratka'), 'chmod 644 ~/.ssh/id_ed25519', 'ssh vps-01', 'x');
+  assert.match(loose.course.advice, /může číst i někdo jiný.*`chmod 600 ~\/\.ssh\/id_ed25519`/);
+  const locked = type(await atStep('vic-klicu', 'zkratka'), 'ssh vps-01', 'x', 'x', 'x', 'vlak-mlha-42');
+  assert.match(locked.course.advice, /Otevře ho klíč `~\/\.ssh\/id_ed25519`, heslo k němu je `modra-ponozka`/);
+
+  // Ztracený klíč ze zálohy by server ještě pustil, ale radit ho kurz nesmí.
+  const wrong = type(await atStep('ztraceny-notebook', 'kdo'), 'ssh-keygen -t ed25519', '', 'y', 'x', 'x', 'ssh-add -D', 'ssh vps-01', 'y', 'y', 'y');
+  assert.match(wrong.course.advice, /už na notebooku není.*„Od začátku“/);
+
+  const inner = type(await atStep('zabezpeceni', 'stav'), 'ssh vps-02');
+  assert.match(inner.course.advice, /má v ~\/\.ssh\/config jen notebook a ty jsi na vps-01/);
+
+  const note = type(await atStep('ztraceny-notebook', 'smaz-gh'), 'rm uvitani.txt poznamky.txt', commandOf('ztraceny-notebook', 'smaz-gh'));
+  assert.equal(now(note), 'sam');
+  assert.ok(note.hosts.notebook.fs['/home/dev/uvitani.txt'] && note.hosts.notebook.fs['/home/dev/poznamky.txt']);
+});

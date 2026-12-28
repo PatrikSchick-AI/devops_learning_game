@@ -217,8 +217,8 @@ test('zóna, kterou server po startu nepřečetl, pořád ví, jaký měla seria
 
   const moving = (await atTask('stehovani')).box.S;
   if (moving.shell.at(-1).host === 'ns1') type(moving, 'exit');
-  type(moving, `ssh ns1 "${lost}; ${sed(['s/^wiki .*/wiki IN A 203.0.113.12/', 's/2027010804/2027010805/'])}; ${RELOAD}"`);
-  assert.deepEqual(course.view(moving).step.goals.map(({ met }) => met), [true, false, true], 'výpadek starou adresu z cache nevymaže');
+  type(moving, `ssh ns1 "${lost}; ${sed(['s/^wiki .*/wiki 60 IN A 203.0.113.11/', 's/2027010804/2027010805/'])}; ${RELOAD}"`, 'sleep 60', remote('s/^wiki .*/wiki IN A 203.0.113.12/', 's/2027010805/2027010806/'));
+  assert.deepEqual(course.view(moving).step.goals.map(({ met }) => met), [true, false, true], 'kdo se ptal před výpadkem, má starou adresu ještě hodinu');
 });
 
 test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', async () => {

@@ -18,39 +18,68 @@ export const EDITOR = (how) => `simulátor: skutečný Git by teď otevřel edit
 
 export const GLOBAL = (ctx) => `${ctx.home}/.gitconfig`;
 export const LOCAL = (path) => `${path}/.git/config`;
-/** Řádky nastavení jako [klíč, hodnota, číslo řádku]. Klíč je `sekce.jméno` nebo `sekce.podsekce.jméno`, na velikosti písmen záleží jen u podsekce. */
+const HEAD = /^\s*\[([\w.-]+)(?:\s+"(.*?)")?\]\s*/;
+const sectionOf = ([, name, sub]) => `${name.toLowerCase()}.${sub === undefined ? '' : `${sub}.`}`;
+const ESCAPED = { n: '\n', t: '\t', '"': '"', '\\': '\\' };
+/** Hodnota za rovnítkem: komentář a mezery na konci nepatří k ní, uvozovky je chrání. Undefined, když jí Git nerozumí. */
+function valueIn(text) {
+  let [out, end, quote] = ['', 0, false];
+  for (let at = 0; at < text.length; at += 1) {
+    const one = text[at];
+    if (one === '"') quote = !quote;
+    else if (one === '\\') {
+      if (at === text.length - 1) cannot('číst v nastavení hodnotu rozdělenou na víc řádků');
+      const sign = ESCAPED[text[at += 1]];
+      if (!sign) return undefined;
+      out += sign;
+    } else if (!quote && /[#;]/.test(one)) break;
+    else out += one;
+    if (quote || !/\s/.test(one)) end = out.length;
+  }
+  return quote ? undefined : out.slice(0, end);
+}
+/** Řádky nastavení jako [klíč, hodnota, číslo řádku, jestli je na něm i jméno sekce]. Klíč je `sekce.jméno` nebo `sekce.podsekce.jméno`, na velikosti písmen záleží jen u podsekce. */
 export function readConfig(fs, file) {
   const out = [];
   let section = null;
   (vfs.textAt(fs, file) ?? '').split('\n').forEach((line, at) => {
-    const head = /^\s*\[([\w.-]+)(?:\s+"(.*)")?\]\s*$/.exec(line);
-    const row = /^\s*([A-Za-z][\w-]*)\s*(?:=\s*(.*?))?\s*$/.exec(line);
-    if (head) section = `${head[1].toLowerCase()}.${head[2] === undefined ? '' : `${head[2]}.`}`;
-    else if (row && section) out.push([section + row[1].toLowerCase(), (row[2] ?? 'true').replace(/^"(.*)"$/, '$1'), at]);
-    else if (line.trim() && !/^\s*[#;]/.test(line)) fail(`fatal: bad config line ${at + 1} in file ${file}\n`);
+    const head = HEAD.exec(line);
+    if (head) section = sectionOf(head);
+    const rest = line.slice(head?.[0].length ?? 0).trim();
+    if (!rest || /^[#;]/.test(rest)) return;
+    const [, name, text] = /^([A-Za-z][A-Za-z\d-]*)\s*(?:=\s*(.*))?$/.exec(rest) ?? [];
+    const value = name && (text === undefined ? 'true' : valueIn(text));
+    if (value === undefined) fail(`fatal: bad config line ${at + 1} in file ${file}\n`);
+    if (section) out.push([section + name.toLowerCase(), value, at, Boolean(head)]);
   });
   return out;
 }
 /** Zapíše nebo s hodnotou null smaže jeden klíč. Zbytek souboru nechá, jak je. */
 export function writeConfig(ctx, file, key, value) {
-  const cut = key.lastIndexOf('.');
-  const [section, name] = [key.slice(0, cut), key.slice(cut + 1)];
-  const lines = (vfs.textAt(ctx.fs, file) ?? '').split('\n').slice(0, -1);
-  const rows = readConfig(ctx.fs, file).filter(([one]) => one === key.toLowerCase() || one === key);
-  if (value === null) {
-    if (!rows.length) return false;
-    lines.splice(rows.at(-1)[2], 1);
-    const at = rows.at(-1)[2] - 1;
-    if (/^\s*\[/.test(lines[at] ?? '') && !/^\s*\w/.test(lines[at + 1] ?? '')) lines.splice(at, 1);
-  } else if (rows.length) lines[rows.at(-1)[2]] = `\t${name} = ${value}`;
-  else {
-    const [first, ...rest] = section.split('.');
-    const head = rest.length ? `[${first} "${rest.join('.')}"]` : `[${first}]`;
-    let at = lines.findIndex((line) => line.trim().toLowerCase() === head.toLowerCase());
-    if (at < 0) at = lines.push(head) - 1;
-    let end = at + 1;
-    while (end < lines.length && !/^\s*\[/.test(lines[end])) end += 1;
-    lines.splice(end, 0, `\t${name} = ${value}`);
+  const [dot, cut] = [key.indexOf('.') + 1, key.lastIndexOf('.') + 1];
+  const [section, name] = [key.slice(0, dot).toLowerCase() + key.slice(dot, cut), key.slice(cut)];
+  const lines = (vfs.textAt(ctx.fs, file) ?? '').split('\n');
+  if (!lines.at(-1)) lines.pop(); // za posledním koncem řádku už nic není, soubor bez něj má na konci platný řádek
+  const rows = readConfig(ctx.fs, file);
+  const mine = rows.filter(([one]) => one === section + name.toLowerCase());
+  if (mine.length > 1) fail(`warning: ${key} has multiple values\n${value === null ? '' : `error: cannot overwrite multiple values with a single value\n       Use a regexp, --add or --replace-all to change ${key}.\n`}`, 5);
+  if (value === null && !mine.length) return false;
+  const safe = value?.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\n').replace(/\t/g, '\\t');
+  const row = `\t${name} = ${/^\s|\s$|[#;]/.test(value) ? `"${safe}"` : safe}`;
+  let at = mine[0]?.[2];
+  if (at === undefined) {
+    const last = lines.findLastIndex((line) => HEAD.test(line) && sectionOf(HEAD.exec(line)) === section);
+    const next = lines.findIndex((line, n) => n > last && HEAD.test(line));
+    if (last < 0) lines.push(dot === cut ? `[${section.slice(0, -1)}]` : `[${section.slice(0, dot - 1)} "${section.slice(dot, -1)}"]`, row);
+    else lines.splice(Math.max(last, ...rows.map((one) => one[2]).filter((n) => n > last && (next < 0 || n < next))) + 1, 0, row);
+  } else {
+    const shared = mine[0][3] ? [HEAD.exec(lines[at])[0].trimEnd()] : []; // jméno sekce na stejném řádku zůstane
+    lines.splice(at, 1, ...shared, ...(value === null ? [] : [row]));
+    at += shared.length;
+    // Sekce, ve které po smazání nic nezbylo ani jako komentář, zmizí taky.
+    const head = lines.findLastIndex((line, n) => n < at && line.trim());
+    const after = lines.findIndex((line, n) => n >= at && line.trim());
+    if (value === null && HEAD.test(lines[head]) && !lines[head].replace(HEAD, '') && (after < 0 || HEAD.test(lines[after]))) lines.splice(head, 1);
   }
   vfs.write(ctx.fs, file, lines.map((line) => `${line}\n`).join(''), ctx.user);
   return true;
@@ -81,7 +110,17 @@ function ignoreRules(fs, path) {
   return [...rulesIn(vfs.textAt(fs, EXCLUDE(path)) ?? ''), ...shared];
 }
 
-/** Co leží ve složce a jak se to liší od připravených změn a od posledního commitu. */
+/** Ze složky, ve které Git nesleduje nic, stačí vypsat ji samotnou. */
+function folded(names, { index, unmerged }) {
+  const tracked = namesOf(index, unmerged);
+  return [...new Set(names.map((name) => {
+    const parts = name.split('/').slice(0, -1);
+    const at = parts.findIndex((_, n) => !tracked.some((one) => one.startsWith(`${parts.slice(0, n + 1).join('/')}/`)));
+    return at < 0 ? name : `${parts.slice(0, at + 1).join('/')}/`;
+  }))].sort();
+}
+
+/** Co leží ve složce a jak se to liší od připravených změn a od posledního commitu. `loose` jsou nesledované soubory po jednom, `extra` tak, jak je vypisuje git status: celé složky a cizí repozitáře. */
 export function survey(repo, fs, path) {
   const files = {};
   const nested = new Set(); // cizí repozitáře uvnitř, do těch Git nevidí
@@ -97,12 +136,18 @@ export function survey(repo, fs, path) {
   const rules = ignoreRules(fs, path);
   const head = filesAt(repo, tip(repo));
   const known = (name) => Object.hasOwn(repo.index, name) || Object.hasOwn(repo.unmerged, name);
+  const loose = namesOf(files).filter((name) => !known(name) && !ignoredBy(rules, name));
   return {
-    files, head, known, nested: [...nested], ignored: (name, folder = false) => ignoredBy(rules, name, folder),
+    files, head, known, loose, nested: [...nested], ignored: (name, folder = false) => ignoredBy(rules, name, folder),
+    extra: folded([...loose, ...[...nested].filter((name) => !ignoredBy(rules, name.slice(0, -1), true))], repo),
     staged: changed(repo, Object.fromEntries(Object.entries(head).filter(([name]) => !Object.hasOwn(repo.unmerged, name))), repo.index),
     dirty: namesOf(repo.index).filter((name) => !fresh(repo, repo.index[name], get(files, name))),
-    loose: namesOf(files).filter((name) => !known(name) && !ignoredBy(rules, name)),
   };
+}
+/** Soubory, o kterých git status něco říká. Prázdný seznam znamená, že není co uložit. */
+export function pending(repo, fs, path) {
+  const { staged, dirty, extra } = survey(repo, fs, path);
+  return [...new Set([...staged.map(({ name }) => name), ...dirty, ...namesOf(repo.unmerged), ...extra])];
 }
 export const fresh = (repo, entry, file) => Boolean(file) && repo.objects[entry.id] === file.c && entry.x === file.x;
 
@@ -174,7 +219,7 @@ function renamed(from, to) {
   return `${a.slice(0, start).map((part) => `${part}/`).join('')}{${middle.join(' => ')}}${end ? `/${a.slice(-end).join('/')}` : ''}`;
 }
 
-/** Souhrn změn: řádek na soubor, celkový součet a co vzniklo, zmizelo nebo se přejmenovalo. */
+/** Souhrn změn: řádek na soubor, celkový součet a co vzniklo, zmizelo nebo se přejmenovalo. Na šířku se vejde do 80 znaků, dlouhému jménu ubere začátek. */
 export function stat(repo, rows, { table = true, summary = true } = {}) {
   const counted = rows.map((row) => {
     const lines = compare(textOf(repo, row.old), textOf(repo, row.now));
@@ -182,12 +227,24 @@ export function stat(repo, rows, { table = true, summary = true } = {}) {
     return { ...row, label: renamed(row.from, row.name), plus, minus };
   });
   const [plus, minus] = ['plus', 'minus'].map((key) => counted.reduce((sum, row) => sum + row[key], 0));
-  const wide = Math.max(...counted.map(({ label }) => label.length));
   const most = Math.max(...counted.map((row) => row.plus + row.minus));
   const digits = String(most).length;
-  const room = 80 - wide - digits - 6;
-  const scaled = (count) => (most <= room || !count ? count : 1 + Math.floor((count * (room - 1)) / most));
-  let out = table ? counted.map((row) => ` ${row.label.padEnd(wide)} | ${String(row.plus + row.minus).padStart(digits)}${row.plus + row.minus ? ' ' : ''}${'+'.repeat(scaled(row.plus))}${'-'.repeat(scaled(row.minus))}\n`).join('') : '';
+  const room = 74 - digits; // na jméno a čárky dohromady
+  let [wide, bar] = [Math.max(...counted.map(({ label }) => label.length)), most];
+  if (wide + bar > room) {
+    bar = Math.min(bar, Math.max(6, 24 - digits));
+    wide = Math.min(wide, room - bar);
+    bar = room - wide;
+  }
+  const scaled = (count) => (most <= bar || !count ? count : 1 + Math.floor((count * (bar - 1)) / most));
+  let out = !table ? '' : counted.map((row) => {
+    const tail = row.label.slice(3 - wide);
+    const name = row.label.length <= wide ? row.label : `...${tail.slice(Math.max(0, tail.indexOf('/')))}`;
+    const total = Math.max(scaled(row.plus + row.minus), row.plus && row.minus ? 2 : 0);
+    const less = scaled(Math.min(row.plus, row.minus));
+    const [more, fewer] = row.plus < row.minus ? [less, total - less] : [total - less, less];
+    return ` ${name.padEnd(wide)} | ${String(row.plus + row.minus).padStart(digits)}${total ? ' ' : ''}${'+'.repeat(more)}${'-'.repeat(fewer)}\n`;
+  }).join('');
   out += ` ${plural(rows.length, 'file')} changed${plus || !minus ? `, ${plus} insertion${plus === 1 ? '' : 's'}(+)` : ''}${minus || !plus ? `, ${minus} deletion${minus === 1 ? '' : 's'}(-)` : ''}\n`;
   if (summary) {
     for (const { label, name, from, old, now, like } of counted) {

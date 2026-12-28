@@ -4,7 +4,7 @@ import { connect } from './openssh.js';
 import * as vfs from './fs.js';
 import { findRepo, parseArgs } from './git.js';
 import { bases, carryObjects, changed, compare, contains, filesAt, namesOf, reach, short, textOf, tip } from './vcs.js';
-import { GitError, LOCAL, cannot, checkout, create, fail, follow, merge, plural, setting, survey, upstreamOf, writeConfig } from './vcs-work.js';
+import { GitError, LOCAL, cannot, checkout, create, fail, follow, merge, pending, plural, setting, upstreamOf, writeConfig } from './vcs-work.js';
 import { noteSeen } from './world.js';
 
 const LOST = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
@@ -205,8 +205,7 @@ function pullRequest(ctx, [area, verb, ...rest]) {
     const [title, body, base = 'main'] = [value('-t', '--title'), value('-b', '--body'), value('-B', '--base')];
     if (words.length) return refuse(`unknown argument "${words[0]}"; please quote all values that have spaces`);
     if (!title || body === undefined) return refuse('simulátor: skutečný gh by se teď na název a popis zeptal. Napiš je rovnou do příkazu: --title "…" --body "…". Nic se nezměnilo');
-    const { staged, dirty, loose } = survey(repo, ctx.fs, path);
-    const open = new Set([...staged.map((row) => row.name), ...dirty, ...loose]).size;
+    const open = pending(repo, ctx.fs, path).length;
     if (open) ctx.err(`Warning: ${plural(open, 'uncommitted change')}\n`);
     if (head === base) return refuse(`must be on a branch named differently than "${base}"`);
     const theirs = tip(server, `heads/${head}`);

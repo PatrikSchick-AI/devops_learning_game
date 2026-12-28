@@ -43,7 +43,7 @@ function decoration(repo, id) {
 const UNMERGED = ([, ours, theirs]) => (!ours ? 'deleted by us:   ' : !theirs ? 'deleted by them: ' : null);
 function statusText(at, committing = false) {
   const { ctx, repo, path } = at;
-  const { staged, dirty, files, loose, nested, known, ignored } = survey(repo, ctx.fs, path);
+  const { staged, dirty, files, extra } = survey(repo, ctx.fs, path);
   const conflicts = namesOf(repo.unmerged);
   const merging = repo.doing?.kind === 'merge';
   const first = !tip(repo);
@@ -59,30 +59,20 @@ function statusText(at, committing = false) {
     out += `Unmerged paths:\n${merging ? '' : unstage}  ${rows.some(([, label]) => label.startsWith('deleted')) ? '(use "git add/rm <file>..." as appropriate to mark resolution)' : '(use "git add <file>..." to mark resolution)'}\n${rows.map(([name, label]) => `\t${label}${shown(at, name)}\n`).join('')}\n`;
   }
   if (dirty.length) out += `Changes not staged for commit:\n  (use "git add${dirty.some((name) => !files[name]) ? '/rm' : ''} <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)\n${dirty.map((name) => `\t${files[name] ? 'modified:   ' : 'deleted:    '}${shown(at, name)}\n`).join('')}\n`;
-  const extra = folded([...loose, ...nested.filter((name) => !ignored(name.slice(0, -1), true))], known, repo);
   if (extra.length) out += `Untracked files:\n  (use "git add <file>..." to include in what will be committed)\n${extra.map((name) => `\t${shown(at, name)}\n`).join('')}\n`;
   if (staged.length || (merging && !conflicts.length)) return out;
   return `${out}${dirty.length || conflicts.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : extra.length ? 'nothing added to commit but untracked files present (use "git add" to track)' : first ? 'nothing to commit (create/copy files and use "git add" to track)' : 'nothing to commit, working tree clean'}\n`;
 }
-/** Ze složky, ve které Git nesleduje nic, stačí vypsat ji samotnou. */
-function folded(names, known, { index, unmerged }) {
-  const tracked = namesOf(index, unmerged);
-  return [...new Set(names.map((name) => {
-    const parts = name.split('/').slice(0, -1);
-    const at = parts.findIndex((_, n) => !tracked.some((one) => one.startsWith(`${parts.slice(0, n + 1).join('/')}/`)));
-    return at < 0 ? name : `${parts.slice(0, at + 1).join('/')}/`;
-  }))].sort();
-}
 
 function shortStatus(at) {
   const { ctx, repo, path } = at;
-  const { staged, dirty, files, loose, nested, known, ignored } = survey(repo, ctx.fs, path);
+  const { staged, dirty, files, extra } = survey(repo, ctx.fs, path);
   const rows = {};
   for (const { name, from, old, now } of staged) rows[name] = [!old ? 'A' : !now ? 'D' : name !== from ? 'R' : 'M', ' ', name === from ? '' : `${shown(at, from)} -> `];
   for (const name of dirty) rows[name] = [rows[name]?.[0] ?? ' ', files[name] ? 'M' : 'D', rows[name]?.[2] ?? ''];
   for (const name of namesOf(repo.unmerged)) { const [b, o, t] = repo.unmerged[name]; rows[name] = [!o ? 'DU' : !t ? 'UD' : b ? 'UU' : 'AA', '', '']; }
   return [...namesOf(rows).map((name) => `${rows[name][0]}${rows[name][1]} ${rows[name][2]}${shown(at, name)}\n`),
-    ...folded([...loose, ...nested.filter((name) => !ignored(name.slice(0, -1), true))], known, repo).map((name) => `?? ${shown(at, name)}\n`)].join('');
+    ...extra.map((name) => `?? ${shown(at, name)}\n`)].join('');
 }
 
 // ---------------------------------------------------------------- jména commitů a cest
@@ -91,8 +81,8 @@ function shortStatus(at) {
 export function resolve(repo, text) {
   const [, name, back] = /^(.*?)((?:~\d*|\^\d*)*)$/s.exec(text);
   const logged = /^(?:HEAD)?@\{(\d+)\}$/.exec(name);
-  if (logged && Number(logged[1]) >= repo.log.length) fail(`fatal: log for 'HEAD' only has ${repo.log.length} entries\n`);
-  let id = logged ? repo.log[Number(logged[1])].id : ['HEAD', '@'].includes(name) ? tip(repo)
+  if (logged && repo.log.length && Number(logged[1]) >= repo.log.length) fail(`fatal: log for 'HEAD' only has ${repo.log.length} entries\n`);
+  let id = logged ? repo.log[Number(logged[1])]?.id : ['HEAD', '@'].includes(name) ? tip(repo)
     : ['heads/', 'remotes/', ''].map((head) => tip(repo, `${head}${name.replace(/^refs\//, '')}`)).find(Boolean);
   if (!id && /^[\da-f]{4,40}$/i.test(name)) {
     const found = Object.keys(repo.objects).filter((one) => one.startsWith(name.toLowerCase()) && commitAt(repo, one));
@@ -157,7 +147,7 @@ export function graph(repo, ids, count) {
     const now = columns.map((_, n) => (n === at ? '*' : n > at && !second && slid.includes(n) && targets[n] < n ? '/' : '|'));
     lines.push(now.join(' '));
     slid = [];
-    if (second) lines.push(columns.map((_, n) => (n === at ? `|\\${beside ? '' : ' '}` : n > at && grown ? '\\ ' : n === at + 1 && beside ? '| ' : '| ')).join(''));
+    if (second) lines.push(columns.map((_, n) => (n === at ? `|\\${beside ? '' : ' '}` : n > at && grown ? '\\ ' : '| ')).join(''));
     let edges = targets.map((to, from) => ({ x: 2 * from, to: 2 * to, gone: to === null }));
     if (now.includes('/')) edges.forEach((edge, n) => { if (now[n] === '/') edge.x -= 1; });
     while (edges.some(({ x, to, gone }) => gone || x > to)) {
@@ -224,18 +214,26 @@ function record({ ctx, repo, path }, msg, what) {
 }
 const summary = (repo) => stat(repo, changed(repo, filesAt(repo, commitAt(repo, tip(repo)).parents[0]), repo.index), { table: false });
 
-/** Vrátí složku i index na poslední commit. */
-function clean({ ctx, repo, path }, target = filesAt(repo, tip(repo))) {
-  const wanted = namesOf(repo.index, repo.unmerged, filesAt(repo, tip(repo)), target).map((name) => [name, get(target, name) ?? null]);
+/** Vrátí složku i index na daný commit. Soubor, který Git nesleduje a v tom commitu není, nechá být. */
+function clean({ ctx, repo, path }, target) {
+  const wanted = namesOf(repo.index, repo.unmerged, target).map((name) => [name, get(target, name) ?? null]);
   checkout(ctx, repo, path, Object.fromEntries(wanted));
   Object.assign(repo, { index: structuredClone(target), unmerged: {}, doing: null });
 }
-/** Zruší rozdělané sloučení nebo revert, jako by nezačal. */
-function giveUp(at) {
-  const id = tip(at.repo);
-  const { kind } = at.repo.doing;
-  clean(at);
-  advance(at.repo, id, `reset: moving to ${kind === 'merge' ? 'HEAD' : id}`);
+/** Zruší rozdělané sloučení nebo revert. Vrátí jen soubory, kterých se týkalo: co má hráč rozepsané jinde, zůstane. Když by přišel o úpravu, neudělá nic. */
+function giveUp({ ctx, repo, path }) {
+  const id = tip(repo);
+  const to = repo.doing.kind === 'merge' ? 'HEAD' : id;
+  const { head, files } = survey(repo, ctx.fs, path);
+  const touched = namesOf(repo.index, repo.unmerged, head).filter((name) => Object.hasOwn(repo.unmerged, name) || !same(get(repo.index, name), get(head, name)));
+  for (const name of touched) {
+    const now = get(repo.index, name);
+    if (Object.hasOwn(repo.unmerged, name) || !files[name] || (now && fresh(repo, now, files[name]))) continue;
+    fail(`error: ${now ? `Entry '${name}' not uptodate. Cannot merge.` : `Untracked working tree file '${name}' would be overwritten by merge.`}\nfatal: Could not reset index file to revision '${to}'.\n`);
+  }
+  checkout(ctx, repo, path, Object.fromEntries(touched.map((name) => [name, get(head, name) ?? null])));
+  Object.assign(repo, { index: structuredClone(head), unmerged: {}, doing: null });
+  advance(repo, id, `reset: moving to ${to}`);
 }
 const into = ({ head }) => (['main', 'master'].includes(head) ? '' : ` into ${head}`);
 const badBranch = (name) => !/^[^\s~^:?*[\\\x00-\x1f\x7f-]([^\s~^:?*[\\\x00-\x1f\x7f]*[^\s~^:?*[\\\x00-\x1f\x7f./])?$/.test(name) || /\.\.|@\{|\/\/|\/\.|\.lock(\/|$)/.test(name) || ['HEAD', '@', '.', '/'].includes(name);
@@ -374,7 +372,7 @@ const VERBS = {
 
   log(at, { flags, values, words, paths }) {
     const { ctx, repo } = at;
-    if (!tip(repo)) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
+    if (!tip(repo) && !words.length) return flags.has('--all') ? 0 : fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
     const { revs, only } = split(at, words, paths);
     if (only) cannot('vybrat historii jen jednoho souboru, a tak git log s cestou');
     const [show, hide] = [[], []];
@@ -405,12 +403,15 @@ const VERBS = {
     return 0;
   },
 
-  show(at, { flags, words }) {
+  show(at, { flags, words, paths }) {
     const { ctx, repo } = at;
-    if (!tip(repo)) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
-    (words.length ? words : ['HEAD']).forEach((word, n) => {
+    if (!tip(repo) && !words.length) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
+    if (paths.length || words.some((word, n) => n && !resolve(repo, word.split(':')[0] || 'HEAD') && ctx.fs[ctx.path(word)])) cannot('z commitu ukázat jen vybraný soubor (celý ukáže git show COMMIT:soubor), a tak git show s cestou');
+    const asked = (words.length ? words : ['HEAD']).map((word) => {
       const [rev, name] = word.includes(':') ? word.split(/:(.*)/s) : [word];
-      const id = revision(repo, rev || 'HEAD');
+      return [revision(repo, rev || 'HEAD'), name, rev];
+    });
+    asked.forEach(([id, name, rev], n) => {
       if (name === undefined) {
         ctx.out(`${n ? '\n' : ''}${commitText(at, id, { decorate: decorated(at, flags), withStat: flags.has('--stat'), single: true, oneline: flags.has('--oneline') })}`);
         const { files, parents: [a, b] } = repo.objects[id];
@@ -429,6 +430,7 @@ const VERBS = {
     const work = !index || flags.has('-W') || flags.has('--worktree');
     const asked = (values['-s'] ?? values['--source'])?.at(-1);
     const id = asked === undefined ? tip(repo) : resolve(repo, asked) ?? fail(`fatal: could not resolve ${asked}\n`);
+    if (index && !id) fail('fatal: could not resolve HEAD\n');
     const source = asked === undefined && !index ? repo.index : filesAt(repo, id);
     // Napřed všechna jména, teprve pak první změna: kvůli překlepu v druhém jméně se nesmí vrátit soubor z prvního.
     const names = [...new Set(words.flatMap((word) => {
@@ -449,7 +451,12 @@ const VERBS = {
   /** S cestou jen vyjme z připravených změn, bez ní posune větev. Rozdělané změny zahodí jen s --hard. */
   reset(at, { flags, words, paths }) {
     const { ctx, repo, path } = at;
-    const [rev, ...rest] = words.length && !paths.length && resolve(repo, words[0]) ? words : ['HEAD', ...words];
+    const before = paths.length ? words.slice(0, -paths.length) : words;
+    if (paths.length && before.length > 1) unknown(before[1]);
+    const named = before.length > 0 && (['HEAD', '@'].includes(before[0]) || Boolean(resolve(repo, before[0]))); // HEAD je větev, i když na ní ještě nic není
+    if (named && !paths.length && !tip(repo)) unknown(before[0]);
+    if (paths.length && before.length && !named) fail(`fatal: Failed to resolve '${before[0]}' as a valid tree.\n`);
+    const [rev, ...rest] = named ? words : ['HEAD', ...words];
     const kinds = ['--hard', '--soft', '--mixed'].filter((kind) => flags.has(kind));
     if (kinds.length > 1) cannot('víc druhů resetu najednou');
     if (rest.length && kinds.length) resolve(repo, words[0]) || select(at, words[0], namesOf(repo.index)).length ? cannot('reset s cestou a volbou zároveň') : unknown(words[0]);
@@ -468,6 +475,7 @@ const VERBS = {
       if (id) ctx.out(`HEAD is now at ${short(id)} ${subject(repo.objects[id].msg)}\n`);
     } else if (kinds[0] === '--soft') {
       if (repo.doing?.kind === 'merge' || namesOf(repo.unmerged).length) fail('fatal: Cannot do a soft reset in the middle of a merge.\n');
+      repo.doing = null; // rozdělaný revert končí každým posunutím větve
     } else Object.assign(repo, { index: structuredClone(target), unmerged: {}, doing: null });
     if (!rest.length && id) advance(repo, id, `reset: moving to ${rev}`);
     if (kinds[0] === '--hard' || kinds[0] === '--soft') return 0;
@@ -494,7 +502,7 @@ const VERBS = {
     const made = mergeFiles(repo, files, filesAt(repo, tip(repo)), filesAt(repo, parents[0]), ['HEAD', parents.length ? `parent of ${short(id)} (${subject(msg)})` : '(empty tree)']);
     if (made.unable) cannot(`${made.unable} vrátit`);
     const conflicts = namesOf(made.unmerged);
-    const title = /^Revert "(?!Reapply ")/.test(msg) ? `Reapply "${subject(msg).slice(8)}` : /^Reapply "/.test(msg) ? `Revert "${subject(msg)}"` : `Revert "${subject(msg)}"`;
+    const title = /^Revert "(?!Reapply ")/.test(msg) ? `Reapply "${subject(msg).slice(8)}` : `Revert "${subject(msg)}"`;
     const text = `${title}\n\nThis reverts commit ${id}.`;
     const empty = !conflicts.length && !changed(repo, filesAt(repo, tip(repo)), made.files).length;
     if (!conflicts.length && !empty && !flags.has('--no-edit')) fail(EDITOR('Navrženou zprávu přijmeš rovnou volbou `--no-edit`.'), 1);
@@ -517,28 +525,32 @@ const VERBS = {
 
   branch(at, { flags, words }) {
     const { ctx, repo, path } = at;
-    const drop = ['-d', '-D', '--delete'].some((flag) => flags.has(flag));
-    if (drop) {
+    const far = flags.has('-r');
+    const everywhere = flags.has('-a') || flags.has('--all');
+    if (['-d', '-D', '--delete'].some((flag) => flags.has(flag))) {
       if (!words.length) fail('fatal: branch name required\n');
       return words.reduce((code, name) => {
-        const id = tip(repo, `heads/${name}`);
-        const upstream = upstreamOf(ctx, path, name);
+        const ref = `${far ? 'remotes' : 'heads'}/${name}`;
+        const id = ref === ORIGIN ? null : tip(repo, ref);
+        const upstream = far ? null : upstreamOf(ctx, path, name);
         const base = (upstream && tip(repo, `remotes/${upstream}`)) || tip(repo);
-        const why = !id ? `error: branch '${name}' not found\n` : name === repo.head ? `error: cannot delete branch '${name}' used by worktree at '${path}'\n`
-          : !flags.has('-D') && !contains(repo, base, id) ? `error: the branch '${name}' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D ${name}'\n` : null;
+        const force = far || flags.has('-D'); // záznam o větvi na serveru se dá stáhnout znovu, na sloučení se Git neptá
+        const why = !far && name === repo.head ? `error: cannot delete branch '${name}' used by worktree at '${path}'\n` : !id ? `error: ${far ? 'remote-tracking ' : ''}branch '${name}' not found\n`
+          : !force && !contains(repo, base, id) ? `error: the branch '${name}' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D ${name}'\n` : null;
         if (why) {
           if (why.includes('not fully') && base !== tip(repo) && contains(repo, tip(repo), id)) ctx.err(`warning: not deleting branch '${name}' that is not yet merged to\n         'refs/remotes/${upstream}', even though it is merged to HEAD\n`);
           ctx.err(why);
           return 1;
         }
-        if (!flags.has('-D') && base !== tip(repo) && !contains(repo, tip(repo), id)) ctx.err(`warning: deleting branch '${name}' that has been merged to\n         'refs/remotes/${upstream}', but not yet merged to HEAD\n`);
-        delete repo.refs[`heads/${name}`];
-        for (const key of ['remote', 'merge']) writeConfig(ctx, LOCAL(path), `branch.${name}.${key}`, null);
-        ctx.out(`Deleted branch ${name} (was ${short(id)}).\n`);
+        if (!force && base !== tip(repo) && !contains(repo, tip(repo), id)) ctx.err(`warning: deleting branch '${name}' that has been merged to\n         'refs/remotes/${upstream}', but not yet merged to HEAD\n`);
+        delete repo.refs[ref];
+        if (!far) for (const key of ['remote', 'merge']) writeConfig(ctx, LOCAL(path), `branch.${name}.${key}`, null);
+        ctx.out(`Deleted ${far ? 'remote-tracking ' : ''}branch ${name} (was ${short(id)}).\n`);
         return code;
       }, 0);
     }
     if (flags.has('-m') || flags.has('--move')) {
+      if (words.length > 2) fail('fatal: too many arguments for a rename operation\n');
       const [from, to] = words.length > 1 ? words : [repo.head, words[0]];
       if (!to) fail('fatal: branch name required\n');
       if (from !== repo.head && !tip(repo, `heads/${from}`)) fail(`fatal: no branch named '${from}'\n`);
@@ -554,6 +566,8 @@ const VERBS = {
       return 0;
     }
     if (words.length) {
+      if (flags.has('--list')) cannot('vybrat ze seznamu větví podle jména, a tak git branch --list se jménem');
+      if (far || everywhere) fail("fatal: the -a, and -r, options to 'git branch' do not take a branch name.\nDid you mean to use: -a|-r --list <pattern>?\n");
       const [name, from = 'HEAD', ...more] = words;
       if (more.length) fail('usage: git branch [<options>] [-r | -a] [--merged] [--no-merged]\n', 129);
       if (badBranch(name)) fail(`fatal: '${name}' is not a valid branch name\n`);
@@ -564,15 +578,15 @@ const VERBS = {
     const rows = [];
     for (const ref of refNames(repo)) {
       const local = ref.startsWith('heads/');
-      const name = local ? ref.slice(6) : flags.has('-r') ? ref.slice(8) : ref;
-      if (local ? !flags.has('-r') : flags.has('-a') || flags.has('--all') || flags.has('-r')) rows.push(ref === ORIGIN ? [null, `${name} -> origin/main`, null] : [name, name, tip(repo, ref)]);
+      const name = local ? ref.slice(6) : far ? ref.slice(8) : ref;
+      if (local ? !far : far || everywhere) rows.push(ref === ORIGIN ? [null, `${name} -> origin/main`, null] : [name, name, tip(repo, ref)]);
     }
     const wide = Math.max(0, ...rows.filter(([name]) => name).map(([, label]) => label.length));
     for (const [name, label, id] of rows) {
       const upstream = detailed && id ? upstreamOf(ctx, path, name) : null;
-      const far = upstream ? distance(repo, id, upstream) : '';
-      const note = !upstream ? '' : flags.has('-vv') ? `[${upstream}${far && `: ${far}`}] ` : far && `[${far}] `;
-      ctx.out(`${name === repo.head && !flags.has('-r') ? '*' : ' '} ${detailed && id ? `${label.padEnd(wide)} ${short(id)} ${note}${subject(repo.objects[id].msg)}` : label}\n`);
+      const away = upstream ? distance(repo, id, upstream) : '';
+      const note = !upstream ? '' : flags.has('-vv') ? `[${upstream}${away && `: ${away}`}] ` : away && `[${away}] `;
+      ctx.out(`${name === repo.head && !far ? '*' : ' '} ${detailed && id ? `${label.padEnd(wide)} ${short(id)} ${note}${subject(repo.objects[id].msg)}` : label}\n`);
     }
     return 0;
   },
@@ -581,6 +595,7 @@ const VERBS = {
     const { ctx, repo, path } = at;
     const made = (values['-c'] ?? values['--create'])?.at(-1);
     const busy = () => repo.doing && fail(`fatal: cannot switch branch while ${repo.doing.kind === 'merge' ? 'merging\nConsider "git merge --quit" or "git worktree add".' : 'reverting\nConsider "git revert --quit" or "git worktree add".'}\n`);
+    if (words.length > 1) fail('fatal: only one reference expected\n');
     if (made !== undefined) {
       const id = words.length ? resolve(repo, words[0]) ?? fail(`fatal: invalid reference: ${words[0]}\n`) : tip(repo);
       if (!tip(repo, `heads/${made}`)) busy();
@@ -601,10 +616,10 @@ const VERBS = {
     const name = words[0] === '-' ? /moving from (\S+) to/.exec(repo.log.find(({ what }) => what.startsWith('checkout: '))?.what)?.[1] : words[0];
     if (words[0] === '-' && !tip(repo, `heads/${name}`)) fail('fatal: invalid reference: @{-1}\n');
     const theirs = tip(repo, `remotes/origin/${name}`);
-    if (!theirs && !tip(repo, `heads/${name}`) && name !== repo.head) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${name.startsWith('origin/') ? `remote branch '${name}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
+    if (!theirs && !tip(repo, `heads/${name}`)) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${name.startsWith('origin/') ? `remote branch '${name}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
     busy();
     if (name === repo.head) {
-      if (tip(repo)) switchTo(at, name);
+      switchTo(at, name);
       ctx.err(`Already on '${name}'\n`);
       ctx.out(tracking(repo, upstreamOf(ctx, path, name)));
       return 0;
@@ -642,10 +657,17 @@ const VERBS = {
 
   reflog({ ctx, repo }, { values, words }) {
     if (words.length) cannot('u reflogu nic než samotný výpis, a tak tuhle jeho podobu');
+    if (!tip(repo)) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
     repo.log.slice(0, Number(LAST(values) ?? Infinity)).forEach(({ id, what }, n) => ctx.out(`${short(id)}${ctx.tty && !ctx.toFile ? decoration(repo, id) : ''} HEAD@{${n}}: ${what}\n`));
   },
 
-  'rev-parse': ({ ctx, repo }, { flags, words }) => { for (const word of words) ctx.out(`${flags.has('--short') ? short(revision(repo, word)) : revision(repo, word)}\n`); },
+  'rev-parse'({ ctx, repo }, { flags, words }) {
+    if (flags.has('--short')) return words.length > 1 || (words[0] && !resolve(repo, words[0])) ? fail('fatal: Needed a single revision\n') : ctx.out(words.map((word) => `${short(resolve(repo, word))}\n`).join(''));
+    for (const word of words) {
+      ctx.out(`${resolve(repo, word) ?? word}\n`);
+      if (!resolve(repo, word)) unknown(word);
+    }
+  },
   ...REMOTE_VERBS,
 };
 const distance = (repo, id, upstream) => {
@@ -677,8 +699,9 @@ function config(ctx, { flags, words }) {
   const [everywhere, here] = [flags.has('--global'), flags.has('--local')];
   if (here && !path) fail('fatal: --local can only be used inside a git repository\n');
   const files = everywhere ? [GLOBAL(ctx)] : here ? [LOCAL(path)] : [GLOBAL(ctx), ...(path ? [LOCAL(path)] : [])];
-  if (flags.has('-l') || flags.has('--list')) return void ctx.out(files.flatMap((name) => readConfig(ctx.fs, name)).map(([key, value]) => `${key}=${value}\n`).join(''));
+  if (flags.has('-l') || flags.has('--list')) return words.length ? cannot('vypsat jen část nastavení (jedno ukáže git config a jeho jméno), a tak git config --list se jménem') : void ctx.out(files.flatMap((name) => readConfig(ctx.fs, name)).map(([key, value]) => `${key}=${value}\n`).join(''));
   const [key, value, ...more] = words;
+  if (value !== undefined && ['--get', '--unset'].some((flag) => flags.has(flag))) cannot('vybrat nastavení podle hodnoty, a tak git config --get a --unset s hodnotou');
   if (!key || more.length) fail(more.length ? `simulátor: hodnota má víc slov, dej ji do uvozovek: git config ${everywhere ? '--global ' : ''}${key} "${[value, ...more].join(' ')}"\n` : 'usage: git config [<options>]\n', 129);
   if (!key.includes('.')) fail(`error: key does not contain a section: ${key}\n`, 1);
   if (!/^[\w-]+(\..+)?\.[A-Za-z][\w-]*$/.test(key)) fail(`error: invalid key: ${key}\n`, 1);
@@ -694,13 +717,13 @@ function config(ctx, { flags, words }) {
   return writeConfig(ctx, everywhere ? GLOBAL(ctx) : LOCAL(path), key, flags.has('--unset') ? null : value) ? 0 : 5;
 }
 
-/** Volby, které simulátor umí. Ostatní odmítne: potichu přeskočené --dry-run by změnu provedlo. */
+/** Volby, které simulátor umí. Ostatní odmítne: potichu přeskočené --dry-run by změnu provedlo. Ze stejného důvodu odmítne volby, mezi kterými je v `apart` svislá čára, slova za volbou z `alone` a slova u příkazu, který je nečte (`bare`). */
 const OPTIONS = {
   init: { known: ['-q', '--quiet'], valued: ['-b', '--initial-branch'] },
-  config: { known: ['--global', '--local', '-l', '--list', '--unset', '--get'] },
+  config: { known: ['--global', '--local', '-l', '--list', '--unset', '--get'], apart: ['--global | --local', '-l --list | --unset | --get'] },
   clone: { known: ['-q', '--quiet'] },
-  status: { known: ['-s', '--short', '--long'] },
-  add: { known: ['-A', '--all', '-u', '--update'] },
+  status: { known: ['-s', '--short', '--long'], apart: ['-s --short | --long'], bare: true },
+  add: { known: ['-A', '--all', '-u', '--update'], apart: ['-A --all | -u --update'] },
   rm: { known: ['--cached', '-r'] },
   commit: { known: ['-a', '--all', '--no-edit'], valued: ['-m', '--message'] },
   diff: { known: ['--cached', '--staged', '--stat'] },
@@ -708,16 +731,16 @@ const OPTIONS = {
   show: { known: ['--stat', '--oneline', '--decorate'] },
   restore: { known: ['-S', '--staged', '-W', '--worktree'], valued: ['-s', '--source'] },
   reset: { known: ['--hard', '--soft', '--mixed'] },
-  revert: { known: ['--no-edit', '--abort', '--continue'] },
-  branch: { known: ['-a', '--all', '-r', '-v', '-vv', '--verbose', '-d', '-D', '--delete', '-m', '--move', '--list'] },
+  revert: { known: ['--no-edit', '--abort', '--continue'], apart: ['--abort | --continue --no-edit'], alone: ['--abort', '--continue'] },
+  branch: { known: ['-a', '--all', '-r', '-v', '-vv', '--verbose', '-d', '-D', '--delete', '-m', '--move', '--list'], apart: ['-d -D --delete | -m --move | --list -v -vv --verbose -a --all', '-r | -m --move'] },
   switch: { known: [], valued: ['-c', '--create'] },
-  merge: { known: ['--no-edit', '--no-ff', '--ff-only', '--ff', '--abort', '--continue'], valued: ['-m'] },
+  merge: { known: ['--no-edit', '--no-ff', '--ff-only', '--ff', '--abort', '--continue'], valued: ['-m'], apart: ['--no-ff | --ff-only | --ff', '--abort | --continue | --no-edit -m'], alone: ['--abort', '--continue'] },
   reflog: { known: [], valued: ['-n'] },
   'rev-parse': { known: ['--short'] },
   remote: { known: ['-v', '--verbose'] },
   fetch: { known: ['-p', '--prune'] },
-  pull: { known: ['--ff-only', '--no-rebase', '--no-edit', '--ff', '--no-ff'] },
-  push: { known: ['-u', '--set-upstream', '-d', '--delete'] },
+  pull: { known: ['--ff-only', '--no-rebase', '--no-edit', '--ff', '--no-ff'], apart: ['--ff-only | --ff | --no-ff'] },
+  push: { known: ['-u', '--set-upstream', '-d', '--delete'], apart: ['-u --set-upstream | -d --delete'] },
 };
 const INSTEAD = {
   checkout: 'checkout dělá dvě různé věci. Kurz učí novější příkazy: na jinou větev vede git switch, soubor vrací git restore',
@@ -771,6 +794,11 @@ function run(ctx, [verb, ...rest]) {
   const parsed = verb === 'branch' && words.includes('-vv') ? withDouble(words) : parseArgs(verb, words, OPTIONS);
   if (parsed.bad) fail(`simulátor: git ${verb} neumí volbu ${parsed.bad}, nic se nezměnilo\n`, 129);
   if (parsed.empty) fail(`error: ${parsed.empty.startsWith('--') ? `option \`${parsed.empty.slice(2)}'` : `switch \`${parsed.empty.slice(1)}'`} requires a value\n`, 129);
+  const { apart = [], alone = [], bare } = OPTIONS[verb];
+  const used = [...parsed.flags, ...Object.keys(parsed.values)];
+  const pair = apart.map((group) => group.split(' | ').map((side) => side.split(' ').find((flag) => used.includes(flag))).filter(Boolean)).find((sides) => sides.length > 1);
+  if (pair) cannot(`volby ${pair.join(' a ')} dohromady`);
+  if (parsed.words.length && (bare || alone.some((flag) => used.includes(flag)))) cannot(`git ${[verb, ...used, ...parsed.words].join(' ')} (zkus ho bez posledního slova)`);
   if (verb === 'init') return init(ctx, parsed);
   if (verb === 'config') return config(ctx, parsed);
   if (verb === 'clone') return REMOTE_VERBS.clone({ ctx }, parsed);

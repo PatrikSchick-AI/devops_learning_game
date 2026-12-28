@@ -35,6 +35,8 @@ Záložka „Kurz“ nabídne témata a každé učí do hloubky: vlevo terminá
 
 SSH má devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. DNS jich má šest: jméno a adresa, kdo odpovídá, druhy záznamů, TTL a cache, stěhování bez výpadku a co dělat, když jméno nefunguje. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče i jména jsou vymyšlené, na skutečný `~/.ssh` hra nesahá a žádný dotaz do DNS neposílá.
 
+Git má sedm lekcí: první repozitář, co se změnilo, vracení, větve, konflikt, vzdálený repozitář a pull request. Server, kolega Kuba i pull requesty jsou vymyšlené, hra nic nikam neposílá a skutečné repozitáře na disku nevidí.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:

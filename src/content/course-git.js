@@ -140,6 +140,7 @@ const ERRORS = [
   [/pathspec '(.+?)' did not match any file/, (match) => `Soubor \`${match[1]}\` Git nenašel. Zkontroluj překlepy a složku, ve které stojíš.`],
   [/The following paths are ignored/, 'Tenhle soubor je v `.gitignore`, proto ho Git odmítl přidat.'],
   [/untracked working tree files would be overwritten/, 'V cestě leží soubor, který Git nezná, a přepsal by ho. Proto se nestalo nic. Jestli ho chceš, ulož ho nejdřív commitem nebo pod jiným jménem.'],
+  [/local changes would be overwritten by revert/, 'Revert chce, aby nic nebylo připravené do commitu, jinak by se to s ním smíchalo. Co připravené je, řekne `git status`. Vyndáš to přes `git restore --staged`, soubor ve složce zůstane.'],
   [/would be overwritten by/, 'Přišel bys o rozdělanou práci, proto Git nic neudělal. Nejdřív ji ulož commitem, nebo ji zahoď přes `git restore`.'],
   [/is not fully merged/, 'Větev má commity, které jinde nejsou. Jestli je opravdu nechceš, smaže ji `git branch -D`.'],
   [/[Cc]annot delete branch '(.+?)'/, (match) => `Na větvi \`${match[1]}\` stojíš. Nejdřív přejdi jinam, třeba \`git switch main\`.`],
@@ -969,7 +970,7 @@ function whole(S, model) {
 
 const PLAIN = 'lekce ukazují Git v terminálu, totéž ukáže `git status` a `git log --graph`';
 export const GIT_COURSE = {
-  id: 'git', name: 'Git', title: 'Git od prvního commitu po pull request', skill: 'git', advice, errors: ERRORS,
+  id: 'git', name: 'Git', title: 'Git sám i v týmu', skill: 'git', advice, errors: ERRORS,
   about: 'Jak vést historii projektu, pracovat ve větvích, vyřešit konflikt a vrátit chybu, aniž bys o něco přišel.',
   overview: `Repozitáře i server ${GITHUB} jsou simulované, na skutečném GitHubu se nic nestane.`, pretend: 'Server i kolega Kuba jsou jen jako, nikam se nic neposílá.',
   lessons: [l1, l2, l3, l4, l5, l6, l7], whole,

@@ -7,28 +7,32 @@ func _initialize() -> void:
 	root.add_child(byt)
 	await process_frame
 	var soupis := "soupis" in OS.get_cmdline_user_args()
-	var jedna_drsnost := 0
+	var videno: Dictionary[String, bool] = {}
+	var jedna_drsnost: Dictionary[String, bool] = {}
 	var stejne: Array[String] = []
-	for id: String in byt._povrchy:
-		var p: Dictionary = byt.popis.povrchy[id.get_slice("|", 0)]
-		if p.has("t_arm"): continue
-		jedna_drsnost += 1
-		var m: ShaderMaterial = byt._povrchy[id]
-		var duvod: String = Opotrebeni.BEZ_OPOTREBENI.get(p.nazev, "")
-		var lesk := maxf(_cislo(m, "skvrny_lesku"), _cislo(m, "otisky")) if m.get_shader_parameter("kresba") else 0.0
-		if lesk == 0.0 and not duvod: stejne.append(p.nazev)
-		if soupis: print("POVRCH %s | %s | %s" % [p.nazev, id.get_slice("|", 1), duvod if duvod else "skvrny lesku %.2f, otisky %.2f, škrábance %.2f" % [_cislo(m, "skvrny_lesku"), _cislo(m, "otisky"), _cislo(m, "skrabance")]])
-	var v_bytu: Array = byt._povrchy.keys().map(func(id: String) -> String: return id.get_slice("|", 0))
-	var mimo: Array = byt.popis.povrchy.keys().filter(func(k: String) -> bool: return k not in v_bytu)
-	over("zkouška vidí všechny povrchy bytu, i ty s jednou drsností", mimo.is_empty() and jedna_drsnost > 0, mimo)
+	var bez_masky: Array[String] = []
+	# Bere se to, co plocha ve scéně opravdu kreslí, ne to, co si byt připravil.
+	for cast: String in byt.casti:
+		var veci: MeshInstance3D = byt.casti[cast]
+		var atlas: String = "d" if cast == "dveře" else Byt.ATLAS.get(cast, "")
+		for i in veci.mesh.get_surface_count():
+			var klic := veci.mesh.surface_get_material(i).resource_name
+			var p: Dictionary = byt.popis.povrchy[klic]
+			var m := veci.get_active_material(i) as ShaderMaterial
+			var duvod: String = Opotrebeni.BEZ_OPOTREBENI.get(p.nazev, "")
+			videno[klic] = true
+			if atlas and not duvod and not p.has("pruhlednost") and not p.has("t_svit"):
+				var maska: Texture2D = m.get_shader_parameter("maska") if m else null
+				if not maska or maska.resource_path != "res://podklady/opotrebeni_%s.png" % atlas: bez_masky.append("%s (%s)" % [p.nazev, cast])
+			if p.has("t_arm"): continue
+			var lesk := maxf(_cislo(m, "skvrny_lesku"), _cislo(m, "otisky")) if m and m.get_shader_parameter("kresba") else 0.0
+			if lesk == 0.0 and not duvod: stejne.append("%s (%s)" % [p.nazev, cast])
+			if soupis and not jedna_drsnost.has(klic): print("POVRCH %s | %s | %s" % [p.nazev, cast, duvod if duvod else "skvrny lesku %.2f, otisky %.2f, škrábance %.2f" % [_cislo(m, "skvrny_lesku"), _cislo(m, "otisky"), _cislo(m, "skrabance")]])
+			jedna_drsnost[klic] = true
+	var mimo: Array = byt.popis.povrchy.keys().filter(func(k: String) -> bool: return not videno.has(k))
+	over("zkouška vidí všechny povrchy bytu, i ty s jednou drsností", mimo.is_empty() and not jedna_drsnost.is_empty(), mimo)
 	over("každý z nich má nerovný lesk, nebo důvod, proč ne", stejne.is_empty(), stejne)
-
-	var chybi: Array[String] = []
-	for id: String in byt._povrchy:
-		var m := byt._povrchy[id] as ShaderMaterial
-		if m.shader.resource_path.get_file() in ["sklenice.gdshader", "monitor.gdshader"] or m.resource_name in Opotrebeni.BEZ_OPOTREBENI: continue
-		if not m.get_shader_parameter("maska"): chybi.append(id)
-	over("pevné povrchy mají masku svého atlasu", chybi.is_empty(), chybi)
+	over("pevné povrchy mají masku svého atlasu", bez_masky.is_empty(), bez_masky)
 	over("opotřebení je v nastavení hry a zapnuté", ProjectSettings.get_setting("shader_globals/opotrebeni").value == Vector2.ONE)
 
 	var nazvy: Array = byt.popis.povrchy.values().map(func(p: Dictionary) -> String: return p.nazev)

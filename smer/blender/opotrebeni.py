@@ -50,7 +50,7 @@ def cast(name):
 def rozdel(o):
     """Rozdělí část bytu na objekty, ve kterých se žádné dvě věci nedotýkají. Odřená hrana tak zná jen svou věc:
     bez toho by se odřelo i místo, kde do prkna vstupuje stonek nebo kde na stole stojí hrnek."""
-    me = o.data; get = lambda coll, attr, n, dt: (lambda a: (coll.foreach_get(attr, a), a)[1])(np.empty(n, dt))
+    me = o.data; get = bake.get
     co = get(me.vertices, 'co', len(me.vertices) * 3, np.float32).reshape(-1, 3)
     v = np.unique(np.round(co / 2e-5).astype(np.int64), axis=0, return_inverse=True)[1].ravel(); e = v[get(me.edges, 'vertices', len(me.edges) * 2, np.int32).reshape(-1, 2)]
     lab = np.arange(v.max() + 1)
@@ -240,7 +240,7 @@ def rozsir(edge, mask):
 # ---------------------------------------------------------------- opakovatelná kresba
 
 def kresba(side=1024):
-    """Čtverec, který na sebe na všech stranách navazuje. Každý kanál má průměr kolem poloviny, takže z dálky zmizí a nezesvětlí ani neztmaví."""
+    """Čtverec, který na sebe na všech stranách navazuje. Skvrny a zrno mají průměr přesně v polovině, takže z dálky zmizí a nezesvětlí ani neztmaví. Otisky a škrábance jsou většinou nula."""
     g = np.random.default_rng(370); f = np.fft.fftfreq(side) * side; r = np.hypot(*np.meshgrid(f, f)); r[0, 0] = 1
     def rada(low, high, slope):
         s = np.fft.fft2(g.standard_normal((side, side))) * r ** -slope * (r >= low) * np.exp(-(r / high) ** 2); return np.fft.ifft2(s).real
@@ -286,6 +286,8 @@ def dolij(px, mask):
 
 
 def main():
+    known = [*ATLAS, 'kresba']
+    if wrong := [a for a in ONLY if a not in known]: raise SystemExit(f'Neznámé: {", ".join(wrong)}. Na výběr je {", ".join(known)}.')
     os.makedirs(OUT, exist_ok=True)
     if 'kresba' in ONLY: uloz(kresba(), os.path.join(OUT, 'kresba.png')); log('uloženo kresba')
     todo = [a for a in ATLAS if a in ONLY]

@@ -102,4 +102,4 @@ func snimek(jmeno: String) -> void:
 	var a := OS.get_cmdline_user_args()
 	if a.is_empty(): return
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(a[0].path_join(jmeno + ".png"))
+	if root.get_texture().get_image().save_png(a[0].path_join(jmeno + ".png")) != OK: over("snímek %s jde uložit do %s" % [jmeno, a[0]], false)

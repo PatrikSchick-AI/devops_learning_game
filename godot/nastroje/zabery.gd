@@ -20,6 +20,7 @@ const SNIMKU_POHYBU := 48
 
 func zkouska() -> void:
 	var a := OS.get_cmdline_user_args()
+	if a: DirAccess.make_dir_recursive_absolute(a[0])
 	if a.size() > 1 and "," in a[1] and ProjectSettings.has_setting("shader_globals/opotrebeni"):
 		var v := a[1].split_floats(",")
 		RenderingServer.global_shader_parameter_set("opotrebeni", Vector2(v[0], v[1]))

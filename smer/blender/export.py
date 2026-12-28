@@ -63,15 +63,10 @@ meshes/light_baking=0
 meshes/force_disable_compression=true
 animation/import=false
 ''')
-for f in sorted(os.listdir(os.path.join(DATA, 'svetlo'))):
-    if f == 'objem.json': shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
-    if not f.endswith('.exr'): continue
-    shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
-    if f == 'objem.exr':
-        # Bez komprese: ta by smíchala sousední řezy textury.
-        depth = 2 * json.load(open(os.path.join(DATA, 'svetlo', 'objem.json')))['pocet'][1]; kind, cls = '3d_texture', 'CompressedTexture3D'
-        params = f'compress/mode=3\nmipmaps/generate=false\nslices/horizontal=1\nslices/vertical={depth}'
-    else: kind, cls = 'texture', 'CompressedTexture2D'; params = 'compress/mode=2\ncompress/high_quality=true\ncompress/hdr_compression=1\nmipmaps/generate=false\ndetect_3d/compress_to=0'
+
+
+def podklad(f, kind, cls, params):
+    """Zapíše k souboru v podkladech, jak ho má Godot naimportovat."""
     open(os.path.join(OUT, f + '.import'), 'w').write(f'''[remap]
 
 importer="{kind}"
@@ -85,27 +80,23 @@ source_file="res://podklady/{f}"
 
 {params}
 ''')
+
+
+for f in sorted(os.listdir(os.path.join(DATA, 'svetlo'))):
+    if f == 'objem.json': shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
+    if not f.endswith('.exr'): continue
+    shutil.copyfile(os.path.join(DATA, 'svetlo', f), os.path.join(OUT, f))
+    if f == 'objem.exr':
+        # Bez komprese: ta by smíchala sousední řezy textury.
+        depth = 2 * json.load(open(os.path.join(DATA, 'svetlo', 'objem.json')))['pocet'][1]; kind, cls = '3d_texture', 'CompressedTexture3D'
+        params = f'compress/mode=3\nmipmaps/generate=false\nslices/horizontal=1\nslices/vertical={depth}'
+    else: kind, cls = 'texture', 'CompressedTexture2D'; params = 'compress/mode=2\ncompress/high_quality=true\ncompress/hdr_compression=1\nmipmaps/generate=false\ndetect_3d/compress_to=0'
+    podklad(f, kind, cls, params)
 # Masky opotřebení z opotrebeni.py. Všechny čtyři kanály jsou čísla, průhlednost do nich při importu nesmí sáhnout.
 worn = os.path.join(DATA, 'opotrebeni')
 for f in sorted(os.listdir(worn)) if os.path.isdir(worn) else []:
     if not f.endswith('.png'): continue
     shutil.copyfile(os.path.join(worn, f), os.path.join(OUT, f))
-    open(os.path.join(OUT, f + '.import'), 'w').write(f'''[remap]
-
-importer="texture"
-type="CompressedTexture2D"
-
-[deps]
-
-source_file="res://podklady/{f}"
-
-[params]
-
-compress/mode=2
-compress/high_quality=true
-mipmaps/generate={"true" if f == "kresba.png" else "false"}
-process/fix_alpha_border=false
-detect_3d/compress_to=0
-''')
+    podklad(f, 'texture', 'CompressedTexture2D', f'compress/mode=2\ncompress/high_quality=true\nmipmaps/generate={"true" if f == "kresba.png" else "false"}\nprocess/fix_alpha_border=false\ndetect_3d/compress_to=0')
 print('vlastnosti vynechané', set(want) - props)
 print('vyvezeno', sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs) // 2**20, 'MB,', len(surfaces), 'povrchů,', len(S.used), 'textur')

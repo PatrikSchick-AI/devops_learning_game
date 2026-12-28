@@ -456,7 +456,7 @@ function send(ctx, { user, cmd, proc }, signal) {
       return null;
     }
     if (proc.lock) delete host.fs[proc.lock];
-    if (proc.saves && host.fs[vfs.parent(proc.saves[0])]?.t === 'd') host.fs[proc.saves[0]] = vfs.file(proc.saves[1], proc.user, 0o664);
+    if (proc.saves && host.fs[vfs.parent(proc.saves[0])]?.t === 'd' && host.fs[proc.saves[0]]?.t !== 'd') host.fs[proc.saves[0]] = vfs.file(proc.saves[1], proc.user, 0o664);
   }
   const unit = host.units[proc.svc];
   if (unit) Object.assign(unit.main ?? {}, { ended: S.clock, how: `code=killed, signal=${signal.slice(3)}` });

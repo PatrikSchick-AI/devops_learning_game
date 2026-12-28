@@ -1,6 +1,7 @@
 // Kurz s víc tématy: výběr, vlastní přehled, starší uložené kurzy a téma přidané jen svým souborem a jedním řádkem v registru.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,10 +48,10 @@ test('téma má všechno, co kurz ukazuje, a lekce se mezi tématy nepletou', ()
 test('po poslední lekci se nenabízí lekce jiného tématu a rozdělaná lekce je vidět ve výběru', () => {
   for (const { id, lessons } of COURSES) {
     lessons.forEach((lesson, index) => assert.equal(course.nextLesson(start(lesson.id).S)?.id, lessons[index + 1]?.id));
-    const { S } = start(lessons[1].id);
+    const { S } = start(lessons.at(-1).id);
     S.course.step = 1;
     course.showTopic(S);
-    assert.deepEqual(course.view(S).topics.filter(({ now }) => now).map(({ id: topic, now }) => [topic, now.number]), [[id, 2]]);
+    assert.deepEqual(course.view(S).topics.filter(({ now }) => now).map(({ id: topic, now }) => [topic, now.number]), [[id, lessons.length]]);
   }
 });
 
@@ -103,10 +104,10 @@ export const SAMPLE_COURSE = {
 };
 `;
 
-test('další téma přidá vlastní soubor a jeden řádek v registru', async () => {
+test('další téma přidá vlastní soubor a jeden řádek v registru', { skip: Boolean(process.env.TEMA_NAVIC) && 'tahle zkouška pouští ostatní' }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'tema-'));
   after(() => rmSync(root, { recursive: true }));
-  for (const part of ['src', 'most', 'vendor', 'package.json']) cpSync(new URL(`../${part}`, import.meta.url), join(root, part), { recursive: true });
+  for (const part of ['src', 'most', 'test', 'vendor', 'package.json']) cpSync(new URL(`../${part}`, import.meta.url), join(root, part), { recursive: true });
   const registry = join(root, 'src/content/courses.js');
   writeFileSync(join(root, 'src/content/course-ukazka.js'), SAMPLE);
   writeFileSync(registry, `${readFileSync(registry, 'utf8')}export { SAMPLE_COURSE } from './course-ukazka.js';\n`);
@@ -137,6 +138,12 @@ test('další téma přidá vlastní soubor a jeden řádek v registru', async (
   const pohled = pohledKurzu(box.S);
   assert.deepEqual(pohled.temata.at(-1), { id: 'ukazka', nazev: 'Ukázkové téma', popis: 'Zdravení.', hotovo: 1, celkem: 1, rozdelana: null });
   assert.equal(zalozky.strom({ skills: {} }).dovednosti.find(({ id }) => id === 'git').kurz, 'ukazka');
+
+  // Obecné zkoušky všech témat s ním projdou beze změny.
+  const files = ['course-topics', 'course', 'most-kurz'].map((name) => join(root, `test/${name}.test.mjs`));
+  const all = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern=tém|lekce „|každý krok má', ...files], { env: { PATH: process.env.PATH, TEMA_NAVIC: '1' }, encoding: 'utf8' });
+  assert.equal(all.status, 0, all.stdout.split('\n').filter((line) => /not ok|error:/.test(line)).join('\n'));
+  assert.match(all.stdout, /ok \d+ - lekce „Zdravení“ jde projít/);
 
   const ssh = theirs.startLesson('prvni-prihlaseni', { seed: 7 });
   theirs.run(ssh, 'pozdrav svet; git --version');

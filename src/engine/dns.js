@@ -47,7 +47,7 @@ export function startNamed(S, host, zones) {
   host.fs['/etc/bind/named.conf.options'] = vfs.file('options {\n    directory "/var/cache/bind";\n    recursion no;\n};\n');
   host.fs[CONF] = vfs.file(Object.keys(zones).map((name) => `zone "${name}" {\n    type primary;\n    file "/etc/bind/db.${name}";\n};\n`).join('\n'));
   for (const [name, text] of Object.entries(zones)) host.fs[`/etc/bind/db.${name}`] = vfs.file(text);
-  host.named = { active: true, pid: 812, zones: {}, files: {}, past: [] };
+  host.named = { active: true, pid: 812, zones: {}, last: {}, files: {}, past: [] };
   restart(S, host);
 }
 
@@ -59,11 +59,17 @@ function configured(host) {
   return rest.trim() || Object.values(found).some((file) => !file?.startsWith('/')) ? null : found;
 }
 
+/** Vezme si nastavení. O zónách, které v něm nejsou, server přestane vědět. */
+function configure(S, { named }, files) {
+  for (const [name, old] of Object.entries(named.zones)) if (!Object.hasOwn(files, name)) forget(named, old, null, S.clock);
+  Object.assign(named, { files, zones: Object.fromEntries(Object.keys(files).map((name) => [name, named.zones[name] ?? null])) });
+}
+
 /** Poznají záložní servery, že je zóna nová? Beze změny záznamů platí, co platilo předtím. */
 const raised = (old, now) => !old || now.serial > old.serial || (now.serial === old.serial && old.raised && JSON.stringify(old.records) === JSON.stringify(now.records));
 
-/** Načte jednu zónu ze souboru. S chybou nechá platit to, co server znal dřív. Vrací { error, unable, was }. */
-function load(S, host, name, path) {
+/** Načte jednu zónu ze souboru. S chybou nechá platit to, co server znal dřív, po startu (`fresh`) zůstane nenačtená. Vrací { error, unable, was }. */
+function load(S, host, name, path, fresh = false) {
   const { named } = host;
   const old = named.zones[name] ?? null;
   const node = host.fs[path];
@@ -73,27 +79,30 @@ function load(S, host, name, path) {
   if (unable) return { unable };
   for (const line of log) note(S, host, line);
   if (!zone) {
-    named.zones[name] = old && { ...old, text: null }; // příště se soubor zkusí znovu, i kdyby se vrátil do původní podoby
+    named.zones[name] = old && !fresh ? { ...old, text: null } : null; // příště se soubor zkusí znovu, i kdyby se vrátil do původní podoby
+    if (fresh) forget(named, old, null, S.clock);
     return { error, was: old };
   }
-  if (old && old.serial === zone.serial) note(S, host, about(`zone serial (${zone.serial}) unchanged. zone may fail to transfer to secondaries.`));
-  if (old && old.serial > zone.serial) note(S, host, about(`zone serial (${zone.serial}/${old.serial}) has gone backwards`));
+  if (old && !fresh && old.serial === zone.serial) note(S, host, about(`zone serial (${zone.serial}) unchanged. zone may fail to transfer to secondaries.`));
+  if (old && !fresh && old.serial > zone.serial) note(S, host, about(`zone serial (${zone.serial}/${old.serial}) has gone backwards`));
   note(S, host, about(`loaded serial ${zone.serial}`));
-  named.zones[name] = { ...zone, text: node.c, raised: raised(old, zone) };
-  if (old) named.past = [...named.past, ...replaced(old, zone, S.clock)].slice(-60);
+  named.zones[name] = { ...zone, text: node.c, raised: raised(named.last[name], zone) };
+  named.last[name] = { serial: zone.serial, records: zone.records, raised: named.zones[name].raised };
+  forget(named, old, zone, S.clock);
   return { error: null, was: old };
 }
 
-/** Odpovědi, které od téhle chvíle neplatí, ale kdo se zeptal těsně před změnou, si je ještě `ttl` vteřin nechá. */
-function replaced(old, now, clock) {
+/** Zapíše odpovědi, které od téhle chvíle neplatí. Kdo se zeptal těsně před změnou, si je ještě `ttl` vteřin nechá. */
+function forget(named, old, now, clock) {
   const sets = (zone) => {
     const found = {};
-    for (const one of zone.records) (found[`${one.name} ${one.type}`] ??= []).push(one);
+    for (const one of zone?.records ?? []) (found[`${one.name} ${one.type}`] ??= []).push(one);
     return found;
   };
   const [before, after] = [sets(old), sets(now)];
   const look = (rows = []) => JSON.stringify(rows.map(({ ttl, data }) => [ttl, data]).sort());
-  return Object.keys(before).filter((key) => look(before[key]) !== look(after[key])).map((key) => ({ key, data: before[key].map(({ data }) => data), at: clock, until: clock + before[key][0].ttl }));
+  const gone = Object.keys(before).filter((key) => look(before[key]) !== look(after[key])).map((key) => ({ key, data: before[key].map(({ data }) => data), at: clock, until: clock + before[key][0].ttl }));
+  named.past = [...named.past, ...gone].slice(-60);
 }
 
 /** Proč simulátor nastavení nenačte, nebo null. Ptá se dřív, než se cokoliv změní. */
@@ -103,21 +112,18 @@ function beyond(host, files, chosen = Object.keys(files ?? {})) {
   return what ? `simulátor: ${what} tady BIND neumí, kurz to nepotřebuje. Nic se nezměnilo\n` : null;
 }
 
+/** Proč se služba nespustí, nebo null. */
+export const startTrouble = (host) => beyond(host, configured(host));
+
 /** Start služby: všechny zóny se načtou od nuly, takže rozbitá zůstane nenačtená. Vrací chybu simulátoru, nebo null. */
 function restart(S, host) {
   const { named } = host;
   const files = configured(host);
   const error = beyond(host, files);
   if (error) return error;
-  const before = named.zones;
-  Object.assign(named, { zones: {}, files, active: true });
-  for (const [name, path] of Object.entries(files)) {
-    load(S, host, name, path);
-    const [old, now] = [before[name], named.zones[name]];
-    if (!old || !now) continue;
-    named.past = [...named.past, ...replaced(old, now, S.clock)].slice(-60);
-    now.raised = raised(old, now);
-  }
+  configure(S, host, files);
+  named.active = true;
+  for (const [name, path] of Object.entries(files)) load(S, host, name, path, true);
   note(S, host, 'all zones loaded');
   note(S, host, 'running');
   return null;
@@ -135,8 +141,7 @@ function reload(S, host, zone) {
   note(S, host, `received control channel command 'reload${zone ? ` ${zone}` : ''}'`);
   const stale = (one) => !named.zones[one] || named.zones[one].text !== vfs.textAt(host.fs, files[one]);
   if (!zone) {
-    named.zones = Object.fromEntries(Object.keys(files).map((one) => [one, named.zones[one] ?? null]));
-    named.files = files;
+    configure(S, host, files);
     for (const one of Object.keys(files).filter(stale)) load(S, host, one, files[one]);
     return { out: 'server reload successful\n' };
   }
@@ -227,10 +232,13 @@ function namedService(ctx, verb, name, deny) {
 
 export const services = ({ named }) => (named ? [{ names: ['named.service', 'bind9.service'], active: named.active, run: namedService }] : []);
 
-const RECORD = { name: 'string', ttl: 'number', type: 'string', data: 'string' };
-const ZONE = nullable({ serial: 'number', records: (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA') });
-const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
-const CACHE = each(each({ until: 'number', rows: [RECORD], soa: optional(RECORD) }));
+const DATA = { A: /^[\d.]+$/, AAAA: /^[\da-f:]+$/, CNAME: /\.$/, NS: /\.$/, MX: /^\d+ \S+\.$/, SOA: /^\S+\. \S+\.( \d+){5}$/, TXT: /^"/ };
+const RECORD = (row) => fits({ name: 'string', ttl: 'number', type: 'string', data: 'string' }, row) && Object.hasOwn(DATA, row.type) && DATA[row.type].test(row.data);
+const RECORDS = (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA');
+const ZONE = nullable({ serial: 'number', records: RECORDS });
+const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), last: each({ serial: 'number', records: RECORDS }), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
+/** Záporná odpověď bez SOA by neměla z čeho říct, jak dlouho platí. */
+const CACHE = each(each((one) => fits({ until: 'number', rows: [RECORD], soa: optional(RECORD) }, one) && Boolean(one.rows.length || one.soa)));
 /** Je v uloženém světě celé DNS? Cizí servery se během lekce nemění a každý resolver má svoji paměť. */
 export const whole = ({ dns, hosts }, model) => alike(model.dns, dns) && fits(CACHE, dns.cache) && alike(model.dns.cache, dns.cache) && JSON.stringify(model.dns.foreign) === JSON.stringify(dns.foreign)
   && Object.entries(model.hosts).every(([name, { named }]) => !named || fits(NAMED, hosts[name]?.named));
@@ -529,9 +537,12 @@ export function dig(ctx, args) {
   }
   const { text, noted } = short ? { text: reply.answer.map(({ data }) => `${data}\n`).join('') } : digText(ctx, reply, { name, type, target: { ip, word } }, show);
   noteSeen(S, seenKey(S, reply.from, name, type), noted ?? text);
+  S.facts[answerKey(reply.from, name, type)] = [...reply.answer, ...reply.authority, ...reply.extra].map(rowText).join('\n');
   ctx.out(title + text);
   return 0;
 }
+/** Co hráči naposledy odpověděl který server, ať to skončilo na obrazovce, nebo v souboru. */
+export const answerKey = (from, name, type) => `answer:${from}:${name}:${type}`;
 /** Pod čím si kurz pamatuje, co hráč viděl: krok lekce, kdo odpověděl, jméno a typ. */
 export const seenKey = (S, from, name, type) => `dig:${S.course?.step}:${from}:${name}:${type}`;
 
@@ -575,7 +586,7 @@ export function resolvectl(ctx, args) {
 /** Dá na server zóny tak, jak je potřebuje další úkol, jako kdyby tam ležely odjakživa. Resolvery zapomenou, co znaly. */
 export function publish(S, host, zones) {
   for (const [name, text] of Object.entries(zones)) host.fs[host.named.files[name] ?? `/etc/bind/db.${name}`] = vfs.file(text);
-  Object.assign(host.named, { zones: {}, past: [] });
+  Object.assign(host.named, { zones: {}, last: {}, past: [] });
   restart(S, host);
   for (const ip of Object.keys(S.dns.cache)) S.dns.cache[ip] = {};
 }

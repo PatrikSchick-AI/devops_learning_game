@@ -7,6 +7,10 @@ export function duration(text = '') {
   return [...text.toLowerCase().matchAll(/(\d+)([smhdw])/g)].reduce((sum, [, count, unit]) => sum + count * { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[unit], 0);
 }
 
+/** Doba, která se BINDu vejde do 32 bitů. Delší za číslo nepovažuje. */
+const seconds = (text) => { const time = duration(text); return time !== null && time <= 4294967295 ? time : null; };
+const MAX_TTL = 2147483647;
+
 export const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'SOA', 'TXT'];
 /** Typy, které DNS zná a lekce je nepotřebují. Zeptat se na ně jde, zapsat do zóny ne. */
 export const OTHER_TYPES = ['CAA', 'DNAME', 'DNSKEY', 'DS', 'HINFO', 'HTTPS', 'LOC', 'NAPTR', 'NSEC', 'PTR', 'RP', 'RRSIG', 'SPF', 'SRV', 'SSHFP', 'SVCB', 'TLSA'];
@@ -40,7 +44,7 @@ function split(text) {
   let [line, last, depth, lead] = [1, 1, 0, false];
   const open = () => { row ??= { line, lead, words: [], broken: null }; };
   const close = () => { if (row) rows.push(Object.assign(row, { end: line })); [row, lead] = [null, false]; };
-  const pattern = /(\n)|([ \t\r]+)|(;[^\n]*)|([()])|"((?:[^"\\\n]|\\.)*)("?)|((?:[^\s;()"\\]|\\.?)+)/gy;
+  const pattern = /(\n)|([ \t\r]+)|(;[^\n]*)|([()])|"((?:[^"\\\n]|\\.)*)("?)|((?:[^ \t\r\n;()"\\]|\\.?)+)/gy;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const [, newline, space, comment, bracket, quoted, quote, word] = match;
     if (newline) {
@@ -90,7 +94,7 @@ function rdata(type, row, words, absolute, warn) {
     const value = type === 'A' ? isIPv4(word.v) && word.v : shortIPv6(word.v);
     return value || wrong(word, type === 'A' ? 'bad dotted quad' : 'bad IPv6 address');
   };
-  const time = () => { const word = next(); return duration(word.v) ?? wrong(word, 'syntax error'); };
+  const time = () => { const word = next(); return seconds(word.v) ?? wrong(word, 'syntax error'); };
   const strings = () => {
     const all = [next(), ...words.splice(0)];
     return all.map(({ v }) => `"${v}"`).join(' ');
@@ -124,6 +128,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
   const absolute = (word) => (word === '@' ? base : word.endsWith('.') ? word.slice(0, -1) : `${word}${base ? `.${base}` : ''}`).toLowerCase();
   const fail = (why, line) => { error ??= why; if (line) log.push(line); };
   const loader = (line, what) => `dns_master_load: ${path}:${line}: ${what}`;
+  const capped = (time, line) => { if (time <= MAX_TTL) return time; log.push(loader(line, `$TTL ${time} > MAXTTL, setting $TTL to 0`)); return 0; };
   let last = 0; // řádek posledního záznamu, na něj se odkazuje chyba celé skupiny
   const commit = () => {
     for (const one of group.reverse()) {
@@ -146,8 +151,9 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     if (!row.lead && words[0]?.v.startsWith('$')) {
       const [{ v: order }, value] = words;
       if (/^\$ttl$/i.test(order) && value) {
-        ttl = duration(value.v);
+        ttl = seconds(value.v);
         if (ttl === null) { fail('bad ttl'); break; }
+        ttl = capped(ttl, row.line);
       } else if (/^\$origin$/i.test(order) && value) base = absolute(value.v);
       else unable ??= `řádek ${order}`;
       continue;
@@ -163,7 +169,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     let known = false;
     for (; words.length; words.shift()) {
       if (!known && /^in$/i.test(words[0].v)) known = true;
-      else if (own === null && duration(words[0].v) !== null) own = duration(words[0].v);
+      else if (own === null && seconds(words[0].v) !== null) own = capped(seconds(words[0].v), words[0].at);
       else break;
     }
     if (!words.length) {

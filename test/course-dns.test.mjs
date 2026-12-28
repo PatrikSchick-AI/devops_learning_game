@@ -68,6 +68,12 @@ test('chyby v zóně hlásí stejná slova a stejný řádek jako named-checkzon
   ]) assert.equal(parseZone(`${text}${line}\n`, 'krypta.example', 'z').log[0], message);
   assert.deepEqual(parseZone(`${text}x IN CNAME play.krypta.example\n`, 'krypta.example', 'z').log, [], 'chybějící tečku BIND nepozná');
   assert.ok(parseZone(`${text}*.x IN A 203.0.113.9\n`, 'krypta.example', 'z').unable, 'co simulátor neumí, to řekne');
+  // Čas delší než 32 bitů není čas, delší než 31 bitů BIND srazí na nulu. Nezalomitelná mezera nic neodděluje a čtení neukončí.
+  for (const [line, message] of [
+    [`x ${'9'.repeat(310)} A 203.0.113.9`, `z:${last}: unknown RR type '${'9'.repeat(310)}'`], ['x 7102w A 203.0.113.9', `z:${last}: unknown RR type '7102w'`], ['x 4294967295 A 203.0.113.9', `dns_master_load: z:${last}: $TTL 4294967295 > MAXTTL, setting $TTL to 0`],
+    ['\u00a0\nbad A 203.0.113.300', `dns_master_load: z:${last}: unexpected end of line`], ['x IN A\u00a0203.0.113.9', `z:${last}: unknown RR type 'A\u00a0203.0.113.9'`],
+  ]) assert.equal(parseZone(`${text}${line}\n`, 'krypta.example', 'z').log[0], message);
+  assert.equal(parseZone(text.replace('300 )', `${'9'.repeat(310)} )`), 'krypta.example', 'z').error, 'syntax error');
 });
 
 test('každý úkol jde splnit i jinak než podle ukázaného postupu', async () => {
@@ -136,8 +142,8 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   type(first, "sudo sed -i 's/^203.0.113.12 play/203.0.113.11 play/' /etc/hosts");
   assert.equal(met(first)[0], false);
   const second = (await atTask('kdo-odpovida')).box.S;
-  type(second, 'dig +short NS arena.example', 'dig +short @dns.arena.example www.arena.example > arena.txt', 'dig +short www.arena.example >> arena.txt');
-  assert.deepEqual(met(second), [true, false, false]);
+  type(second, 'dig +short NS arena.example', 'dig +short www.arena.example > arena.txt', 'dig +short @dns.arena.example www.arena.example >> arena.txt');
+  assert.deepEqual(met(second), [true, true, false]);
   const asked = (await atTask('kdo-odpovida')).box.S;
   type(asked, 'dig @192.0.2.77 www.arena.example');
   assert.deepEqual(met(asked), [false, true, false], 'kdo je autoritativní, z téhle odpovědi nevíš');
@@ -147,6 +153,8 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   type(planned, `cp ${FILE} nova.zone`, "printf 'chat IN CNAME play\\nzaloha IN A 203.0.113.26\\n@ IN MX 10 zaloha\\n' >> nova.zone");
   assert.deepEqual(met(planned), [true, false, true, false]);
   assert.match(planned.course.advice, /musí mít vyšší číslo než `mail`/);
+  type(planned, "sed -i 's/^@ IN MX 10 zaloha/mimo IN MX 20 zaloha/' nova.zone");
+  assert.deepEqual(met(planned), [true, false, true, false], 'pošta pro jiné jméno není záložní pošta domény');
   // Opravené jméno, o kterém si resolver ještě pamatuje, že neexistuje.
   const monday = (await atTask('kdyz-jmeno-nefunguje')).box.S;
   if (monday.shell.at(-1).host === 'ns1') type(monday, 'exit');
@@ -178,6 +186,41 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   }
 });
 
+test('stará adresa vedle nové není stěhování', async () => {
+  const { S } = (await atTask('stehovani')).box;
+  if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
+  const wiki = (lines, serial) => type(S, `ssh ns1 "sudo sed -i -e '/^wiki/d' -e 's/20270108../${serial}/' ${FILE}; printf '${lines}' | sudo tee -a ${FILE}; ${RELOAD}"`);
+  wiki('wiki 60 IN A 203.0.113.11\\n', 2027010805);
+  type(S, 'sleep 3600');
+  wiki('wiki IN A 203.0.113.12\\nwiki IN A 203.0.113.11\\n', 2027010806);
+  assert.deepEqual(course.view(S).step.goals.map(({ met }) => met), [false, false, false]);
+  assert.match(S.course.advice, /dvě adresy/);
+});
+
+test('odpověď platí, i když si ji hráč uloží do souboru a přečte zvlášť', async () => {
+  for (const lines of [['dig +short @dns.arena.example www.arena.example > arena.txt', 'cat arena.txt'], ['dig @dns.arena.example www.arena.example > cele.txt', 'grep -o 192.0.2.80 cele.txt > arena.txt']]) {
+    const { S } = (await atTask('kdo-odpovida')).box;
+    type(S, 'dig SOA arena.example', ...lines);
+    assert.ok(S.course.finished, lines[0]);
+  }
+});
+
+test('zóna, kterou server po startu nepřečetl, pořád ví, jaký měla serial a kdo má starou odpověď', async () => {
+  const { S } = (await atTask('ttl-a-cache')).box;
+  if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
+  const lost = `sudo chmod 600 ${FILE}; sudo systemctl restart named; sudo chmod 644 ${FILE}`;
+  type(S, `ssh ns1 "${lost}; ${sed(['s/203.0.113.25/203.0.113.26/'])}; ${RELOAD}"`, 'sleep 3600', 'dig +short mail.krypta.example');
+  assert.deepEqual(course.view(S).step.goals.map(({ met }) => met), [false, true, true]);
+  assert.match(S.course.advice, /serial zůstal stejný/);
+  type(S, remote('s/2027010802/2027010803/'));
+  assert.ok(S.course.finished);
+
+  const moving = (await atTask('stehovani')).box.S;
+  if (moving.shell.at(-1).host === 'ns1') type(moving, 'exit');
+  type(moving, `ssh ns1 "${lost}; ${sed(['s/^wiki .*/wiki IN A 203.0.113.12/', 's/2027010804/2027010805/'])}; ${RELOAD}"`);
+  assert.deepEqual(course.view(moving).step.goals.map(({ met }) => met), [true, false, true], 'výpadek starou adresu z cache nevymaže');
+});
+
 test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', async () => {
   // [krok, co hráč uloží, příkaz potom, rada]
   const cases = [
@@ -188,6 +231,9 @@ test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', a
     ['nacteni', (text) => text, 'rndc reload krypta.example', /`sudo`/],
     ['nacteni', (text) => text, 'sudo rndc reload krypa.example', /Takovou doménu ns1 nemá/],
     ['nacteni', (text) => text, 'sudo systemctl stop named', /`sudo systemctl start named`/],
+    ['nacteni', (text) => text, 'sudo systemctl stop named; echo chyba | sudo tee /etc/bind/named.conf.local; sudo systemctl start named', /takhle ji nespustíš, v \/etc\/bind\/named\.conf\.local umí jen .*„Od začátku“/],
+    ['nacteni', (text) => text, `sudo chmod 600 ${FILE}; sudo systemctl restart named`, /BIND nesmí číst/],
+    ['uprava', (text) => text, `sudo chmod 600 ${FILE}; sudo systemctl restart named`, /BIND nesmí číst/],
   ];
   for (const [step, change, line, advice] of cases) {
     const S = await atStep('ttl-a-cache', step);
@@ -232,7 +278,7 @@ test('poškozené uložení lekce o DNS hru neshodí', () => {
         const copy = JSON.parse(course.serialize(S));
         here.slice(0, -1).reduce((at, one) => at[one], copy)[key] = wrong;
         const back = course.restore(JSON.stringify(copy), 1);
-        type(back, 'dig play.krypta.example', 'dig MX krypta.example', 'getent hosts www.krypta.example', `ssh ns1 '${RELOAD}; systemctl status named; journalctl -u named'`, 'ls');
+        type(back, 'dig foto.krypta.example', 'dig forum.krypta.example', 'dig play.krypta.example', 'dig MX krypta.example', 'getent hosts www.krypta.example', `ssh ns1 '${RELOAD}; systemctl status named; journalctl -u named'`, 'ls');
         course.view(back);
         tried += 1;
       }

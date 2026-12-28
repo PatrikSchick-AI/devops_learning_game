@@ -22,6 +22,7 @@ func zkouska() -> void:
 	await _u_dveri()
 	await _zakazka()
 	await _otevre_hned()
+	await _usne_po_zaklepani()
 	await _davka()
 	var chybi := Zvuk.DEJE.keys().filter(func(j: StringName) -> bool: return j not in slyset)
 	over("zazněly všechny zvuky", chybi.is_empty(), chybi)
@@ -102,11 +103,9 @@ func _jidlo_a_kafe() -> void:
 	await ozve_se("a jí", &"jidlo", od)
 	await az(v_byte)
 	for id: StringName in [&"varit", &"kafe"]:
-		ovladani.jdi_k(&"sporak")
-		await az(func() -> bool: return ovladani.kde == &"sporak")
-		await cekej(20)
+		await dojdi(&"sporak")
 		od = cas
-		await _vyber(&"sporak", id)
+		await vyber(&"sporak", id)
 		await ozve_se("u sporáku", &"vareni" if id == &"varit" else &"kafe", od)
 		await az(v_byte)
 
@@ -126,11 +125,6 @@ func _nabytek_a_svetlo() -> void:
 	await ozve_se("cvakne lampička", &"lampicka", cas - 0.05)
 
 
-## Vybere v nabídce místa činnost klávesou s jejím číslem.
-func _vyber(misto: StringName, id: StringName) -> void:
-	await klavesa((KEY_1 + hra.mozne_akce(misto).map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
-
-
 func _k_pocitaci() -> void:
 	ovladani.jdi_k(&"pocitac")
 	await az(func() -> bool: return ovladani._stav == Ovladani.Stav.SEDA)
@@ -148,7 +142,7 @@ func _zakazka() -> void:
 		hra.energie = 80.0
 		var hotovo: int = hra.zakazka.hotovo
 		var od := cas
-		await _vyber(&"pocitac", &"prace")
+		await vyber(&"pocitac", &"prace")
 		await az(v_byte)
 		var potom := cas
 		await ozve_se("krok zakázky je hotový", &"krok_splnen", potom - 0.05, 1.5)
@@ -182,11 +176,7 @@ func _terminal() -> void:
 	over("mise je dohraná", await dohraj_misi(), most.stav.mise.faze)
 	await ozve_se("splněný krok", &"krok_splnen", od, 4.0)
 	await ozve_se("splněná mise", &"mise_splnena", od, 6.0)
-	for i in 4:
-		if not pocitac.je_otevreny: break
-		await klavesa(KEY_ESCAPE)
-		await cekej(10)
-	await az(v_byte)
+	await od_pocitace()
 	await cekej(90)
 
 
@@ -227,10 +217,8 @@ func _noc() -> void:
 ## Karel přijde zítra a dovolá se. Pravidla dostanou jen čas, zbytek je hra.
 func _u_dveri() -> void:
 	hra.penize += 1000
-	ovladani.jdi_k(&"lednice")
-	await az(func() -> bool: return ovladani.kde == &"lednice")
-	await cekej(10)
-	await _vyber(&"lednice", &"nakup")
+	await dojdi(&"lednice")
+	await vyber(&"lednice", &"nakup")
 	await az(v_byte)
 	await create_timer(1.0).timeout
 	var od := cas
@@ -261,9 +249,7 @@ func _u_dveri() -> void:
 
 ## Kdo otevře hned po zaklepání, tomu už Karel nezvoní.
 func _otevre_hned() -> void:
-	ovladani.jdi_k(&"dvere")
-	await az(func() -> bool: return ovladani.kde == &"dvere")
-	await cekej(15)
+	await dojdi(&"dvere")
 	var od := cas
 	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 0.1, "kdyz": ""}]
 	hra.tik(1.0)
@@ -277,6 +263,26 @@ func _otevre_hned() -> void:
 	await klavesa(KEY_3)
 	await odklepej(po_rozhovoru)
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
+
+
+## Kdo si po zaklepání lehne, toho už Karel nebudí. A kdo v noci přišel i odešel, ten po ránu neklepe.
+func _usne_po_zaklepani() -> void:
+	hra.cas = floorf(hra.cas / Hra.DEN) * Hra.DEN + 22.0 * 60.0
+	await dojdi(&"postel")
+	var od := cas
+	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 0.1, "kdyz": ""}, {"co": "karel_podruhe", "cas": hra.cas + 300.0, "kdyz": ""}]
+	hra.tik(1.0)
+	await ozve_se("Karel zaklepe pozdě večer", &"klepani", od)
+	await vyber(&"postel", &"spat")
+	over("hráč usne dřív, než by zazvonil", rezie.rezim == R.NOC and cas - od < Zvuk.KAREL_CEKA, cas - od)
+	await create_timer(2.5).timeout
+	over("a spí v klidu", kolikrat(&"zvonek", od) == 0 and hra.kde_je_karel() == &"pryc", zaznelo.slice(-4))
+	var vstal := await az(func() -> bool:
+		if Engine.get_process_frames() % 30 == 0 and (hud.get("_budik").zvoni or hud.get("_report").otevreno): klavesa(KEY_E)
+		return v_byte(), 90.0)
+	over("ráno se probudí", vstal and hra.plan.all(func(p: Dictionary) -> bool: return p.co != "karel_podruhe"), hra.plan)
+	await create_timer(2.5).timeout
+	over("kdo v noci odešel, po ránu neklepe", kolikrat(&"klepani", od) == 1 and kolikrat(&"zvonek", od) == 0, zaznelo.slice(-6))
 
 
 ## Po činnosti přijde i deset oznámení naráz. Každý druh zazní jednou a znělky nezačnou všechny ve stejnou chvíli.

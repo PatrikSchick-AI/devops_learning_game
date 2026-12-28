@@ -71,6 +71,28 @@ func klik_svet(bod: Vector3) -> void:
 	await klik(root.get_final_transform() * (h.get("kamera") as Camera3D).unproject_position(bod))
 
 
+## Dojde k místu a počká, až se tam otevře nabídka.
+func dojdi(misto: StringName) -> bool:
+	ovladani.jdi_k(misto)
+	var dosel := await az(func() -> bool: return ovladani.kde == misto)
+	await cekej(20)
+	return dosel
+
+
+## Vybere v nabídce místa činnost klávesou s jejím číslem.
+func vyber(misto: StringName, id: StringName) -> void:
+	await klavesa((KEY_1 + hra.mozne_akce(misto).map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
+
+
+## Od terminálu zpátky do bytu, Escapem jako hráč. Vrátí, jestli tam postava je.
+func od_pocitace() -> bool:
+	for i in 4:
+		if not pocitac.je_otevreny: break
+		await klavesa(KEY_ESCAPE)
+		await cekej(10)
+	return await az(v_byte)
+
+
 ## Odklikává věty rozhovoru, než podmínka začne platit.
 func odklepej(hotovo: Callable) -> bool:
 	return await az(func() -> bool:

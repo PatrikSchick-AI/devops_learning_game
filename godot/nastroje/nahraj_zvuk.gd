@@ -57,11 +57,8 @@ func _vecer() -> void:
 
 
 func _jdi_a_delej(misto: StringName, id: StringName) -> void:
-	ovladani.jdi_k(misto)
-	over("dojde k místu %s" % misto, await az(func() -> bool: return ovladani.kde == misto))
-	await cekej(20)
-	if hud.get("_nabidka").otevreno:
-		await klavesa((KEY_1 + hra.mozne_akce(misto).map(func(a: Dictionary) -> StringName: return a.id).find(id)) as Key)
+	over("dojde k místu %s" % misto, await dojdi(misto))
+	if hud.get("_nabidka").otevreno: await vyber(misto, id)
 	await cekej(5)
 	over("činnost %s doběhne" % id, await az(v_byte))
 	await create_timer(1.5).timeout
@@ -80,11 +77,7 @@ func _pocitac() -> void:
 		await create_timer(1.2).timeout
 	over("mise je dohraná", await dohraj_misi(), most.stav.mise.faze)
 	await create_timer(4.0).timeout
-	for i in 4:
-		if not pocitac.je_otevreny: break
-		await klavesa(KEY_ESCAPE)
-		await cekej(10)
-	over("zpátky v bytě", await az(v_byte))
+	over("zpátky v bytě", await od_pocitace())
 	await create_timer(3.0).timeout
 
 

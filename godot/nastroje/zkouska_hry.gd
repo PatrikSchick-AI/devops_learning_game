@@ -83,11 +83,7 @@ func _pocitac() -> void:
 	await cekej(30)
 	await snimek("08-mise-hotova")
 	over("mise se propíše do života", hra.mise.size() == 1 and hra.cas > cas + 30.0, [hra.mise, hra.cas - cas])
-	for i in 4:
-		if not pocitac.je_otevreny: break
-		await klavesa(KEY_ESCAPE)
-		await cekej(10)
-	over("Esc vrátí postavu do bytu", await az(v_byte) and hud.visible)
+	over("Esc vrátí postavu do bytu", await od_pocitace() and hud.visible)
 	await cekej(90)  # kamera se vrací od monitoru, do té doby by klik mířil jinam
 
 

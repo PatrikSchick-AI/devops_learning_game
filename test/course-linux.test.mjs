@@ -176,6 +176,47 @@ test('bit na složce /tmp, dotaz před smazáním cizího souboru a volby, kter�
   assert.equal(vps(S).fs['/home/deploy/b'], undefined);
 });
 
+test('jména, vzory, časy a návratové kódy se berou přesně', () => {
+  const { S } = start('procesy');
+  type(S, 'sudo useradd janak', 'sudo useradd jan.k', 'sudo usermod -s /bin/bash jan.k');
+  says(S, 'tail -n 2 /etc/passwd', 'janak:x:1001:1001::/home/janak:/bin/sh\njan.k:x:1002:1002::/home/jan.k:/bin/bash\n');
+  says(S, 'sudo usermod -s /bin/neni jan.k', "usermod: Warning: missing or non-executable shell '/bin/neni'\n");
+  says(S, 'sudo useradd -g "" eva', "useradd: group '' does not exist\n");
+  says(S, 'groups deploy nikdo nobody', 'deploy : deploy adm sudo\ngroups: ‘nikdo’: no such user\nnobody : nogroup\n');
+  says(S, 'pgrep -a "^nahledy$"', '2214 /srv/krypta/nahledy\n');
+  says(S, 'pgrep "nah.*y|cron"', '772\n2214\n');
+  says(S, 'pgrep "^ahledy"; echo $?', '1\n');
+  assert.doesNotMatch(type(S, 'sudo kill 1 && echo OK', 'sudo pkill cron && echo OK'), /OK/);
+  // Program po sobě uklidí jen svůj zámek, ne složku, která se na jeho místo dostala.
+  type(S, 'cd /srv/krypta', 'rm nahledy.lock', 'mkdir nahledy.lock', 'touch nahledy.lock/x', 'kill 2214');
+  says(S, 'ls nahledy.lock', 'x\n');
+  // Dlouhá volba jiného příkazu není zkratka pro něco, co ten příkaz znamená jinak.
+  for (const line of ['sudo useradd --recursive eva', 'cp --parents kopirka /tmp', 'cp --append kopirka /tmp']) assert.match(type(S, line), /^simulátor: \w+ neumí volbu --/, line);
+  type(S, 'chmod --recursive 700 mapy');
+  assert.equal(vps(S).fs['/srv/krypta/mapy/archiv'].m, 0o700);
+  // Čas patří zápisu, ne prvnímu výpisu po něm. Smazaný soubor mění i čas své složky.
+  const { S: later } = start('soubory');
+  type(later, 'mkdir d', 'echo A > d/a', 'sleep 120', 'echo B > d/a; sleep 120', 'sleep 120');
+  assert.match(type(later, 'ls -l d'), / 20:02 a\n$/);
+  assert.match(type(later, 'ls -ld d'), / 20:00 d\n$/);
+  type(later, 'rm d/a');
+  assert.match(type(later, 'ls -ld d'), / 20:07 d\n$/);
+});
+
+test('soubor služby: co systemd bere, co odmítne a co simulátor přizná, že neumí', () => {
+  const { S } = start('sluzby');
+  says(S, 'systemctl is-enabled ssh; systemctl is-enabled cron ssh && echo ano; systemctl is-enabled neni; echo $?', 'disabled\nenabled\ndisabled\nano\nnot-found\n4\n');
+  assert.match(type(S, 'systemctl status ssh'), /ssh\.service; disabled;/);
+  const unit = (rows) => { save(S, '/etc/systemd/system/z.service', `[Service]\nUser=deploy\nWorkingDirectory=/srv/krypta\n${rows}\n`); return type(S, 'sudo systemctl daemon-reload', 'sudo systemctl restart z'); };
+  assert.match(unit('ExecStart=-'), /has a bad unit file setting/);
+  assert.match(unit('ExecStart=krypta/krypta-server'), /has a bad unit file setting/);
+  assert.equal(unit('ExecStart=-/srv/krypta/krypta-server'), '');
+  assert.match(unit('ExecStart=/srv/krypta/krypta-server\nRestart=on-failure\nRestartSec=60'), /řádku „RestartSec=60“/);
+  assert.match(unit('ExecStart=/srv/krypta/krypta-server\nRestart=ano'), /řádku „Restart=ano“/);
+  says(S, 'journalctl -u z -n 0', '-- No entries --\n');
+  assert.equal(type(S, 'journalctl -u z -n 2').trim().split('\n').length, 2);
+});
+
 test('co simulátor neumí, to řekne a nic nezmění', () => {
   const { S } = start('prava');
   const world = () => JSON.stringify([vps(S).fs, vps(S).procs, vps(S).units]);
@@ -241,6 +282,8 @@ test('zkratka, po které by svět v pořádku nebyl, se nepočítá a kurz řekn
     // Hledaný soubor musí na té cestě opravdu ležet.
     ['kde-jsem', ['cd /srv/krypta/mapy/archiv/2026', 'rm drak.map'], 0, /`drak\.map` už pod .* není/],
     ['cteni', ['find /srv -name duchove.ini > ~/kde.txt', 'rm -r /srv/krypta/mapy/archiv/2025'], 1, /`duchove\.ini` už pod .* není/],
+    ['uzivatele', ["echo 'grafici:x:1010:petr,jana' | sudo tee -a /etc/group"], 1, null],
+    ['uzivatele', ['sudo rm /etc/passwd', 'mkdir /srv/krypta/grafika', 'chmod 700 /srv/krypta/grafika'], 2, /„Začít úkol znovu“/],
     ['procesy', ['sudo rm -r /srv/turnaj', 'pkill pocitadlo'], 1, /už na serveru není/],
   ];
   for (const [id, lines, goal, advice] of cases) {
@@ -284,6 +327,20 @@ test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor o
   const moved = await task('cteni');
   moved.go('mv /srv/krypta/mapy/archiv/2025 /srv/krypta/stare', 'find /srv -name duchove.ini > ~/kde.txt');
   assert.deepEqual(goals(moved.S), [false, true]);
+  // Dvě kopie, dvě cesty: patří tam jedna a rada řekne, jak ji vybrat.
+  const twice = await task('cteni');
+  twice.go('cp /srv/krypta/mapy/archiv/2025/duchove.ini /srv/krypta/', 'find /srv -name duchove.ini > ~/kde.txt');
+  assert.equal(goals(twice.S)[1], false);
+  assert.match(twice.S.course.advice, /je teď na serveru víckrát.*`\| head -n 1`/);
+  twice.go('find /srv -name duchove.ini | head -n 1 > ~/kde.txt');
+  assert.equal(goals(twice.S)[1], true);
+  // K přidávání souborů stačí w a x, a co si hráč nazve .lock sám, to zámek není.
+  const drop = await task('uzivatele');
+  drop.go('sudo groupadd grafici', 'sudo useradd -m -s /bin/bash -G grafici petr', 'sudo usermod -aG grafici jana', 'mkdir /srv/krypta/grafika', 'sudo chgrp grafici /srv/krypta/grafika', 'chmod 730 /srv/krypta/grafika');
+  assert.ok(drop.S.course.finished, drop.S.course.advice);
+  const mine = await task('procesy');
+  mine.go('mkdir /srv/krypta/stare.lock', 'pkill preklad-map', 'pkill pocitadlo', 'pkill -KILL odesilac', 'rm /srv/krypta/odesilac.lock');
+  assert.ok(mine.S.course.finished, mine.S.course.advice);
   const near = await task('kde-jsem');
   near.go('okno 1', 'mv /srv/krypta/mapy/archiv/2026/drak.map /srv/krypta/mapy', 'cd /srv/krypta/mapy');
   assert.equal(goals(near.S)[0], true);
@@ -293,6 +350,15 @@ test('služba, která naběhne jen teď, za hotovou neplatí', async () => {
   const { S, go } = await task('sluzby');
   go('sudo useradd -r turnaj', 'sudo chown turnaj /srv/turnaj/config.ini', 'sudo chmod 600 /srv/turnaj/config.ini', 'pkill turnaj-server');
   const path = '/etc/systemd/system/turnaj.service';
+  // Jiný program ani stejný program s cizím nastavením turnaj není, i kdyby běžel na správném portu.
+  type(S, 'mkdir /tmp/jinde', 'echo port=9000 > /tmp/jinde/config.ini');
+  for (const [folder, exec, advice] of [['/tmp/jinde', '/srv/krypta/krypta-server', /turnajový server je ale `\/srv\/turnaj\/turnaj-server`/], ['/tmp/jinde', '/srv/turnaj/turnaj-server', /Do `WorkingDirectory=` patří `\/srv\/turnaj`/]]) {
+    save(S, path, `[Service]\nUser=turnaj\nWorkingDirectory=${folder}\nExecStart=${exec}\n[Install]\nWantedBy=multi-user.target\n`);
+    go('sudo systemctl daemon-reload', 'sudo systemctl enable turnaj', 'sudo systemctl restart turnaj');
+    assert.deepEqual(goals(S), [false, true, true, true]);
+    assert.match(S.course.advice, advice);
+  }
+  go('sudo systemctl disable --now turnaj');
   const unit = (target) => `[Service]\nUser=turnaj\nWorkingDirectory=/srv/turnaj\nExecStart=/srv/turnaj/turnaj-server\n[Install]\nWantedBy=${target}\n`;
   save(S, path, unit('multiuser.target'));
   go('sudo systemctl enable --now turnaj');
@@ -313,31 +379,67 @@ test('po opravě příčiny kurz řekne, že službu je potřeba pustit znovu', 
   assert.equal(course.stepOf(S).id, 'sam');
 });
 
-test('rada vede ven i z rozbitého světa', async () => {
-  // [lekce, čím to hráč rozbil, co rada řekne, co z ní udělá]
+/** Příkazy, které hráči nabízí rada na obrazovce. */
+const offered = (S) => [...(S.course.advice ?? '').matchAll(/`((?:sudo |mv |cp |mkdir |chmod |rm |ssh )[^`]+)`/g)].map(([, line]) => line);
+
+test('rada vede ven i z rozbitého světa, jde rovnou vložit a hráči nic nesmaže', async () => {
+  // [lekce, čím to hráč rozbil, co rada řekne, co musí hráč dodělat sám]. Slovo „poklad“ je obsah, o který nesmí přijít.
   const cases = [
-    ['cteni', ['sudo touch ~/chyby.txt'], /patří účtu `root`/, ['sudo chown deploy ~/chyby.txt']],
-    ['cteni', ['mkdir ~/chyby.txt'], /je složka, výsledek patří do souboru/, ['mv ~/chyby.txt ~/chyby.txt-slozka']],
-    ['cteni', ['chmod 600 /srv/krypta/logs'], /`sudo chmod \+rx \/srv\/krypta\/logs`/, ['sudo chmod +rx /srv/krypta/logs']],
-    ['cteni', ['chmod 000 /srv/krypta/logs/server.log.1'], /teď nepřečteš/, ['sudo chmod +r /srv/krypta/logs/server.log.1']],
-    ['soubory', ['mv ~/stahovani/drak.map ~/mapy'], /je soubor, ne složka/, ['mv ~/mapy ~/stahovani/drak.map', 'mkdir ~/mapy']],
-    ['soubory', ['cp -r ~/stahovani ~/zaloha; rm -r ~/stahovani'], /v záloze zůstaly/, ['mkdir -p ~/mapy', 'cp ~/zaloha/*.map ~/mapy/']],
-    ['uzivatele', ['sudo touch /home/petr', 'sudo useradd -m -s /bin/bash petr'], /je soubor, domov musí být složka/, ['sudo rm /home/petr', 'sudo mkdir /home/petr', 'sudo chown petr:petr /home/petr']],
-    ['procesy', ['echo x | sudo tee /srv/krypta/x.lock'], /`rm -f \/srv\/krypta\/x\.lock`/, ['rm -f /srv/krypta/x.lock']],
-    ['sluzby', ['sudo groupadd turnaj', 'sudo useradd -r turnaj', 'exit'], /`ssh vps-01`/, ['ssh vps-01', 'sudo useradd -r -g turnaj turnaj']],
+    ['cteni', ['sudo touch ~/chyby.txt'], /patří účtu `root`/],
+    ['cteni', ['mkdir ~/chyby.txt', 'echo poklad > ~/chyby.txt/a', 'touch ~/chyby.txt_stary'], /je složka, výsledek patří do souboru/],
+    ['cteni', ['chmod 600 /srv/krypta/logs'], /`sudo chmod \+rx \/srv\/krypta\/logs`/],
+    ['cteni', ['chmod 000 /srv/krypta/logs/server.log.1'], /teď nepřečteš/],
+    ['cteni', ['mv /srv/krypta/mapy/archiv "/srv/krypta/moje mapy"', 'chmod 000 "/srv/krypta/moje mapy"'], /`sudo chmod \+rx '\/srv\/krypta\/moje mapy'`/],
+    ['soubory', ['mv ~/stahovani/drak.map ~/mapy'], /je soubor, ne složka/],
+    ['soubory', ['echo poklad > ~/mapy'], /je soubor, ne složka/],
+    ['soubory', ['echo poklad > ~/zaloha_stary; echo omyl > ~/zaloha'], /je to soubor, ne složka/],
+    ['soubory', ['cp -r ~/stahovani ~/zaloha; rm -r ~/stahovani'], /v záloze zůstaly/],
+    ['soubory', ['mkdir -p "zaloha/moje kopie"; cp -r stahovani "zaloha/moje kopie/"; rm -r stahovani'], /`cp '.*moje kopie\/stahovani'\/\*\.map/],
+    ['soubory', ['chmod 000 ~/stahovani'], /ti chybí práva.*`chmod u\+rwx/],
+    ['soubory', ['sudo chown www-data ~/stahovani'], /`sudo chown deploy \/home\/deploy\/stahovani` a `chmod u\+rwx/],
+    ['soubory', ['chmod 000 ~/stahovani/*.map; mv ~/stahovani ~/zaloha'], /nesmíš číst/],
+    ['prava', ['chmod 755 /srv/turnaj; chmod 700 /srv/turnaj/losovani.sh /srv/turnaj/rozhodci; chmod 244 /srv/turnaj/tabulka.txt'], /nepřečteš ani ty/],
+    ['uzivatele', ['echo poklad | sudo tee /home/petr', 'sudo useradd -m -s /bin/bash petr'], /je soubor, domov musí být složka/],
+    ['uzivatele', ['echo poklad > /srv/krypta/grafika'], /je soubor, má to být složka/],
+    ['procesy', ['pkill -KILL odesilac; sudo chown root /srv/krypta/odesilac.lock'], /`rm -f \/srv\/krypta\/odesilac\.lock`/],
+    ['procesy', ['chmod 000 /srv/krypta/*.lock', 'pkill -KILL odesilac'], /`rm -f \/srv\/krypta\/odesilac\.lock`/],
+    ['soubory', ['cp -r ~/stahovani ~/zaloha; mkdir mapy; mv stahovani/labyrint.map mapy; rm -r stahovani; echo poklad | sudo tee mapy/drak.map'], /není ta mapa, která byla ve `stahovani`/],
+    ['uzivatele', ['sudo chown root /srv/krypta'], /nesmíš psát, takže v ní složku nezaložíš/],
+    ['procesy', ['rm /srv/krypta/odesilac.lock; mkdir /srv/krypta/odesilac.lock; echo poklad > /srv/krypta/odesilac.lock/a; pkill -KILL odesilac'], /Na místě zámku je teď složka/],
+    ['sluzby', ['sudo mkdir /etc/systemd/system/turnaj.service; echo poklad | sudo tee /etc/systemd/system/turnaj.service/a'], /je složka, má to být soubor/],
+    ['sluzby', ['sudo groupadd turnaj', 'sudo useradd -r turnaj', 'exit'], /`ssh vps-01`/, ['sudo useradd -r -g turnaj turnaj']],
   ];
-  for (const [id, wrong, advice, fix] of cases) {
+  for (const [id, wrong, advice, rest = []] of cases) {
     const { box, S, go } = await task(id);
+    const label = `${id}: ${wrong.join('; ')}`;
     go(...wrong);
-    assert.match(S.course.advice ?? '', advice, `${id}: ${wrong.join('; ')}`);
-    go(...fix);
+    assert.match(S.course.advice ?? '', advice, label);
+    for (let n = 0; n < 3 && offered(S).length; n += 1) go(...offered(S));
+    go(...rest);
     screenOf(box);
     for (const [line, text] of course.stepOf(S)?.help ?? []) {
       if (line.startsWith('sudo nano')) save(S, line.slice(10), text.slice(text.indexOf('\n') + 1));
       else go(line);
     }
-    assert.ok(S.course.finished, `${id}: ${wrong.join('; ')} -> ${S.course.advice}`);
+    assert.ok(S.course.finished, `${label} -> ${S.course.advice}`);
+    if (label.includes('poklad')) assert.ok(Object.values(vps(S).fs).some(({ c }) => c === 'poklad\n'), `${label}: rada smazala hráčův soubor`);
   }
+  // Program, který účet služby nesmí spustit, a složka, do které se krok nedostane.
+  const shut = await task('sluzby');
+  shut.go('chmod 700 /srv/turnaj/turnaj-server', 'sudo useradd -r turnaj', 'sudo chown turnaj /srv/turnaj/config.ini', 'sudo chmod 600 /srv/turnaj/config.ini', 'pkill turnaj-server');
+  save(shut.S, '/etc/systemd/system/turnaj.service', '[Service]\nUser=turnaj\nWorkingDirectory=/srv/turnaj\nExecStart=/srv/turnaj/turnaj-server\n[Install]\nWantedBy=multi-user.target\n');
+  shut.go('sudo systemctl enable --now turnaj');
+  assert.match(shut.S.course.advice, /nesmí spustit/);
+  shut.go(...offered(shut.S), 'sudo systemctl restart turnaj');
+  assert.ok(shut.S.course.finished, shut.S.course.advice);
+  const closed = at('kde-jsem', 'nahoru');
+  type(closed.S, 'cd', 'chmod 600 /srv/krypta/logs', 'cd ../mapy');
+  assert.match(closed.S.course.advice, /`sudo chmod \+rx \/srv\/krypta\/logs`/);
+  // Co překáželo už před úkolem, to úkol odloží vedle, takže výsledky mají kam přijít.
+  const early = at('procesy', 'cizi');
+  type(early.S, 'sudo mkdir -p /srv/turnaj/vysledky.txt', 'echo poklad | sudo tee /srv/turnaj/vysledky.txt/a', 'kill 772', 'pkill pocitadlo', 'pkill preklad-map', 'pkill -KILL odesilac', 'rm /srv/krypta/odesilac.lock');
+  assert.ok(early.S.course.finished, early.S.course.advice);
+  assert.equal(vps(early.S).fs['/srv/turnaj/vysledky.txt.zaloha/a'].c, 'poklad\n');
   // Bez práva na sudo nebo bez klíče už cesta zpátky není, zbývá tlačítko, a to takové, které pomůže.
   for (const line of ['echo x | sudo tee /etc/group', 'echo x | sudo tee /etc/passwd']) {
     const { S, go } = await task('uzivatele');
@@ -393,6 +495,7 @@ test('poškozené uložení lekce o Linuxu hru neshodí', () => {
   for (const hurt of [
     (host) => { host.procs[0].started = 'včera'; }, (host) => { host.procs[0].svc = 'neni.service'; }, (host) => { host.units['krypta.service'].def = null; }, (host) => { delete host.units['krypta.service'].since; },
     (host) => { host.units['krypta.service'].main = 5; }, (host) => { host.fs['/etc/passwd'].at = 'dnes'; }, (host) => { host.fs['/etc/group'].g = 7; }, (host) => { host.booted = 'ano'; }, (host) => { host.procs[0].cmd = null; },
+    ...[1e15, -1, 1.5].flatMap((when) => [(host) => { host.units['krypta.service'].since = when; }, (host) => { host.procs[0].started = when; }, (host) => { host.fs['/etc/passwd'].at = when; }, (host) => { host.booted = when; }, (host) => { host.journal[0].t = when; }]),
   ]) {
     const broken = JSON.parse(saved);
     hurt(broken.hosts['vps-01']);

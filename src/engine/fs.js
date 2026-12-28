@@ -235,7 +235,7 @@ export function write(fs, path, content, user, { append = false, mode = 0o666 & 
   if (!append && node.c !== content) delete node.bin; // z přepsaného programu je obyčejný text
   node.mine = true;
   node.c = append ? node.c + content : content;
-  if (node.at) node.at = null; // čas změny zná jen kurz Linux a doplní ho při nejbližším výpisu
+  changed(node);
   // Soubor s předstíranou velikostí (log): přepsání ho vyprázdní, přidání řádku na ní nic nezmění.
   if (!append && node.size !== undefined) node.size = content.length;
   return node;
@@ -260,6 +260,9 @@ export function mkdirs(fs, path, user) {
   return full;
 }
 
+/** Čas změny zná jen kurz Linux. Kdo soubor nebo složku změní, ten ho smaže a téma doplní nový. */
+const changed = (node) => { if (node.at) node.at = null; };
+
 /** Ve složce jako /tmp smí každý zakládat, ale mazat a přesouvat jen svoje. */
 function sticky(fs, path, user) {
   const up = fs[parent(path)];
@@ -276,6 +279,7 @@ export function remove(fs, path, user) {
   const locked = keys.some((key) => fs[key].t === 'd' && !(can(fs[key], user, 2, fs) && can(fs[key], user, 1, fs)) && children(fs, key).length);
   if (locked) throw new FsError('Permission denied');
   for (const key of keys) delete fs[key];
+  changed(fs[parent(path)]);
 }
 
 /** Přenese vlastníka i skupinu. */
@@ -342,6 +346,7 @@ export function move(fs, from, to, user) {
     fs[to + key.slice(from.length)] = fs[key];
     delete fs[key];
   }
+  for (const path of [from, to]) changed(fs[parent(path)]);
 }
 
 export function modeText(node) {

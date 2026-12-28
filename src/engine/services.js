@@ -204,6 +204,8 @@ const BOOT_TARGETS = ['multi-user.target', 'default.target', 'graphical.target',
 /** Postup uložený starší verzí hry si cíle nepamatuje, tam zapnutá služba startovala vždycky. */
 export const boots = ({ targets }) => !targets || targets.some((name) => BOOT_TARGETS.includes(name));
 
+/** Znaky před cestou v ExecStart=, třeba `-` pro „chyba nevadí“. K příkazu nepatří. */
+const PREFIX = /^[-@:+!]+/;
 export function parseUnit(text) {
   const def = { exec: '', user: 'root', cwd: '/', restart: 'no', wanted: [], description: '', problem: null };
   let section = '';
@@ -239,9 +241,10 @@ export function parseUnit(text) {
   else def.problem = `WorkingDirectory= path is not absolute: ${folder}`;
   if (starts > 1) def.problem = 'Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.';
   if (!['simple', 'exec', 'idle'].includes(type)) def.problem = `simulátor umí jen služby Type=simple, ${type || 'prázdný typ'} ne`;
-  if (!def.exec) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
-  else if (/^[-@:+!]*["']?[^/\s"']+\//.test(def.exec)) { // samotné jméno systemd hledá mezi nainstalovanými programy
-    def.problem = `Neither a valid executable name nor an absolute path: ${def.exec.split(/\s+/)[0]}`;
+  const command = def.exec.replace(PREFIX, '');
+  if (/^(\s|$|""|'')/.test(command)) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
+  else if (/^["']?[^/\s"']+\//.test(command)) { // samotné jméno systemd hledá mezi nainstalovanými programy
+    def.problem = `Neither a valid executable name nor an absolute path: ${command.split(/\s+/)[0]}`;
   }
   return def;
 }
@@ -294,7 +297,7 @@ function launch(S, host, name, budget) {
   };
   journal(S, host, name, `Started ${name}${def.description ? ` - ${def.description}` : ''}.`);
   if (def.user !== 'root' && def.user !== host.user && !userOf(host.fs, def.user)) return lost(217, 'USER');
-  const words = [...def.exec.replace(/^[-@:+!]+/, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
+  const words = [...def.exec.replace(PREFIX, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
   words[0] = vfs.resolve('/usr/bin', words[0]);
   const ctx = makeContext(S, {
     host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', stdin: '', budget, muted: true,

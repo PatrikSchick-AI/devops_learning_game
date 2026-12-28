@@ -61,6 +61,9 @@ test('systemd: start mlčí i po pádu, status řekne proč', () => {
 
 test('systemd: relativní cesta v ExecStart je chyba a Restart rozhoduje o pádu', () => {
   assert.match(parseUnit('[Service]\nExecStart=./start.sh').problem, /absolute path/);
+  assert.match(parseUnit('[Service]\nExecStart=-./start.sh').problem, /absolute path/);
+  assert.match(parseUnit('[Service]\nExecStart=-').problem, /no ExecStart=/);
+  for (const sign of ['', '-', '@', '+', '!!']) assert.equal(parseUnit(`[Service]\nExecStart=${sign}/srv/start.sh`).problem, null, sign);
   const S = startOf('m3');
   assert.ok(survives(S, 'crash', 'vps-01'));
   run(S, "ssh vps-01 'sudo sed -i s/on-failure/no/ /etc/systemd/system/krypta.service && sudo systemctl daemon-reload'");

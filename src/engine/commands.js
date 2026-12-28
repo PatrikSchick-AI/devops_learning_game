@@ -77,12 +77,19 @@ function split(args, valued = '', long = {}) {
   return { flags, values, words, twice };
 }
 
+/** Dlouhé volby podle příkazu. Stejné slovo jinde znamená něco jiného nebo nic: `cp --parents` není `cp -p`. */
+const [DEEP, FORCE, LOUD] = [{ '--recursive': 'r' }, { '--force': 'f' }, { '--verbose': 'v' }];
+const LONG = {
+  rm: { ...DEEP, ...FORCE, ...LOUD }, cp: { ...DEEP, ...FORCE, ...LOUD }, mv: { ...FORCE, ...LOUD }, mkdir: { '--parents': 'p', ...LOUD }, rmdir: LOUD, tee: { '--append': 'a' }, usermod: { '--append': 'a' },
+  ...Object.fromEntries(['chmod', 'chown', 'chgrp'].map((name) => [name, { '--recursive': 'R', ...LOUD }])),
+};
+
 /**
  * Totéž pro příkazy, které něco mění. Volbu, kterou simulátor neumí, musí odmítnout:
  * potichu přeskočené `cp -n` nebo `rm -i` by udělalo přesně to, čemu měla volba zabránit.
  */
 export function strict(ctx, name, args, known, valued = '') {
-  return understood(ctx, name, args, known, valued, { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' }, ', nic se nezměnilo');
+  return understood(ctx, name, args, known, valued, LONG[name], ', nic se nezměnilo');
 }
 
 /** Totéž pro příkazy, které jen čtou. Bez volby, kterou simulátor neumí, by ukázaly něco jiného, než o co si hráč řekl. */
@@ -234,26 +241,23 @@ function removeFiles(ctx, args) {
   }, (word) => `cannot remove '${word}'`);
 }
 
-/** Jeden soubor pro cp nebo mv. Chybu hlásí slovy, jakými ji hlásí coreutils. */
-function transfer(ctx, name, word, target, work) {
+/** `složka/.` je její obsah, ne ona sama. */
+const CONTENTS = /(?:^|\/)\.\.?\/*$/;
+/** Kam cp nebo mv položku dá: do existující složky pod jejím jménem, jinak rovnou na cíl. */
+const landing = (ctx, word, target) => (look(ctx, target).node?.t === 'd' && !CONTENTS.test(word) ? `${target.replace(/\/+$/, '')}/${vfs.base(ctx.path(word))}` : target);
+
+/** Proč cp nebo mv položku nepřenesly, slovy coreutils. */
+function transferError(ctx, name, word, to, message) {
   const { node, problem } = look(ctx, word);
-  const to = look(ctx, target).node?.t === 'd' ? `${target.replace(/\/+$/, '')}/${vfs.base(ctx.path(word))}` : target;
-  try {
-    work();
-    return 0;
-  } catch (error) {
-    if (!(error instanceof vfs.FsError)) throw error;
-    const { message } = error;
-    const sealed = name === 'cp' && node?.t === 'f' && !vfs.can(node, ctx.user, 4, ctx.fs);
-    ctx.err(`${name}: ${problem ? `cannot stat '${word}': ${problem}`
-      : message === 'are the same file' ? `'${word}' and '${to}' ${message}`
-        : message.startsWith('-r not specified') ? `${message} '${word}'`
-          : message.startsWith('will not overwrite') ? `${message} with '${word}'`
-            : message.startsWith('cannot overwrite') ? `cannot overwrite non-directory '${to}' with directory '${word}'`
-              : message.endsWith('into itself') ? (name === 'mv' ? `cannot move '${word}' to a subdirectory of itself, '${to}'` : `cannot copy a directory, '${word}', into itself, '${to}'`)
-                : name === 'mv' ? `cannot move '${word}' to '${to}': ${message}` : sealed ? `cannot open '${word}' for reading: ${message}` : `cannot create ${node.t === 'd' ? 'directory' : 'regular file'} '${to}': ${message}`}\n`);
-    return 1;
-  }
+  if (problem) return `cannot stat '${word}': ${problem}`;
+  if (message === 'are the same file') return `'${word}' and '${to}' ${message}`;
+  if (message.startsWith('-r not specified')) return `${message} '${word}'`;
+  if (message.startsWith('will not overwrite')) return `${message} with '${word}'`;
+  if (message.startsWith('cannot overwrite')) return `cannot overwrite non-directory '${to}' with directory '${word}'`;
+  if (message.endsWith('into itself')) return name === 'mv' ? `cannot move '${word}' to a subdirectory of itself, '${to}'` : `cannot copy a directory, '${word}', into itself, '${to}'`;
+  if (name === 'mv') return `cannot move '${word}' to '${to}': ${message}`;
+  if (node.t === 'f' && !vfs.can(node, ctx.user, 4, ctx.fs)) return `cannot open '${word}' for reading: ${message}`;
+  return `cannot create ${node.t === 'd' ? 'directory' : 'regular file'} '${to}': ${message}`;
 }
 
 const copyMove = (name) => (ctx, args) => {
@@ -271,15 +275,11 @@ const copyMove = (name) => (ctx, args) => {
     return 1;
   }
   const made = new Set();
-  return words.reduce((code, word) => transfer(ctx, name, word, target, () => {
-    const from = ctx.path(word);
+  const transfer = (word, landed) => {
+    const [from, to] = [ctx.path(word), ctx.path(landed)];
     const node = existing(ctx, word);
-    let to = ctx.path(target);
-    const inside = /(?:^|\/)\.\.?\/*$/.test(word); // `složka/.` je její obsah, ne ona sama
-    if (inside && name === 'mv') throw new vfs.FsError('Device or resource busy');
+    if (CONTENTS.test(word) && name === 'mv') throw new vfs.FsError('Device or resource busy');
     if (/\/\.?$/.test(target) && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
-    if (inside && look(ctx, target).node?.t === 'd') to = ctx.path(target);
-    else if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
     if (to === from) throw new vfs.FsError('are the same file');
     if (made.has(to) && (name === 'mv' || node.t !== 'd')) throw new vfs.FsError(`will not overwrite just-created '${to}'`);
     made.add(to);
@@ -292,7 +292,18 @@ const copyMove = (name) => (ctx, args) => {
       vfs.copy(ctx.fs, from, to, ctx.user, flags.has('a') || flags.has('p'));
       if (node.t === 'd') carry(ctx.H, from, to, false);
     }
-  }) || code, 0);
+  };
+  return words.reduce((code, word) => {
+    const to = landing(ctx, word, target);
+    try {
+      transfer(word, to);
+      return code;
+    } catch (error) {
+      if (!(error instanceof vfs.FsError)) throw error;
+      ctx.err(`${name}: ${transferError(ctx, name, word, to, error.message)}\n`);
+      return 1;
+    }
+  }, 0);
 };
 
 const SHELL_OPTIONS = { e: 'e', errexit: 'e', u: 'u', nounset: 'u', x: 'x', xtrace: 'x', n: 'n', noexec: 'n', pipefail: 'pipefail' };
@@ -442,7 +453,7 @@ export function signalOf(ctx, name, args, known) {
 }
 
 /** Hledání podle jména: bez -f se porovnává jen jméno programu, s -f celý příkaz, s -x musí sedět přesně. */
-export const matching = (cmd, pattern, flags) => {
+const matching = (cmd, pattern, flags) => {
   const text = flags.has('f') ? cmd : vfs.base(cmd.split(' ')[0]);
   return flags.has('x') ? text === pattern : text.includes(pattern);
 };
@@ -521,7 +532,7 @@ function deletion(text, extended) {
 }
 
 /** Příkaz, který hledá podle vzoru. Vzor, který simulátor neumí, ohlásí a nic nezmění. */
-const patterned = (name, code, run) => (ctx, args) => {
+export const patterned = (name, code, run) => (ctx, args) => {
   try {
     return run(ctx, args);
   } catch (error) {

@@ -5,7 +5,7 @@ import * as vfs from './fs.js';
 import { derive, look, makeContext, runText } from './shell.js';
 import { noteSeen, stamp } from './world.js';
 import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, privateText, publicLine, randomart, saveKey, secret } from './sshkeys.js';
-import { acceptsKey, acceptsPassword, homeOf, keysFile, limited, logLogin, methods, skipped, sshd, writeLog } from './sshd.js';
+import { acceptsKey, acceptsPassword, homeOf, keysFile, limited, logLogin, methods, skipped, sshd, writeLog, wordOf } from './sshd.js';
 
 /** Kdo dnes sedí u notebooku, ten chodí ven z téhle adresy. */
 const HOME_IP = '198.51.100.7';
@@ -33,7 +33,7 @@ It is required that your private key files are NOT accessible by others.
 This private key will be ignored.
 `;
 
-/** Které heslo hráč naposled spletl: 'key', 'account', nebo null, když se nakonec trefil. Rada se podle toho drží skutečnosti, ne výpisu. */
+/** Které heslo hráč naposled spletl: { kind: 'key', host, path }, { kind: 'account', host, user }, nebo null, když se nakonec trefil. Z výpisu by se to nepoznalo. */
 const missed = (S, what) => { S.course.missed = what; };
 
 const homeFor = (ctx) => (ctx.user === 'root' ? '/root' : ctx.home);
@@ -94,7 +94,7 @@ export function settings(ctx, name, given) {
     for (const [index, raw] of node.c.split('\n').entries()) {
       const words = (raw.replace(/^\s*#.*$/, '').match(/"[^"]*"|[^\s="]+/g) ?? []).map((word) => word.replace(/^"|"$/g, ''));
       if (!words.length) continue;
-      const [key, ...values] = [words[0].toLowerCase(), ...words.slice(1)];
+      const [key, ...values] = [wordOf(words[0]), ...words.slice(1)];
       if (!WORDS.has(key)) bad.push(`${path}: line ${index + 1}: Bad configuration option: ${key}`);
       else if (!values.length) bad.push(`${path} line ${index + 1}: no argument after keyword "${key}"`);
       else if (key === 'host') {
@@ -118,7 +118,7 @@ function options(ctx, tool, list = []) {
     const at = plain.search(/[\s=]/);
     const name = at < 0 ? plain : plain.slice(0, at);
     const value = at < 0 ? '' : plain.slice(at).replace(/^\s*=?\s*/, '');
-    const key = name.toLowerCase();
+    const key = wordOf(name);
     if (!WORDS.has(key)) return refuse(ctx, `command-line: line 0: Bad configuration option: ${key}`, null);
     if (!value) return refuse(ctx, `command-line line 0: no argument after keyword "${key}"`, null);
     if (!ABLE.has(key)) return refuse(ctx, `simulátor: ${tool} neumí volbu -o ${name}, nic se nezměnilo`, null);
@@ -238,7 +238,7 @@ function sshAdd(ctx, args) {
       }
       let given = ctx.ask(`Enter passphrase for ${path}: `, 'secret');
       while (given && given !== key.lock) {
-        missed(S, 'key');
+        missed(S, { kind: 'key', host: ctx.host, path });
         given = ctx.ask(`Bad passphrase, try again for ${path}: `, 'secret');
       }
       if (!given) {
@@ -359,7 +359,7 @@ function unlock(ctx, id, conf) {
     for (let n = 0; n < 3 && given !== key.lock; n += 1) {
       given = ctx.ask(`Enter passphrase for key '${id.path}': `, 'secret');
       if (!given) return false;
-      missed(ctx.S, given === key.lock ? null : 'key');
+      missed(ctx.S, given === key.lock ? null : { kind: 'key', host: ctx.host, path: id.path });
     }
     if (given !== key.lock) return false;
   }
@@ -412,6 +412,7 @@ export function connect(ctx, call) {
   const link = { host, user, address, name };
   const refused = [];
   let skip = null;
+  const turnAway = () => { if (!call.quiet) S.course.refusals = [...S.course.refusals, { n: (S.course.count += 1), host: host.name, user, blobs: refused, from: ctx.host, offered }].slice(-40); };
   verbose(`Authentications that can continue: ${offered.join(',')}`);
   if (wanted.includes('publickey') && offered.includes('publickey') && !off(conf, 'pubkeyauthentication')) {
     verbose('Next authentication method: publickey');
@@ -440,6 +441,7 @@ export function connect(ctx, call) {
     }
     if (refused.length && host.accounts && Object.hasOwn(host.accounts, user)) skip = skipped(host, user);
     if (skip) writeLog(S, host, skip.log);
+    if (refused.length) turnAway(); // že server klíč nechce, je jasné už z toho, že se začne ptát na heslo účtu
   }
   for (const way of wanted.filter((one) => Object.hasOwn(PASSWORDS, one) && offered.includes(one))) {
     if (off(conf, PASSWORDS[way].option) || on(conf, 'batchmode') || !canAsk(ctx)) continue;
@@ -447,7 +449,7 @@ export function connect(ctx, call) {
     for (let n = 0; n < 3; n += 1) {
       const given = ctx.ask(PASSWORDS[way].prompt(user, address), 'secret');
       const right = acceptsPassword(host, user, given, way);
-      missed(S, right ? null : 'account');
+      missed(S, right ? null : { kind: 'account', host: host.name, user });
       if (right) {
         if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "${way}".\n`);
         // Důvod, proč klíč nevzal, server řekne až přihlášenému.
@@ -456,24 +458,24 @@ export function connect(ctx, call) {
         return { ...link, how: 'password', blob: null };
       }
       logLogin(S, host, user, from, 'bad-password', { way });
-      if (n < 2) ctx.err('Permission denied, please try again.\n');
+      if (n < 2 && way === 'password') ctx.err('Permission denied, please try again.\n'); // druhou cestou se klient zeptá bez komentáře, viz sshconnect2.c
     }
   }
   verbose('No more authentication methods to try.');
   call.denied = true;
   logLogin(S, host, user, from, 'closed');
-  if (!call.quiet) S.course.refusals = [...S.course.refusals, { n: (S.course.count += 1), host: host.name, user, blobs: refused, from: ctx.host, offered }].slice(-40);
+  if (!refused.length) turnAway();
   if (!call.quiet) ctx.err(`${user}@${address}: Permission denied (${offered.join(',')}).\n`);
   return null;
 }
 
 /**
  * Zapíše přihlášení a vrátí jeho záznam. `call` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
- * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`.
+ * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`, a že se otevřel terminál, `shell`.
  */
 const noteLogin = (ctx, link, call) => {
   const { S } = ctx;
-  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, ...call };
+  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, shell: false, ...call };
   S.course.logins = [...S.course.logins, entry].slice(-60);
   return entry;
 };
@@ -540,6 +542,7 @@ function ssh(ctx, args) {
   }
   if (command) return (entry.code = runText(makeContext(S, { host: host.name, user, emit: ctx.emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command));
   S.nextSid += 1;
+  entry.shell = true;
   S.shell.push({ host: host.name, user, cwd: homeOf(user), sid: S.nextSid, how: link.how, blob: link.blob, forwards: open, at: S.clock });
   ctx.out(`Welcome to Ubuntu 24.04 LTS (${host.name})\n${host.last ? `Last login: ${host.last}\n` : ''}`);
   host.last = `${stamp(S.clock)} from ${ctx.host === 'notebook' ? HOME_IP : ctx.H.ip}`;
@@ -614,7 +617,7 @@ function keygen(ctx, args) {
     const { key, warning, problem } = privateKey(ctx, path);
     if (!key) return refuse(ctx, problem === 'No such file or directory' ? `${path}: ${problem}` : `${warning ?? ''}Load key "${path}": ${problem}`, 255);
     const given = key.lock && canAsk(ctx) ? ctx.ask(flags.has('y') ? `Enter passphrase for "${path}": ` : 'Enter old passphrase: ', 'secret') : '';
-    if (key.lock) missed(S, given === key.lock ? null : 'key');
+    if (key.lock) missed(S, given === key.lock ? null : { kind: 'key', host: ctx.host, path });
     if (key.lock && given !== key.lock) return refuse(ctx, `${flags.has('y') ? `Load key "${path}"` : `Failed to load key ${path}`}: incorrect passphrase supplied to decrypt private key`, 255);
     if (flags.has('y')) {
       if (ctx.muted !== true) S.facts[`derived:${key.blob}`] = true;

@@ -73,7 +73,7 @@ Simulátor umí jen to, co hra potřebuje. Když narazíš na příkaz nebo volb
 
 PRODUCTION má kolem sebe život. Bydlíš v podkrovní garsonce v Plzni, jíš, spíš, bereš zakázky a servery spravuješ na počítači u okna. Co necháš na serveru špatně, to tě v noci vzbudí. Zatím je hotový první večer, noc a pár dalších dní s Karlem a jeho rezervacemi.
 
-Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `godot/podklady` (viz níž).
+Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20, program `flock` (balíček util-linux, v běžných distribucích už je) a složku `godot/podklady` (viz níž).
 
 ```
 ./spustit.sh          # celá obrazovka
@@ -91,7 +91,7 @@ Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `
 | F1, H, F11 | nápověda, skrytí rozhraní, celá obrazovka |
 | Esc | zavře okno, vstane od počítače, jinak pauza s ukončením a novou hrou |
 
-Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery, `production-kurz.json` kurz.
+Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery, `production-kurz.json` kurz. Prázdné soubory `.zamek` vedle nich hlídají, aby si dvě spuštěné hry nepřepsaly postup.
 
 | Složka | Obsah |
 |---|---|

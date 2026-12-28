@@ -177,7 +177,9 @@ function list(ctx, args) {
       return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' && !/^\.\.?$/.test(name) ? '/' : ''}\n`;
     };
     const rows = flags.has('l') ? names.map(row) : names;
-    noteSeen(ctx.S, `ls:${ctx.host}:${path}`, rows.join(flags.has('l') ? '' : '\n'));
+    const inside = node.t === 'd' && !flags.has('d');
+    if (inside) noteSeen(ctx.S, `ls:${ctx.host}:${path}`, rows.join('\n'));
+    if (flags.has('l')) names.forEach((name, index) => noteSeen(ctx.S, `mode:${ctx.host}:${inside ? vfs.resolve(path, name) : path}`, rows[index]));
     if (flags.has('l')) ctx.out(rows.join(''));
     else if (names.length) {
       const shown = names.map((name) => name + (node.t === 'd' && ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`]?.t === 'd' ? '/' : ''));

@@ -1,5 +1,6 @@
 // Soubor s postupem na disku: zápis najednou a pojistka proti druhé spuštěné hře.
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export class Soubor {
@@ -18,40 +19,32 @@ export class Soubor {
     }
   }
 
-  /**
-   * Zápis vedle a přejmenování, aby pád uprostřed nezničil předchozí postup. Soubor vedle je zároveň zámek: smí ho založit jen jedna hra
-   * a dokud ho nepřejmenuje, nikdo jiný nezapisuje. Bez něj by dvě hry prošly kontrolou naráz a jedna by druhé postup přepsala.
-   */
+  /** Zápis vedle a přejmenování, aby pád uprostřed nezničil předchozí postup. Od kontroly až po přejmenování drží zámek, jinak by dvě hry prošly kontrolou naráz. */
   uloz(text) {
     mkdirSync(dirname(this.cesta), { recursive: true });
     const vedle = `${this.cesta}.nove`;
-    this.#zaloz(vedle, text);
+    const zamek = this.#zamkni();
     try {
       const ted = this.precti();
       if (ted !== null && ted !== this.naDisku) throw new Error('Postup mezitím uložila jiná spuštěná hra. Zavři ji a tuhle pusť znovu.');
+      writeFileSync(vedle, text, { mode: 0o600 });
       renameSync(vedle, this.cesta);
-    } catch (error) {
-      rmSync(vedle, { force: true });
-      throw error;
+    } finally {
+      closeSync(zamek);
     }
     this.naDisku = text;
   }
 
-  /** Založí nový soubor. Když tam nějaký je, počká: zápis trvá milisekundy, takže co nezmizí ani za dvě vteřiny, zbylo po spadlé hře. */
-  #zaloz(vedle, text) {
-    for (let pokus = 0; ; pokus += 1) {
-      try {
-        writeFileSync(vedle, text, { mode: 0o600, flag: 'wx' });
-        return;
-      } catch (error) {
-        if (error.code !== 'EEXIST') {
-          rmSync(vedle, { force: true }); // plný disk: soubor vznikl, ale text se do něj nevešel
-          throw error;
-        }
-      }
-      if (pokus < 100) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-      else rmSync(vedle, { force: true });
-    }
+  /**
+   * Node zamykat soubor neumí, tak o to požádá program flock z util-linux. Zámek patří otevřenému souboru, který má program jen půjčený,
+   * takže platí, dokud ho hra nezavře. Když hra spadne, uvolní ho systém a nic po ní nezbude.
+   */
+  #zamkni() {
+    const zamek = openSync(`${this.cesta}.zamek`, 'a', 0o600);
+    const { status, error } = spawnSync('flock', ['-w', '2', '3'], { stdio: ['ignore', 'ignore', 'ignore', zamek] });
+    if (status === 0) return zamek;
+    closeSync(zamek);
+    throw new Error(error ? `Postup nejde uložit, chybí program flock (${error.code}). Je v balíčku util-linux.` : 'Postup právě ukládá jiná spuštěná hra. Zavři ji a zkus to znovu.');
   }
 
   /** Nečitelný postup odloží vedle a řekne kam. */

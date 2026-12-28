@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -136,6 +137,7 @@ test('ze dvou her, které ukládají naráz, uspěje jen jedna a její postup na
   const kola = 40;
   const cesty = Array.from({ length: kola }, soubor);
   for (const kam of cesty) rekni(new Most(kam, 1), 'pokracuj');
+  for (const kam of cesty.slice(kola / 2)) writeFileSync(`${vedle(kam)}.nove`, 'zbytek po spadlé hře'); // ani na ten se nesmí poprat
   const hra = `
     import { Kurz } from ${JSON.stringify(new URL('../most/kurz.js', import.meta.url).href)};
     const [prikaz, start, ...cesty] = process.argv.slice(1);
@@ -164,4 +166,20 @@ test('nedopsaný soubor po spadlé hře ukládání nezastaví', () => {
   rekni(most, 'radek', { text: 'cat poznamky.txt' });
   assert.equal(JSON.parse(readFileSync(vedle(kam), 'utf8')).course.step, 1);
   assert.equal(existsSync(`${vedle(kam)}.nove`), false);
+});
+
+test('na zámek druhé hry ukládání počká a po zabité hře ho uvolní systém', async () => {
+  const kam = soubor();
+  const most = new Most(kam, 1);
+  rekni(most, 'pokracuj');
+  // Druhá hra, která drží zámek a nepouští ho.
+  const drzi = spawn('flock', [`${vedle(kam)}.zamek`, 'sh', '-c', 'echo drzim; exec sleep 60'], { detached: true });
+  await once(drzi.stdout, 'data');
+  const odpoved = most.vyrid({ kde: 'kurz', co: 'radek', text: 'cat poznamky.txt' });
+  assert.equal(odpoved.ok, false);
+  assert.match(odpoved.chyba, /ukládá jiná spuštěná hra/);
+  process.kill(-drzi.pid, 'SIGKILL');
+  await once(drzi, 'exit');
+  rekni(most, 'radek', { text: 'cat poznamky.txt' });
+  assert.equal(JSON.parse(readFileSync(vedle(kam), 'utf8')).course.step, 1);
 });

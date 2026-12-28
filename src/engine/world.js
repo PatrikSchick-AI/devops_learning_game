@@ -291,7 +291,9 @@ export const rehearsal = (S, hosts = structuredClone(S.hosts)) => ({
 
 /** Kurz: co příkaz vypisuje. Fakt z toho vznikne, až když to hráč opravdu uvidí, viz `noticed` v course.js. */
 export function noteSeen(S, key, text) {
-  if (S.course) (S.course.printed ??= {})[key] = text;
+  if (!S.course) return;
+  S.course.printed ??= {};
+  S.course.printed[key] = `${S.course.printed[key] ?? ''}${text}\n`.slice(-20000);
 }
 
 export function stamp(clock) {

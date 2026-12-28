@@ -212,7 +212,9 @@ function reach(ctx, name) {
   const { S } = ctx;
   if (['localhost', '127.0.0.1'].includes(name)) return { host: ctx.H, local: true, ip: '127.0.0.1' };
   const numeric = /^\d+\.\d+\.\d+\.\d+$/.test(name);
-  const ip = numeric ? name : resolveName(S, name)?.ip ?? (ctx.host === 'notebook' ? sshConfig(S, name).hostname : hostByAddress(S, name)?.priv);
+  // V misích jsou zkratky serverů pro pohodlí i jména v síti. Kurz učí, že ~/.ssh/config zná jen SSH, takže tam curl ani ping neuspějí.
+  const alias = ctx.host !== 'notebook' ? hostByAddress(S, name)?.priv : S.course ? null : sshConfig(S, name).hostname;
+  const ip = numeric ? name : resolveName(S, name)?.ip ?? alias;
   if (!ip) return { fail: 'dns' };
   const host = hostByAddress(S, ip);
   if (!host || !host.up || (ip === host.priv && ctx.host === 'notebook')) return { fail: 'timeout', ip };
@@ -289,10 +291,10 @@ export function curl(ctx, args) {
   // Tunel z kurzu: na notebooku je to místní port, odpovídá ale server na druhém konci.
   const tunnel = S.course && target.local ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
   const got = tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
-  if (S.course && !got && !tunnel) S.facts[`refused:${target.host.name}:${port}`] = true;
   if (!got && tunnel) return complain(52, 'Empty reply from server');
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
+    noteSeen(S, `refused:${ctx.host}:${target.host.name}:${port}`, `curl: (7) Failed to connect to ${name} port ${port}`);
     return complain(7, `Failed to connect to ${name} port ${port} after 1 ms: Couldn't connect to server (Connection refused)`);
   }
   if (scheme === 'https') return complain(35, 'OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number (tady se mluví http, ne https)');

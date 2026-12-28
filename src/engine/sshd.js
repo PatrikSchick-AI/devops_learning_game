@@ -16,6 +16,9 @@ PermitListen PermitOpen PermitRootLogin PermitTTY PermitTunnel PermitUserEnviron
 PerSourcePenaltyExemptList PidFile Port PrintLastLog PrintMotd PubkeyAcceptedAlgorithms PubkeyAuthentication PubkeyAuthOptions RDomain RefuseConnection RekeyLimit
 RequiredRSASize RevokedKeys SecurityKeyProvider SetEnv SshdAuthPath SshdSessionPath StreamLocalBindMask StreamLocalBindUnlink StrictModes Subsystem SyslogFacility
 TCPKeepAlive TrustedUserCAKeys UnusedConnectionTimeout UseDNS UsePAM VersionAddendum WarnWeakCrypto X11DisplayOffset X11Forwarding X11UseLocalhost XAuthLocation`.toLowerCase().split(/\s+/));
+/** Starší jména téže volby. Bere je server i klient, viz servconf.c a readconf.c v OpenSSH 9.6. */
+const ALIASES = new Map([['challengeresponseauthentication', 'kbdinteractiveauthentication'], ['skeyauthentication', 'kbdinteractiveauthentication']]);
+export const wordOf = (name) => ALIASES.get(name.toLowerCase()) ?? name.toLowerCase();
 /** Volby, které v simulaci opravdu něco dělají, a hodnoty, které smí mít. */
 const VALUES = {
   passwordauthentication: ['yes', 'no'], pubkeyauthentication: ['yes', 'no'], kbdinteractiveauthentication: ['yes', 'no'],
@@ -44,7 +47,7 @@ export function readConfig(host) {
       const words = (raw.replace(/(^|\s)#.*$/, '').match(/"[^"]*"|[^\s="]+/g) ?? []).map((word) => word.replace(/^"|"$/g, ''));
       if (!words.length) continue;
       const [name, ...values] = words;
-      const key = name.toLowerCase();
+      const key = wordOf(name);
       const place = `${path} line ${index + 1}`;
       if (!WORDS.has(key)) bad.push(`${path}: line ${index + 1}: Bad configuration option: ${name}`);
       else if (!values.length) bad.push(`${place}: no argument after keyword "${name}"`);
@@ -130,7 +133,9 @@ export function sshService(ctx, verb, name, deny) {
   }
   if (verb === 'status') {
     ctx.out(`${service.active ? '●' : '×'} ssh.service - OpenBSD Secure Shell server\n     Loaded: loaded (/usr/lib/systemd/system/ssh.service; enabled; preset: enabled)\n     Active: ${service.active ? 'active (running)' : 'failed (Result: exit-code)'}\n\n`);
-    for (const { t, from, text } of host.journal.filter((line) => line.unit === name).slice(-6)) ctx.out(`${stamp(t)} ${host.name} ${from}: ${text}\n`);
+    const lines = host.journal.filter((line) => line.unit === name).slice(-6);
+    noteSeen(S, `journal:${ctx.host}`, lines.map(({ text }) => text).join('\n'));
+    for (const { t, from, text } of lines) ctx.out(`${stamp(t)} ${host.name} ${from}: ${text}\n`);
     return service.active ? 0 : 3;
   }
   if (verb === 'enable') return ctx.user === 'root' ? 0 : deny(`${verb} ${name}`); // start po zapnutí už povolený je
@@ -220,6 +225,11 @@ export function logLogin(S, host, user, from, result, { blob, way = 'password' }
   const place = `${user} from ${from} port ${40000 + (host.nextPid * 37) % 20000}`;
   if (result === 'key') writeLog(S, host, `Accepted publickey for ${place} ssh2: ED25519 ${fingerprint(blob)}`);
   else if (result === 'password') writeLog(S, host, `Accepted ${LOGGED[way]} for ${place} ssh2`);
-  else if (result === 'bad-password') writeLog(S, host, `Failed ${LOGGED[way]} for ${Object.hasOwn(host.accounts, user) ? '' : 'invalid user '}${place} ssh2`);
+  else if (result === 'bad-password') {
+    // Druhou cestou hlásí špatné heslo PAM a řádek Failed přidá sshd jen u neznámého uživatele: sshpam_query a auth_log v OpenSSH 9.6.
+    const known = Object.hasOwn(host.accounts, user);
+    if (way === 'keyboard-interactive') writeLog(S, host, `error: PAM: Authentication failure for ${known ? '' : 'illegal user '}${user} from ${from}`);
+    if (way === 'password' || !known) writeLog(S, host, `Failed ${LOGGED[way]} for ${known ? '' : 'invalid user '}${place} ssh2`);
+  }
   else writeLog(S, host, `Connection closed by authenticating user ${place.replace(' from', '')} [preauth]`);
 }

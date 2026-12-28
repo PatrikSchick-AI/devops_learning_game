@@ -55,15 +55,19 @@ function prepare(S) {
   if (stepOf(S)?.goals) S.course.backup = copy(S);
 }
 
+/** Dokud se terminál na něco ptá, úkol ani krok s přípravou nezačne: odpověď přehraje příkaz na starším světě a příprava by zmizela. */
+const waits = (S) => { const next = lessonOf(S).steps[S.course.step + 1]; return S.mode?.type === 'ask' && Boolean(next?.begin ?? next?.goals); };
 const met = (S, step) => (step.goals ? step.goals.every(({ check }) => check(S)) : step.check(S));
 
 /** Výpis se počítá, až když ho má hráč před očima, v terminálu nebo v editoru. Co skončilo v souboru, v /dev/null nebo za filtrem, mu nic neřeklo. */
 function noticed(S, output) {
   const screen = S.mode?.type === 'editor' ? `${output}\n${S.mode.content}` : output;
   for (const [key, text] of Object.entries(S.course.printed ?? {})) {
-    const lines = text.slice(-20000).split('\n').map((line) => line.trim()).filter(Boolean);
+    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
     const seen = lines.filter((line) => screen.includes(line));
-    if (seen.length || !lines.length) S.facts[key] = seen.join('\n');
+    // Kdo si totéž přečte na dvakrát, třeba dvěma grepy, viděl oboje.
+    const before = String(S.facts[key] ?? '').slice(-4000).split('\n').filter(Boolean);
+    if (seen.length || !lines.length) S.facts[key] = [...new Set([...before, ...seen])].join('\n');
   }
   delete S.course.printed;
 }
@@ -74,14 +78,14 @@ function settle(S, output = '') {
   noticed(S, output);
   const events = [];
   const just = [];
-  for (let step = stepOf(S); step && met(S, step); step = stepOf(S)) {
+  for (let step = stepOf(S); step && !waits(S) && met(S, step); step = stepOf(S)) {
     just.push(step.id);
     events.push({ type: 'step', title: step.title });
     course.step += 1;
     prepare(S);
   }
   if (just.length) Object.assign(course, { just, advice: null });
-  else course.advice = stepOf(S) ? stepOf(S).advice?.(S, output) ?? explain(S, output) : null;
+  else course.advice = stepOf(S) ? courseOf(S).advice?.(S, stepOf(S)) ?? stepOf(S).advice?.(S, output) ?? explain(output) : null;
   delete course.missed;
   if (!stepOf(S) && !course.finished) {
     course.finished = true;

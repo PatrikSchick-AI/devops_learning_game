@@ -216,7 +216,7 @@ test('smazaný known_hosts neudělá ze závěrečného úkolu slepou uličku', 
   const S = await atStep('zmeneny-klic', 'zapomen');
   type(S, 'rm ~/.ssh/known_hosts', 'ssh vps-01', 'yes');
   assert.equal(now(S), 'sam');
-  assert.match(termText(S), /Kurz vrátil do known_hosts původní záznam pro vps-02 a vps-03/);
+  assert.match(termText(S), /Kurz vrátil vps-02 a vps-03 do stavu ze začátku lekce, i se záznamem v known_hosts/);
   type(S, 'exit', 'ssh vps-03', 'ssh vps-02', 'ssh-keygen -R 203.0.113.12', 'ssh vps-02', 'yes');
   assert.equal(now(S), 'hotovo');
 });
@@ -607,4 +607,249 @@ test('hráč v testu nezná řešení: řádek ke smazání bere z textu', async
   await player.command('nano ~/.ssh/authorized_keys', ['Smaž řádek dev@novy-notebook, ulož a zavři.']);
   assert.deepEqual(saved, ['dev@stary-notebook']);
   await assert.rejects(player.command('nano ~/.ssh/authorized_keys', ['Smaž řádek se starým klíčem.']), /neříká, který řádek/);
+});
+
+test('rada o hesle ví, kdo se ptá a na co, a neradí to, co hráč zrovna napsal', async () => {
+  // [lekce, krok, řádky, co rada říká, co říct nesmí]
+  const cases = [
+    ['prvni-prihlaseni', 'zavolej', ['ssh 203.0.113.11', 'yes', 'vlak-mlha-42'], /hlásíš jako `dev`.*Ctrl\+C.*`deploy@203\.0\.113\.11`/, /Správné je/],
+    ['prvni-prihlaseni', 'podruhe', ['ssh root@203.0.113.11', 'vlak-mlha-42'], /hlásíš jako `root`/, /Správné je/],
+    ['prvni-prihlaseni', 'sam', ['exit', 'ssh deploy@203.0.113.11', 'pes-okno-17'], /Ptá se na něj vps-01, ale teď potřebuješ vps-02/, /Správné je/],
+    ['klic-na-server', 'nahraj', ['ssh-copy-id deploy@203.0.113.12', 'vlak-mlha-42'], /Ptá se na něj vps-02, ale teď potřebuješ vps-01/, /Správné je/],
+    ['ztraceny-notebook', 'sam', ['ssh 203.0.113.13', 'yes', 'most-sova-88'], /hlásíš jako `dev`/, /Správné je/],
+    ['ztraceny-notebook', 'sam', ['ssh deploy@203.0.113.13', 'yes', 'spatne'], /Správné je `most-sova-88`/, /hlásíš/],
+    ['vic-klicu', 'dukaz', ['ssh -i .ssh/id_github deploy@203.0.113.11', 'pes-okno-17'], /žádné heslo nemá/, /Správné je/],
+    ['agent', 'pridej', ['ssh-add ~/.ssh/id_github', 'modra-ponozka'], /`~\/\.ssh\/id_github` heslo `zelena-rukavice`/, /modra-ponozka/],
+    ['vic-klicu', 'spravny', ['exit', 'ssh vps-01', 'zelena-rukavice'], /`~\/\.ssh\/id_ed25519` heslo `modra-ponozka`/, /zelena-rukavice/],
+    ['klic-na-server', 'klicem', ['ssh deploy@203.0.113.11', 'a', 'b', 'c'], /teď se ptá na heslo účtu.*Ctrl\+C/, /Napiš ho znovu/],
+  ];
+  for (const [lesson, id, lines, says, never] of cases) {
+    const S = type(await atStep(lesson, id), ...lines);
+    assert.match(S.course.advice ?? '', says, `${lesson}.${id}`);
+    assert.doesNotMatch(S.course.advice, never, `${lesson}.${id}`);
+  }
+});
+
+test('brzy smazaný záznam o serveru lekci o změněném klíči nerozbije', async () => {
+  // Hned po poplachu, jak to dělá skoro každý.
+  const S = type(start('zmeneny-klic').S, 'ssh vps-01', 'ssh-keygen -R 203.0.113.11', 'cat zprava.txt');
+  assert.match(termText(S), /Kurz vrátil vps-01/);
+  assert.equal(now(type(S, 'ssh-keygen -F 203.0.113.11')), 'stary', 'bez -l otisk vidět není');
+  assert.match(S.course.advice, /Přidej volbu `-l`/);
+  assert.equal(now(type(S, 'ssh-keygen -l -F 203.0.113.11')), 'zapomen');
+  assert.match(termText(S), /found: line 1 \n(?![^]*found: line 1 \n)/);
+  // Až v kroku, který se na něj chce podívat. Nový klíč se za starý vydávat nesmí.
+  const late = type(await atStep('zmeneny-klic', 'stary'), 'ssh-keygen -R 203.0.113.11', 'ssh vps-01', 'yes', 'exit', 'ssh-keygen -l -F 203.0.113.11');
+  assert.equal(now(late), 'stary');
+  const [, advised] = /`(ssh-keygen -l -F [^`]*known_hosts\.old)`/.exec(late.course.advice);
+  assert.equal(now(type(late, advised)), 'novy');
+  // Ještě před poplachem.
+  assert.match(type(start('zmeneny-klic').S, 'ssh-keygen -R 203.0.113.11').course.advice, /„Od začátku“/);
+  // Server, o kterém nikdo nic neřekl, přijatý dřív než v úkolu.
+  const early = await atStep('zmeneny-klic', 'zapomen');
+  type(early, 'ssh-keygen -R 203.0.113.13', 'ssh vps-03', 'yes', 'exit', 'ssh-keygen -R 203.0.113.11', 'ssh vps-01', 'yes');
+  assert.equal(now(early), 'sam');
+  type(early, 'exit', 'ssh-keygen -R 203.0.113.12', 'ssh vps-02', 'yes', 'exit', 'ssh vps-03');
+  assert.equal(now(early), 'hotovo');
+});
+
+test('cíl o původních klíčích platí, jen když svoje místa opravdu otevírají', async () => {
+  const { box: { S }, met } = await atTask('vic-klicu');
+  assert.equal(met()[2], true);
+  type(S, `gh ssh-key delete ${S.hosts['github.com'].keys[0].id} --yes`);
+  assert.equal(met()[2], false);
+  type(S, /`(gh ssh-key add [^`]+)`/.exec(S.course.advice)[1]);
+  assert.equal(met()[2], true);
+  type(S, 'ssh vps-01', 'modra-ponozka', 'okno 2', 'ssh-keygen -t ed25519 -C dev@vps-02', '', 'y', 'tajne', 'tajne');
+  assert.equal(met()[2], false);
+  assert.match(S.course.advice, /„Začít úkol znovu“/);
+});
+
+test('z místa, odkud lekce nejde dojít, vede rada na tlačítko, které pomůže', async () => {
+  const over = ['ssh-keygen -t ed25519 -C dev@github', '', 'y', 'x', 'x'];
+  const typo = ['PasswordAuthentification no\n'];
+  const drop = 'sudo nano /etc/ssh/sshd_config.d/10-zabezpeceni.conf';
+  for (const [lesson, id, lines, button] of [
+    ['vic-klicu', 'druhy', over, 'Od začátku'],
+    ['vic-klicu', 'sam', over, 'Začít úkol znovu'],
+    ['agent', 'otrava', over, 'Od začátku'],
+    ['ztraceny-notebook', 'smaz', ['nano .ssh/authorized_keys', ['\n'], 'exit'], 'Od začátku'],
+    ['zabezpeceni', 'zapis', [drop, typo, 'sudo systemctl restart ssh', 'exit'], 'Od začátku'],
+    ['ztraceny-notebook', 'sam', ['ssh deploy@203.0.113.13', 'yes', 'most-sova-88', drop, typo, 'sudo systemctl restart ssh', 'exit'], 'Začít úkol znovu'],
+  ]) {
+    const S = type(await atStep(lesson, id), ...lines);
+    assert.match(S.course.advice, new RegExp(`už se nedostaneš.*„${button}“`), `${lesson}.${id}`);
+    if (button !== 'Od začátku') {
+      course.retryTask(S);
+      type(S, 'pwd');
+      assert.doesNotMatch(S.course.advice ?? '', /už se nedostaneš/);
+    }
+  }
+  // Dokud je někde otevřené okno, dá se to spravit a rada to ví.
+  const S = type(await atStep('zabezpeceni', 'zapis'), drop, typo, 'sudo systemctl restart ssh');
+  assert.match(S.course.advice, /nezavírej, soubor oprav/);
+  type(S, drop, ['PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n']);
+  assert.match(S.course.advice ?? '', /^$/);
+  type(S, 'sudo sshd -t', 'sudo systemctl reload ssh');
+  assert.match(S.course.advice, /restart ssh/);
+  assert.equal(now(type(S, 'sudo systemctl restart ssh')), 'druhe');
+  // Smazaný jen nový klíč: dovnitř ještě vede ten starý.
+  const old = type(await atStep('ztraceny-notebook', 'smaz'), "sed -i '/novy/d' .ssh/authorized_keys", 'exit');
+  type(old, /`(ssh -i [^`]+)`/.exec(old.course.advice)[1]);
+  assert.equal(old.shell.at(-1).host, 'vps-01');
+});
+
+test('běžnou cestou lekcí se nikdy neukáže rada o slepé uličce ani o špatném hesle', async () => {
+  for (const { id } of LESSONS) {
+    const box = start(id);
+    const screen = screenOf(box);
+    const watched = Object.fromEntries(Object.entries(screen).map(([name, act]) => [name, async (...args) => {
+      const result = await act(...args);
+      assert.doesNotMatch(box.S.course.advice ?? '', /už se nedostaneš|nesedělo|„Od začátku“|„Začít úkol znovu“/, id);
+      return result;
+    }]));
+    await createPlayer(watched).lesson();
+    assert.ok(box.S.course.finished);
+  }
+});
+
+test('zkouška zvenku platí jen z notebooku a jen s chybou na obrazovce', async () => {
+  const S = await atStep('kopie-a-tunely', 'porty');
+  type(S, 'ssh vps-01', 'ss -tln', 'curl http://203.0.113.11:3000');
+  assert.equal(now(S), 'zvenku');
+  type(S, 'exit', 'curl -s http://203.0.113.11:3000');
+  assert.equal(now(S), 'zvenku');
+  assert.match(S.course.advice, /nic nevypsal/);
+  assert.match(type(S, 'curl http://vps-01:3000').course.advice, /Pro `curl` napiš adresu/);
+  assert.equal(now(type(S, 'curl http://203.0.113.11:3000')), 'tunel');
+  assert.match(type(S, 'ssh -L 80:localhost:3000 vps-01').course.advice, /pod 1024/);
+});
+
+test('rada odpovídá tomu, co se právě stalo', async () => {
+  const S = await atStep('vic-klicu', 'zkratka');
+  type(S, 'ssh deploy@203.0.113.11', 'modra-ponozka');
+  assert.match(S.course.advice, /napiš jen `ssh vps-01`/);
+  type(S, 'exit');
+  assert.match(S.course.advice, /napiš jen `ssh vps-01`/);
+  assert.equal(now(type(S, 'ssh vps-01', 'modra-ponozka')), 'spravny');
+
+  const { box: { S: copy } } = await atTask('kopie-a-tunely');
+  type(copy, 'okno 1', 'echo x > kod.txt', 'scp kod.txt vps-02');
+  assert.match(copy.course.advice, /dvojtečku/);
+  assert.equal(type(copy, 'scp kod.txt vps-02:').course.advice, null);
+
+  const lock = type(await atStep('zabezpeceni', 'druhe'), 'okno 2', 'ssh vps-01 uptime');
+  assert.match(lock.course.advice, /na serveru nejsi/);
+  type(lock, 'okno 1', 'exit', 'okno 2', 'ssh vps-01');
+  assert.match(lock.course.advice, /v okně 1 na vps-01 nejsi/);
+
+  const { box: { S: hop }, met } = await atTask('prvni-prihlaseni');
+  type(hop, 'ssh deploy@203.0.113.12', 'yes', 'pes-okno-17');
+  assert.match(hop.course.advice, /z vps-01, ne z notebooku/);
+  assert.deepEqual(met(), [false, false, false]);
+
+  const { box: { S: last } } = await atTask('ztraceny-notebook');
+  type(last, 'ssh-keygen -t ed25519', '', 'y', 'x', 'x');
+  assert.match(last.course.advice, /na notebooku už není ten/);
+  const loose = type(await atStep('ztraceny-notebook', 'smaz'), 'chmod 777 .ssh');
+  assert.match(loose.course.advice, /Vrať práva/);
+});
+
+test('krok uzná každou cestu, kterou hráč vidí totéž', async () => {
+  for (const [lesson, id, ...lines] of [
+    ['klic-na-server', 'prava', 'ls -ld ~/.ssh ~/.ssh/authorized_keys'],
+    ['klic-na-server', 'prava', 'ls -l ~/.ssh', 'ls -ld ~/.ssh'],
+    ['klic-na-server', 'log', 'sudo systemctl status ssh'],
+    ['vlastni-klice', 'prava', 'ls -l ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub'],
+    ['vlastni-klice', 'prava', 'cd ~/.ssh', 'ls -l'],
+    ['zabezpeceni', 'stav', 'sudo sshd -T | grep passwordauth', 'sudo sshd -T | grep permitroot'],
+  ]) {
+    const S = type(await atStep(lesson, id), ...lines);
+    assert.notEqual(now(S), id, `${lesson}.${id}: ${lines.join(' ⏎ ')}`);
+  }
+  // Odmítnutý klíč je vidět i podle toho, že se server začne ptát na heslo účtu.
+  for (const [lesson, id, line, next] of [
+    ['vic-klicu', 'dukaz', 'ssh -i ~/.ssh/id_github deploy@203.0.113.11', 'sam'],
+    ['ztraceny-notebook', 'zkouska', 'ssh -i ~/zaloha/stary_klic -o IdentitiesOnly=yes deploy@203.0.113.11', 'seznam-gh'],
+  ]) {
+    const S = type(await atStep(lesson, id), ...(id === 'zkouska' ? ['exit'] : []), line);
+    course.interrupt(S);
+    assert.equal(now(S), next);
+    assert.equal(S.mode, null);
+  }
+  // Kde hráč něco vynechal, řekne kurz co.
+  const file = type(await atStep('zabezpeceni', 'zapis'), 'sudo nano /etc/ssh/sshd_config.d/10-zabezpeceni', ['PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n']);
+  assert.match(file.course.advice, /koncovkou `\.conf`/);
+  assert.equal(now(type(file, 'sudo mv /etc/ssh/sshd_config.d/10-zabezpeceni /etc/ssh/sshd_config.d/10-zabezpeceni.conf')), 'kontrola');
+  const rows = type(await atStep('klic-na-server', 'prava'), 'ls -l ~/.ssh');
+  assert.match(rows.course.advice, /práva složky samotné/);
+  for (const [lesson, id] of [['vlastni-klice', 'sam'], ['vic-klicu', 'druhy']]) {
+    const S = type(await atStep(lesson, id), 'ssh-keygen -t ed25519 -C dev@github', 'id_github', 'x', 'x');
+    type(S, /`(mv [^`]+)`/.exec(S.course.advice)[1], 'ssh-keygen -lf .ssh/id_github');
+    assert.notEqual(now(S), id, `${lesson}.${id}`);
+  }
+});
+
+test('krok se neodškrtne za něco jiného, než co říká', async () => {
+  const wrong = type(await atStep('prvni-prihlaseni', 'zavolej'), 'ssh deploy@203.0.113.12');
+  assert.equal(now(wrong), 'zavolej');
+  assert.match(wrong.course.advice, /jiný server/);
+  assert.equal(now(type(await atStep('vlastni-klice', 'prazdno'), 'ls -ld ~/.ssh')), 'prazdno');
+  const home = type(await atStep('klic-na-server', 'rozbij'), 'chmod 777 ~');
+  assert.equal(now(home), 'rozbij');
+  assert.match(home.course.advice, /přímo u složky/);
+  // Výpis z doby, kdy klíč na serveru ještě nebyl.
+  const { S } = start('klic-na-server');
+  type(S, 'ssh -v deploy@203.0.113.11');
+  course.interrupt(S);
+  for (const line of ['ssh-copy-id -i ~/.ssh/id_ed25519.pub deploy@203.0.113.11', 'vlak-mlha-42', 'ssh deploy@203.0.113.11', 'modra-ponozka', 'cat ~/.ssh/authorized_keys', 'ls -la ~/.ssh', 'chmod 777 ~/.ssh', 'exit']) type(S, line);
+  assert.equal(now(S), 'vypis');
+});
+
+test('server připravený dřív začne závěrečný úkol znovu od začátku', async () => {
+  const lock = ['PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n'];
+  const drop = 'sudo nano /etc/ssh/sshd_config.d/10-zabezpeceni.conf';
+  // [lekce, krok, příprava předem, zbytek kroku, kolik cílů smí platit hned na začátku]
+  for (const [lesson, id, ahead, finish, free] of [
+    ['prvni-prihlaseni', 'known-hosts', ['ssh deploy@203.0.113.12', 'yes', 'pes-okno-17', 'exit'], ['cat .ssh/known_hosts', 'ssh deploy@203.0.113.11', 'vlak-mlha-42'], 0],
+    ['klic-na-server', 'over', ['exit', 'ssh-copy-id deploy@203.0.113.12', 'pes-okno-17', "ssh deploy@203.0.113.12 'chmod 700 .ssh; chmod 600 .ssh/authorized_keys'", 'pes-okno-17'], ['ssh deploy@203.0.113.11', 'modra-ponozka'], 0],
+    ['vic-klicu', 'dukaz', ['ssh-keygen -N x -f .ssh/dva', 'ssh-copy-id -i .ssh/dva.pub deploy@203.0.113.12', 'pes-okno-17'], [commandOf('vic-klicu', 'dukaz')], 1],
+    ['zabezpeceni', 'druhe', ['okno 2', 'ssh vps-02', drop, lock, 'sudo systemctl reload ssh', 'exit'], ['ssh vps-01', 'exit', 'ssh -o PubkeyAuthentication=no vps-01'], 0],
+    ['ztraceny-notebook', 'smaz-gh', ["ssh vps-02 'sed -i /stary/d .ssh/authorized_keys'"], [commandOf('ztraceny-notebook', 'smaz-gh')], 0],
+  ]) {
+    const S = type(await atStep(lesson, id), ...ahead, ...finish);
+    assert.equal(now(S), 'sam', lesson);
+    assert.match(termText(S), /Kurz vrátil vps-02 do stavu ze začátku lekce/);
+    assert.equal(done(S).filter(Boolean).length, free, `${lesson}: ${done(S)}`);
+  }
+});
+
+test('úkol nezačne uprostřed dotazu, příprava by se s odpovědí ztratila', async () => {
+  const S = await atStep('vlastni-klice', 'odvod');
+  type(S, 'ssh-keygen -N b -f .ssh/id_github -C dev@github', 'ssh-keygen -y -f .ssh/id_ed25519; ssh-keygen -y -f .ssh/id_github', 'modra-ponozka');
+  assert.equal(S.mode.type, 'ask');
+  assert.equal(now(S), 'odvod');
+  type(S, 'b');
+  assert.equal(now(S), 'sam');
+  assert.ok(S.hosts.notebook.fs['/home/dev/.ssh/id_github_stary']);
+  course.retryTask(S);
+  assert.equal(S.mode, null);
+});
+
+test('druhá cesta pro heslo mluví jako OpenSSH 9.6 a zná i její starší jméno', async () => {
+  const { box: { S } } = await atTask('zabezpeceni');
+  type(S, 'ssh vps-02', 'sudo nano /etc/ssh/sshd_config.d/10-zabezpeceni.conf', ['PasswordAuthentication no\nChallengeResponseAuthentication yes\nPermitRootLogin no\n'], 'sudo sshd -t', 'sudo sshd -T | grep kbd');
+  assert.match(S.term.at(-1).s, /^kbdinteractiveauthentication yes\n$/);
+  type(S, 'sudo systemctl reload ssh', 'exit');
+  const from = S.term.length;
+  type(S, 'ssh -o PubkeyAuthentication=no vps-02', 'a', 'b', 'c');
+  const text = S.term.slice(from).map(({ s }) => s).join('\n');
+  assert.doesNotMatch(text, /please try again/); // to píše jen userauth_passwd
+  assert.equal(text.match(/Password: /g).length, 3);
+  assert.match(text, /Permission denied \(publickey,keyboard-interactive\)/);
+  type(S, 'ssh vps-02 sudo journalctl -u ssh -n 20');
+  assert.equal(termText(S).match(/error: PAM: Authentication failure for deploy from/g).length, 3);
+  assert.doesNotMatch(termText(S), /Failed keyboard-interactive/);
+  type(S, 'ssh -o PubkeyAuthentication=no -o SkeyAuthentication=no vps-02');
+  assert.equal(S.mode, null, 'klient zná starší jméno taky');
 });

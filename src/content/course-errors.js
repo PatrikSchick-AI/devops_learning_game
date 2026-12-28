@@ -14,8 +14,10 @@ const ERRORS = [
   [/Permission denied \(publickey\)/, 'Server bere jen klíče a žádným ses neprokázal: buď ho u tohohle uživatele nezná, nebo jsi klíč neodemkl jeho heslem. Co se nabídlo, ukáže `ssh -v`.'],
   [/Permission denied \(publickey,(?:password|keyboard-interactive)/, 'Server nevzal ani klíč, ani heslo. Zkontroluj uživatele, adresu a heslo.'],
   [/Could not resolve hostname (\S+?):/, (match) => `Jméno \`${match[1]}\` nikdo nezná. Není v ~/.ssh/config, nebo je v něm překlep.`],
+  [/curl: \(6\) Could not resolve host: (vps-\d+)/, (match) => `Zkratku \`${match[1]}\` z ~/.ssh/config zná jen SSH a programy, které ho používají. Pro \`curl\` napiš adresu.`],
   [/port \d+: Connection timed out/, 'Na téhle adrese nikdo neodpovídá. Nejčastěji je to překlep v adrese.'],
   [/ssh: connect to host .* Connection refused/, 'Stroj odpověděl, ale na tomhle portu SSH neběží. Zkontroluj port, nebo jestli služba ssh na serveru běží.'],
+  [/bind \[127\.0\.0\.1\]:\d+: Permission denied/, 'Porty pod 1024 smí na notebooku otevřít jen root. Vyber si vyšší číslo, třeba 8080.'],
   [/Address already in use/, 'Port na tvé straně už něco drží, nejspíš tunel v druhém okně. Zavři ho, nebo vyber jiné číslo.'],
   [/Bad local forwarding specification/, 'Za -L patří tři části oddělené dvojtečkou: můj port, adresa viděná ze serveru a její port.'],
   [/Empty reply from server/, 'Tunel stojí, ale na jeho konci nikdo neodpovídá. Zkontroluj port za druhou dvojtečkou.'],
@@ -29,15 +31,8 @@ const ERRORS = [
   [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 
-/** Spletené heslo pozná hra sama, z výpisu by se nepoznalo, jestli se hráč napodruhé trefil. */
-const MISSED = {
-  key: 'Heslo ke klíči nesedělo. Při psaní se neukazuje, tak ho zkus napsat znovu a pomalu.',
-  account: 'Heslo účtu nesedělo. Terminál ho při psaní neukazuje, ani hvězdičky, takže ho prostě napiš znovu. Po třech špatných pokusech to `ssh` vzdá a skončí.',
-};
-
 /** Vysvětlení poslední chyby, nebo null. */
-export function explain(S, output) {
-  if (S.course.missed) return MISSED[S.course.missed];
+export function explain(output) {
   for (const [pattern, text] of ERRORS) {
     const match = pattern.exec(output);
     if (match) return typeof text === 'function' ? text(match) : text;

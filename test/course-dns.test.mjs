@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as course from '../src/engine/course.js';
 import * as game from '../src/engine/game.js';
+import { CONF } from '../src/engine/dns.js';
 import { parseZone } from '../src/engine/zone.js';
 import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
 import { createPlayer } from './kurz-hrac.mjs';
@@ -353,7 +354,7 @@ test('oprava ligy nesmí smazat jméno, u kterého byly dva záznamy', async () 
   const liga = (change) => `ssh ns1 "${change}; sudo rndc reload liga.example"`;
   type(S, liga("sudo sed -i '/^info/d' /etc/bind/db.liga.example"));
   assert.equal(course.view(S).step.goals[2].met, false);
-  assert.match(S.course.advice, /V zóně liga\.example teď úplně chybí `info\.liga\.example`/);
+  assert.match(S.course.advice, /V zóně liga\.example teď nemá `info\.liga\.example` adresu ani přezdívku/);
   type(S, liga("echo 'info CNAME www' | sudo tee -a /etc/bind/db.liga.example; sudo sed -i 's/2027010803/2027010804/' /etc/bind/db.liga.example"));
   assert.equal(course.view(S).step.goals[2].met, true);
 });
@@ -449,7 +450,7 @@ test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', a
     ['nacteni', (text) => text, 'sudo systemctl stop named', /`sudo systemctl start named`/],
     ['nacteni', (text) => text, 'sudo systemctl stop named; echo chyba | sudo tee /etc/bind/named.conf.local; sudo systemctl start named', /takhle ji nespustíš, v \/etc\/bind\/named\.conf\.local umí jen .*„Od začátku“/],
     ['nacteni', (text) => text, `sudo chmod 600 ${FILE}; sudo systemctl restart named`, /BIND nesmí číst/],
-    ['nacteni', (text) => text, 'echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named', /named\.conf\.local` na ns1 není blok zóny krypta\.example .*„Od začátku“/],
+    ['nacteni', (text) => text, `echo | sudo tee ${CONF}; sudo systemctl restart named; ${RELOAD}`, /named\.conf\.local` na ns1 není blok zóny krypta\.example .*„Od začátku“/],
     ['nacteni', (text) => text, 'echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named; echo chyba | sudo tee /etc/bind/named.conf.local; sudo rndc reload', /named\.conf\.local` na ns1 není blok zóny krypta\.example .*kterému by server rozuměl.*„Od začátku“/],
     ['nacteni', (text) => text, `sudo cp /etc/bind/named.conf.local zaloha; echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named; sudo cp zaloha /etc/bind/named.conf.local`, /ještě nenačetl: `sudo rndc reload`/],
     ['nacteni', (text) => text.replace('2027010802', '2027010801'), `named-checkzone krypta.example ${FILE}`, /Serial v `.*` je 2027010801, ale server už měl 2027010801/],
@@ -484,6 +485,7 @@ test('úkol začatý znovu vrátí zóny i paměť resolveru', async () => {
   assert.notEqual(JSON.stringify([S.dns, S.hosts.ns1.named]), before);
   course.retryTask(S);
   assert.equal(JSON.stringify([S.dns, S.hosts.ns1.named]), before);
+  assert.deepEqual([S.course.advice, S.course.just], [null, []], 'z předchozího kroku nic nezůstane');
 });
 
 test('poškozené uložení lekce o DNS hru neshodí', () => {
@@ -576,7 +578,7 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info CNAME www/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info A 203.0.113.12/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /Zóna liga.example je načtená.*Napiš do `.*db.liga.example` serial 2027010805/]],
     // V nové zóně má být všechno z dnešní, i když si ji hráč mezitím změnil.
     ['druhy-zaznamu', [[move('/^www/d', 's/2027010801/2027010802/'), `cp ${FILE} nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone", "sed -i 's/2027010802/2027010803/' nova.zone"], [false, true, true, true], /zatím jen připravit.*Začít úkol znovu/]],
-    ['druhy-zaznamu', [[`sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone && chmod 000 nova.zone"], [false, false, false, false], /chmod 644/], [['chmod 644 ~/nova.zone'], 'hotovo']],
+    ['druhy-zaznamu', [[`sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone && chmod 000 nova.zone"], [false, false, false, false], /`sudo chmod 644/], [['sudo chmod 644 ~/nova.zone'], 'hotovo']],
     // Seznam adres na zkoušku není odpověď, opsaný výpis ano. Jméno za zavináčem je pořád jméno.
     ['jmeno-a-adresa', [[hosts, 'echo 203.0.113.{20..60} > posta.txt'], [true, true, false], null], [['dig mail.krypta.example > posta.txt'], 'hotovo']],
     ['jmeno-a-adresa', [[hosts, 'dig +short play.krypta.example > posta.txt', 'dig +short mail.krypta.example >> posta.txt'], [true, true, false], null]],
@@ -622,6 +624,7 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
   const soon = (...changes) => `${sed(changes)}; ${RELOAD}`;
   const tomorrow = `cp ${FILE} dnes; sed 's/2027010801/2027010802/' dnes > nova.zone; printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone`;
   const task = [soon('s/^play .*/play 60 A 203.0.113.11/', 's/^stats .*/stats AAAA 2001:db8::11/', 's/2027010803/2027010804/'), `echo 'api A 203.0.113.12' | sudo tee -a ${FILE}`, `sudo sed -i -e '/^info .* A /d' -e 's/2027010803/2027010804/' /etc/bind/db.liga.example; sudo rndc reload liga.example`];
+  const info = (target) => `sudo sed -i -e '/^info .* A /d' -e 's/^info .*/info CNAME ${target}/' -e 's/2027010803/2027010804/' /etc/bind/db.liga.example; sudo rndc reload liga.example`;
   // [co se zkouší, úkol, příkazy na ns1, dokončeno, rada]
   for (const [what, id, lines, finished, advice] of [
     ['jméno bylo chvíli bez adresy a resolver si to pamatuje', 'stehovani', [...move, 'sleep 180', wiki('07', 'TXT x'), 'dig wiki.krypta.example', wiki('08', 'A 203.0.113.12')], false, /moc brzy/],
@@ -637,6 +640,22 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     ['resolver si pamatuje, že jméno nemá adresu', 'ttl-a-cache', [soon('s/^mail .*/mail TXT x/', 's/2027010802/2027010803/'), WAIT, 'dig mail.krypta.example @198.51.100.53', soon('s/^mail .*/mail A 203.0.113.26/', 's/2027010803/2027010804/')], false, /ještě 5 minut pamatuje, že nemá adresu/],
     ['komentář v zóně ligy se nemusí načítat', 'kdyz-jmeno-nefunguje', [task[2], "echo '; OK' | sudo tee -a /etc/bind/db.liga.example", soon('s/^stats .*/stats CNAME play/', 's/2027010803/2027010804/')], false, /`stats.krypta.example` dává správnou odpověď/],
     ['stats nemá u resolveru IPv6, a to je v pořádku', 'kdyz-jmeno-nefunguje', [...task, soon('s/^stats .*/stats A 203.0.113.12/'), WAIT, WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], true],
+    ['zóna navíc, o které záložní servery nevědí', 'stehovani', [`echo 'zone "example" { type primary; file "${FILE}"; };' | sudo tee -a ${CONF}; ${RELOAD}`, ...move, 'sleep 180', wiki('07', 'A 203.0.113.12')], false, /zóna, kterou kurz neumí/],
+    ['po dalším načtení by se zítřejší zóna zveřejnila', 'druhy-zaznamu', [`${tomorrow}; sudo sed -i s#${FILE}#/home/deploy/nova.zone# ${CONF}`], false, /na ns1 změnil/],
+    ['po restartu by server dnešní zónu nepřečetl', 'druhy-zaznamu', [`${tomorrow}; sudo chmod 600 ${FILE}`], false, /na ns1 změnil/],
+    ['přezdívka, která nikam nevede, jako jméno existuje', 'kdyz-jmeno-nefunguje', ['dig stats.krypta.example'], false, /nebo je to přezdívka/],
+    ['info bez tečky na konci', 'kdyz-jmeno-nefunguje', [info('play.krypta.example')], false, /U `info.liga.example` chybí tečka/],
+    ['info na jméno, které není', 'kdyz-jmeno-nefunguje', [info('wwww')], false, /`info.liga.example` je přezdívka pro `wwww.liga.example.` a tam žádná/],
+    ['info jako přezdívka do druhé zóny', 'kdyz-jmeno-nefunguje', [task[0], task[1], info('play.krypta.example.'), RELOAD, WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
+    ['varování před chybou není chyba', 'ttl-a-cache', [soon('/^.TTL/d', 's/203.0.113.25/203.0.113.260/')], false, /nenačte: `dns_rdata_fromtext/],
+    ['chyba v podobě varování řekne řádek', 'ttl-a-cache', [`echo 'z_z A 192.0.2.3' | sudo tee -a ${FILE}; ${RELOAD}`], false, /nenačte: `\S+:\d+: z_z.krypta.example: bad owner name/],
+    ['zóna bez NS', 'ttl-a-cache', [soon('/ NS /d', 's/^@ IN NS.*//')], false, /nenačte: `zone krypta.example\/IN: has no NS records`/],
+    ['přezdívky dokola přes dvě zóny', 'kdyz-jmeno-nefunguje', [info('play.krypta.example.'), soon('s/^play .*/play CNAME info.liga.example./', 's/2027010803/2027010804/')], false],
+    ['hra jako přezdívka do ligy, která nemá vyšší serial', 'kdyz-jmeno-nefunguje', [task[2].replace(' -e', " -e 's/^www .*/www A 203.0.113.11/' -e"), soon('s/^play .*/play CNAME www.liga.example./', 's/2027010803/2027010804/'), "sudo sed -i 's/^www .*/www A 203.0.113.12/' /etc/bind/db.liga.example; sudo rndc reload liga.example"], false, /^Zóna liga.example je načtená, ale serial zůstal stejný/],
+    ['ns1 podle jména nejde najít, dokud nemá zónu', 'ttl-a-cache', [`${sed(['s/203.0.113.25/203.0.113.260/'])}; sudo systemctl restart named`, 'dig @ns1.krypta.example mail.krypta.example'], false, /nic neví.*bad dotted quad/],
+    ['krátké TTL má jen přezdívka', 'stehovani', [wiki('05', '60 CNAME pom', 'pom A 203.0.113.11\\n')], false, /`pom.krypta.example` má TTL 3600/],
+    ['cíl přezdívky měl dlouhé TTL', 'stehovani', [wiki('05', '60 CNAME pom', 'pom A 203.0.113.11\\n'), WAIT, wiki('06', '60 CNAME pom', 'pom 60 A 203.0.113.11\\n')], false, /Krátké TTL už platí.*60 minut/],
+    ['přezdívka měla dlouhé TTL', 'stehovani', [wiki('05', 'CNAME pom', 'pom 60 A 203.0.113.11\\n'), WAIT, wiki('06', '60 CNAME pom', 'pom 60 A 203.0.113.11\\n')], false, /Krátké TTL už platí.*60 minut/],
     ['stats bez staré odpovědi', 'kdyz-jmeno-nefunguje', [...task, RELOAD, WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
   ]) {
     const { S } = (await atTask(id)).box;
@@ -649,9 +668,15 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
   const { S: lost } = (await atTask('kdyz-jmeno-nefunguje')).box;
   type(lost, soon('/^play/d', 's/play.krypta.example$/play/', 's/2027010803/2027010804/'), 'sleep 7200');
   assert.equal(course.view(lost).step.goals[1].met, false);
+  // Nová adresa bez vyššího serialu se nemusí stěhovat znovu, stačí serial.
+  const same = await atStep('stehovani', 'zmena');
+  type(same, sed(['s/203.0.113.11/203.0.113.12/']), RELOAD);
+  assert.match(same.course.advice, /serial zůstal stejný/);
+  type(same, sed(['s/^play .*/play A 203.0.113.11/', 's/20270108../2027010803/']), RELOAD, sed(['s/^play .*/play 60 A 203.0.113.12/', 's/2027010803/2027010804/']), RELOAD);
+  assert.match(same.course.advice, /moc brzy.*zase s vyšším serialem\.$/, 'v kroku není tlačítko na úkol znovu');
   // Co si hráč zkusil a vrátil ještě před úkolem, se do něj nepočítá.
   const tried = await atStep('druhy-zaznamu', 'hola-domena');
-  type(tried, `cp ${FILE} dnes; echo 'novy A 203.0.113.12' | sudo tee -a ${FILE}; ${RELOAD}; sudo cp dnes ${FILE}; ${RELOAD}`, "cp dnes pokus.zone; echo '@ IN CNAME play' >> pokus.zone", 'named-checkzone krypta.example pokus.zone', tomorrow);
+  type(tried, `cp ${FILE} dnes; echo 'novy A 203.0.113.12' | sudo tee -a ${FILE}; ${RELOAD}; sudo cp dnes ${FILE}; ${RELOAD}; sudo chmod 600 ${FILE}`, "cp dnes pokus.zone; echo '@ IN CNAME play' >> pokus.zone", 'named-checkzone krypta.example pokus.zone', tomorrow);
   assert.ok(tried.course.finished, tried.course.advice);
   // Samotná adresa bez jména v /etc/hosts nic neříká.
   type(tried, 'exit', "echo 192.0.2.99 | sudo tee -a /etc/hosts");

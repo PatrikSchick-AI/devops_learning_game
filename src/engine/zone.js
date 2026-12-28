@@ -124,7 +124,7 @@ function rdata(type, row, words, { absolute, warn, strict }) {
 }
 
 /**
- * Přečte zónový soubor. Vrací { zone, log, error, unable }: `zone` je { serial, records } nebo null, `log` jsou hlášky BINDu, `unable` věc, kterou simulátor neumí.
+ * Přečte zónový soubor. Vrací { zone, log, error, fault, unable }: `zone` je { serial, records } nebo null, `log` jsou hlášky BINDu, `fault` ta z nich, kvůli které se zóna nenačte, `unable` věc, kterou simulátor neumí.
  * `strict` je běžící server: jméno se zakázaným znakem mu na rozdíl od named-checkzone vadí.
  */
 export function parseZone(text, origin, path, { strict = false } = {}) {
@@ -134,7 +134,8 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
   let [error, unable, owner, ttl, lastTtl, group, skip] = [null, null, null, null, null, [], false];
   let base = origin;
   const absolute = (word) => shown((word === '@' ? base : word.endsWith('.') ? word.slice(0, -1) : `${word}${base ? `.${base}` : ''}`).toLowerCase());
-  const fail = (why, line) => { error ??= why; if (line) log.push(line); };
+  let fault = null; // první opravdová chyba, varování před ní nevadí
+  const fail = (why, line) => { error ??= why; if (line) { log.push(line); fault ??= line; } };
   const loader = (line, what) => `dns_master_load: ${path}:${line}: ${what}`;
   const capped = (time, line) => { if (time <= MAX_TTL) return time; log.push(loader(line, `$TTL ${time} > MAXTTL, setting $TTL to 0`)); return 0; };
   let last = 0; // řádek posledního záznamu, na něj se odkazuje chyba celé skupiny
@@ -216,7 +217,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     if (type === 'SOA' && owner !== origin) { fail('not at top of zone', `${path}:${row.line}: SOA record not at top of zone (${owner})`); cut(row); break; }
     if (['A', 'AAAA', 'MX'].includes(type) && !isHostname(owner)) {
       warn(`${owner}: bad owner name (check-names)`);
-      if (strict) { fail('bad owner name (check-names)'); continue; }
+      if (strict) { fail('bad owner name (check-names)'); fault ??= log.at(-1); continue; }
     }
     const same = records.filter((one) => one.name === owner && one.type === type);
     if (same.length && ['CNAME', 'SOA'].includes(type)) { fail('multiple RRs of singleton type', loader(row.line, `${owner}: multiple RRs of singleton type`)); continue; }
@@ -237,10 +238,11 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
       return types.includes('CNAME') ? 'is a CNAME (illegal)' : types.includes('A') || types.includes('AAAA') ? null : 'has no address records (A or AAAA)';
     };
     const troubles = [...(top('SOA').length ? [] : ['has 0 SOA records']), ...(top('NS').length ? [] : ['has no NS records']), ...top('NS').filter((one) => lost(targetOf(one))).map((one) => `NS '${targetOf(one)}' ${lost(targetOf(one))}`)];
-    if (troubles.length) error = 'bad zone';
+    if (troubles.length) [error, fault] = ['bad zone', about(troubles[0])];
     log.push(...troubles.map(about));
     if (!error) log.push(...top('MX').filter((one) => lost(targetOf(one))).map((one) => about(`${one.name}/MX '${targetOf(one)}' ${lost(targetOf(one))}`)));
   }
   if (error) log.push(about('not loaded due to errors.'));
-  return { zone: error || unable ? null : { serial: numbersOf(records.find(({ type }) => type === 'SOA'))[0], records }, log, error, unable };
+  fault ??= error && about(error);
+  return { zone: error || unable ? null : { serial: numbersOf(records.find(({ type }) => type === 'SOA'))[0], records }, log, error, fault, unable };
 }

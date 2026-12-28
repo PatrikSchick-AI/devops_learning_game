@@ -51,12 +51,14 @@ export function startNamed(S, host, zones) {
   restart(S, host);
 }
 
-/** Zóny z named.conf.local: { doména: soubor }, nebo null, když je v souboru něco, co simulátor neumí. */
-export function configured(host) {
+/** Zóny z named.conf.local: { doména: soubor }, nebo null, když je v souboru něco, co simulátor neumí. Třeba nová zóna: tu by neměly záložní servery. */
+export function configured(S, host) {
   const text = (vfs.textAt(host.fs, CONF) ?? '').replace(/\/\*[^]*?\*\/|(\/\/|#).*/g, '');
   const found = {};
   const rest = text.replace(/zone\s+"([^"]+)"\s*(?:IN\s*)?\{\s*((?:type\s+(?:primary|master)|file\s+"[^"]+")\s*;\s*)+\}\s*;/gi, (block, name) => { found[name.toLowerCase().replace(/\.$/, '')] = /file\s+"([^"]+)"/i.exec(block)?.[1]; return ''; });
-  return rest.trim() || Object.values(found).some((file) => !file?.startsWith('/')) ? null : found;
+  const { example } = S.dns.foreign[PARENT];
+  const given = example.records.filter((one) => one.type === 'NS' && addresses(example, [one])[0].data === host.ip).map(({ name }) => name);
+  return rest.trim() || Object.entries(found).some(([name, file]) => !file?.startsWith('/') || !given.includes(name)) ? null : found;
 }
 
 /** Vezme si nastavení. O zónách, které v něm nejsou, server přestane vědět. */
@@ -135,18 +137,18 @@ const gone = (list, records, ttl, clock) => { for (const name of new Set(records
 
 /** Proč simulátor nastavení nenačte, nebo null. Ptá se dřív, než se cokoliv změní. */
 function beyond(host, files, chosen = Object.keys(files ?? {})) {
-  if (!files) return `simulátor: v ${CONF} umí jen bloky zone s type primary a file s celou cestou. Nic se nezměnilo\n`;
+  if (!files) return `simulátor: v ${CONF} umí jen bloky zone s type primary a file s celou cestou, a to pro domény, které tu jsou od začátku. Nic se nezměnilo\n`;
   const what = chosen.map((name) => parseZone(vfs.textAt(host.fs, files[name]) ?? '', name, '').unable).find(Boolean);
   return what ? `simulátor: ${what} tady BIND neumí, kurz to nepotřebuje. Nic se nezměnilo\n` : null;
 }
 
 /** Proč se služba nespustí, nebo null. */
-export const startTrouble = (host) => beyond(host, configured(host));
+export const startTrouble = (S, host) => beyond(host, configured(S, host));
 
 /** Start služby: všechny zóny se načtou od nuly, takže rozbitá zůstane nenačtená. Vrací chybu simulátoru, nebo null. */
 function restart(S, host) {
   const { named } = host;
-  const files = configured(host);
+  const files = configured(S, host);
   const error = beyond(host, files);
   if (error) return error;
   configure(S, host, files);
@@ -162,7 +164,7 @@ function reload(S, host, zone) {
   const { named } = host;
   const name = zone?.toLowerCase().replace(/\.$/, '');
   if (zone && !Object.hasOwn(named.files, name)) return { err: `rndc: 'reload' failed: not found\nno matching zone '${zone}' in any view\n` };
-  const files = zone ? named.files : configured(host);
+  const files = zone ? named.files : configured(S, host);
   const chosen = zone ? [name] : undefined;
   const error = beyond(host, files, chosen);
   if (error) return { err: error };
@@ -383,7 +385,7 @@ export function stragglers({ named }, name, old, right) {
   return at === -Infinity ? null : astray(name) - at;
 }
 /** Do kdy si nejpozději někdo nechá odpověď, která už neplatí. */
-export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.named.past).flat().filter((one) => one.name === name && one.type === 'A').map(({ until }) => until));
+export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.named.past).flat().filter((one) => one.name === name && ['A', 'AAAA', 'CNAME'].includes(one.type)).map(({ until }) => until));
 
 // ---------------------------------------------------------------- jména očima počítače
 

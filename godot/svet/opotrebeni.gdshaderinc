@@ -69,7 +69,7 @@ void opotrebuj(vec4 kde, inout vec3 zaklad, inout float m, inout float r) {
 	vec3 zaprasene = mix(BARVA_PRACHU, zaklad * 0.24 / max(jas, 0.004), 0.5);
 	zaklad = mix(zaklad, zaprasene, min(q * 0.36 * mix(0.4, 1.0, smoothstep(0.0, 0.25, jas)), 0.6));
 	r = mix(r, max(r, 0.88), min(q * 1.1, 1.0));
-	m *= 1.0 - q * 0.7;
+	m *= 1.0 - min(q * 0.7, 1.0);
 
 	if (opotrebeni.y > 0.0) {
 		// Skvrny lesku, otisky jen místy a tam, kde se sahá, škrábance mimo prach.

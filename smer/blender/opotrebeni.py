@@ -22,7 +22,6 @@ SPP = int(A[0]) if A else 48
 ATLAS = {k: v for k, v in bake.ATLAS.items() if k != 'objem'} | {'d': ['dveře']}
 ONLY = A[1:] or [*ATLAS, 'kresba']
 SIDE, SIDE_DOOR = 4096, 1024
-DEEP = {'a': 0.009, 'b': 0.0045, 'c': 0.0045, 'd': 0.012}  # jak hluboko se hledá hrana, v metrech: nejmíň bod atlasu, ale míň než nejtenčí deska.
 OUT = os.path.join(DATA, 'opotrebeni'); T0 = time.time()
 V, N = room.V, room.NORTH
 log = lambda *a: print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
@@ -30,15 +29,16 @@ log = lambda *a: print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
 
 # ---------------------------------------------------------------- měření v Blenderu
 
-def merici(kind, deep):
+def merici(kind):
     """Povrch, který místo barvy svítí naměřenou hodnotou: kouty (malé, velké, volno nad plochou), hrany, poloha, směr.
-    Hrana se pozná podle toho, že kousek pod povrchem je hned další stěna téže věci. Hloubka deep musí být menší než nejtenčí deska, jinak by hranou byla celá."""
+    Hrana se pozná podle toho, že kousek pod povrchem je hned další stěna téže věci. Jak hluboko se hledá, spočítá rozdel() z její tloušťky, jinak by hranou byla celá tenká deska."""
     m = bpy.data.materials.new('měření ' + kind); nt = m.node_tree; nt.nodes.clear()
     new, link = nt.nodes.new, nt.links.new; em = new('ShaderNodeEmission'); link(em.outputs[0], new('ShaderNodeOutputMaterial').inputs[0])
     if kind in ('poloha', 'směr'): link(new('ShaderNodeNewGeometry').outputs['Position' if kind == 'poloha' else 'Normal'], em.inputs[0]); return m
     rgb = new('ShaderNodeCombineColor'); link(rgb.outputs[0], em.inputs[0])
-    for i, (far, inside) in enumerate({'kouty': ((0.018, False), (0.16, False), (0.55, False)), 'hrany': ((deep, True),)}[kind]):
+    for i, (far, inside) in enumerate({'kouty': ((0.018, False), (0.16, False), (0.55, False)), 'hrany': ((0, True),)}[kind]):
         ao = new('ShaderNodeAmbientOcclusion'); ao.samples = 8; ao.inside = ao.only_local = inside; ao.inputs['Distance'].default_value = far; link(ao.outputs['AO'], rgb.inputs[i])
+        if inside: deep = new('ShaderNodeAttribute'); deep.attribute_name = 'hloubka'; link(deep.outputs['Fac'], ao.inputs['Distance'])
     return m
 
 
@@ -63,21 +63,26 @@ def rozdel(o):
     group = np.full(n, -1)
     for k in np.argsort(-np.prod(hi - lo, axis=1)):
         near = np.all((lo[k] < hi) & (lo < hi[k]), axis=1); used = set(group[near].tolist()); group[k] = next(g for g in range(n) if g not in used)
-    first = get(me.loops, 'vertex_index', len(me.loops), np.int32)[get(me.polygons, 'loop_start', len(me.polygons), np.int32)]
+    # Tloušťka uzavřené věci je dvakrát objem ku povrchu. Hloubka hrany je z ní 40 %, ale nejmíň zhruba bod atlasu; otevřené sítě mají to nejmenší.
+    corners = get(me.loops, 'vertex_index', len(me.loops), np.int32); once = np.unique(np.sort(e, 1), axis=0); closed = np.bincount(part[corners], minlength=n) == 2 * np.bincount(np.unique(lab, return_inverse=True)[1].ravel()[once[:, 0]], minlength=n)
+    me.calc_loop_triangles(); tri = get(me.loop_triangles, 'vertices', len(me.loop_triangles) * 3, np.int32).reshape(-1, 3); a, b, c_ = (co[tri[:, k]] - lo[part[tri[:, 0]]] for k in range(3)); x = np.cross(a, b)
+    volume, area = np.abs(np.bincount(part[tri[:, 0]], (x * c_).sum(1) / 6, n)), np.bincount(part[tri[:, 0]], np.linalg.norm(np.cross(b - a, c_ - a), axis=1) / 2, n)
+    deep = np.where(closed, np.clip(0.8 * volume / np.maximum(area, 1e-9), 0.0045, 0.01), 0.0045)
+    first = corners[get(me.polygons, 'loop_start', len(me.polygons), np.int32)]
     c = o.copy(); c.data = me.copy(); c.data.materials.clear(); bpy.context.scene.collection.objects.link(c)
     for g in range(group.max() + 1): c.data.materials.append(bpy.data.materials.new('díl'))
-    c.data.polygons.foreach_set('material_index', group[part[first]].astype(np.int32)); c.data.update()
+    c.data.polygons.foreach_set('material_index', group[part[first]].astype(np.int32)); c.data.attributes.new('hloubka', 'FLOAT', 'POINT').data.foreach_set('value', deep[part].astype(np.float32)); c.data.update()
     for q in bpy.context.view_layer.objects: q.select_set(q == c)
     bpy.context.view_layer.objects.active = c; before = set(bpy.data.objects)
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.separate(type='MATERIAL'); bpy.ops.object.mode_set(mode='OBJECT')
     return [c, *(set(bpy.data.objects) - before)]
 
 
-def zmer(groups, side, kind, hidden, deep):
+def zmer(groups, side, kind, hidden):
     """Upeče jednu veličinu pro všechny části atlasu. Každá část vidí okolí bez toho, co se ve hře hýbe."""
     s = bpy.context.scene; exact = kind in ('poloha', 'směr'); s.cycles.samples = 1 if exact else SPP
     img = bpy.data.images.new('měření', side, side, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
-    m = merici(kind, deep); n = m.node_tree.nodes.new('ShaderNodeTexImage'); n.image = img; n.select = True; m.node_tree.nodes.active = n
+    m = merici(kind); n = m.node_tree.nodes.new('ShaderNodeTexImage'); n.image = img; n.select = True; m.node_tree.nodes.active = n
     clear = True
     for g in groups:
         parts = rozdel(cast(g)) if kind == 'hrany' else [cast(g)]
@@ -194,7 +199,7 @@ def mista(p, n):
         0.92 * kvadr(p, (desk['x'] - 1.2, desk['y'] - 0.5, 0.7), (desk['x'] + 1.2, desk['y'] + 0.08, 0.95)), 0.5 * kvadr(p, (desk['x'] - 1.2, desk['y'] + 0.08, 0.7), (desk['x'] + 1.2, desk['y'] + 0.3, 0.95)),
         0.9 * kvadr(p, (tab['x'] - 0.75, tab['y'] - 0.5, 0.4), (tab['x'] + 0.75, tab['y'] + 0.5, 0.75)), 0.97 * kvadr(p, (x0 - 0.05, N - 0.7, 0.8), (sx + 0.32, N, 1.2)),
         0.6 * kvadr(p, (night['x'] - 0.3, night['y'] - 0.3, 0.3), (night['x'] + 0.3, night['y'] + 0.3, 1)), kvadr(p, (2.05, 3.1, 0.05), (2.85, 3.9, 0.7)),  # noční stolek a batoh
-        kvadr(p, (chair['x'] - 0.5, chair['y'] - 0.5, 0.2), (chair['x'] + 0.5, chair['y'] + 0.5, 1.2)), kvadr(p, (0, bed['y'] - 1, 0.35), (bed['x'] + 1.2, bed['y'] + 1, 1.1)), kvadr(p, (couch['x'] - 1.1, couch['y'] - 0.6, 0.2), (couch['x'] + 1.1, couch['y'] + 0.6, 1.2)))
+        kvadr(p, (chair['x'] - 0.5, chair['y'] - 0.5, 0.2), (chair['x'] + 0.5, chair['y'] + 0.35, 1.2)), kvadr(p, (0, bed['y'] - 1, 0.35), (bed['x'] + 1.2, bed['y'] + 1, 1.1)), kvadr(p, (couch['x'] - 1.1, couch['y'] - 0.6, 0.2), (couch['x'] + 1.1, couch['y'] + 0.6, 1.2)))
     return np.clip(grime, 0, 1), np.clip(touch, 0, 1), np.clip(max_(touch, free), 0, 1), 1.0
 
 
@@ -206,7 +211,7 @@ def kridlo(p, n):
     touch = max_(skvrna(local, (w - 0.09, 0, 1.06), (0.2, 1, 0.24)), skvrna(local, (w, 0, 1.15), (0.1, 1, 0.7)))
     grime = 0.6 * (1 - step(0.05, 0.38, z)) * step(0.42, 0.68, mraky(p * np.array((1, 1, 2), np.float32), 0.12, 31)) + 0.3 * touch * step(0.4, 0.7, mraky(p, 0.05, 32))
     rim = 1 - step(0.012, 0.04, np.minimum(np.minimum(along, w - along), np.minimum(z, room.DOOR[2] - z)))
-    return np.clip(grime, 0, 1), touch, touch, 0.25 + 1.1 * rim
+    return np.clip(grime, 0, 1), touch, touch, 0.25 + 0.65 * rim
 
 
 def sloz(corner, edge, p, n, extra, small_things):
@@ -293,7 +298,7 @@ def main():
     hidden = lambda g, other: other == 'sklo' or g == 'dveře' or other in ('dveře', 'židle')
     for name in todo:
         side = SIDE_DOOR if name == 'd' else SIDE
-        raw = {k: zmer(ATLAS[name], side, k, hidden, DEEP[name]) for k in ('poloha', 'směr', 'kouty', 'hrany')}; log('změřeno', name)
+        raw = {k: zmer(ATLAS[name], side, k, hidden) for k in ('poloha', 'směr', 'kouty', 'hrany')}; log('změřeno', name)
         mask = np.abs(raw['směr']).sum(2) > 0.5; corner, edge = (bake.denoise(bake.fill(raw[k], mask)) for k in ('kouty', 'hrany'))
         p, n = raw['poloha'][mask], raw['směr'][mask]; px = np.zeros((side, side, 4), np.float32)
         corner, edge, out, part = corner[mask], rozsir(1 - edge[..., 0], mask)[mask], np.empty((len(p), 4), np.float32), 1 << 21

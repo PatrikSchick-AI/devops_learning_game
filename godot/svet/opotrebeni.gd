@@ -7,7 +7,7 @@ const PODKLADY := "res://podklady/"
 const KRESBA := PODKLADY + "kresba.png"
 
 const DREVO := {"spina": 0.7, "prach": 0.55, "odreni": 0.75, "pod_povrchem": Vector3(0.34, 0.22, 0.13), "drsnost_pod": 0.7, "seslapani": -0.6, "skvrny_lesku": 0.3, "otisky": 0.3, "skrabance": 0.5}
-const DVERE := {"spina": 0.8, "prach": 0.2, "odreni": 0.45, "pod_povrchem": Vector3(0.14, 0.075, 0.035), "drsnost_pod": 0.75, "seslapani": -0.6, "skvrny_lesku": 0.3, "otisky": 0.4, "skrabance": 0.5}
+const DVERE := {"spina": 0.8, "prach": 0.2, "odreni": 0.45, "pod_povrchem": Vector3(0.17, 0.08, 0.03), "drsnost_pod": 0.6, "seslapani": -0.6, "skvrny_lesku": 0.3, "otisky": 0.4, "skrabance": 0.5}
 const LATKA := {"spina": 0.35, "prach": 0.12, "skvrny_lesku": 0.12}
 const SMALT := {"spina": 0.65, "prach": 0.95, "odreni": 0.55, "pod_povrchem": Vector3(0.16, 0.10, 0.07), "skvrny_lesku": 0.5, "otisky": 0.9, "skrabance": 0.35}
 const LEDNICE := {"spina": 0.65, "prach": 2.6, "odreni": 0.55, "pod_povrchem": Vector3(0.16, 0.10, 0.07), "skvrny_lesku": 0.5, "otisky": 0.9, "skrabance": 0.35}
@@ -31,13 +31,17 @@ const TRIDY: Array[Array] = [
 	[SKLO, ["sklenice", "láhev", "wine_bottles_01_glass", "wine_bottles_01_wine", "alarm_clock_01_Glass", "electric_stove_glass", "svítí"]],
 	[KERAMIKA, ["kachle", "hrnek", "talíř", "dlažba", "jug", "planter_pot", "potted_plant_02_pot"]],
 	[LEDNICE, ["lednice"]],
-	[SMALT, ["radiátor", "trubky", "electric_stove", "pot_enamel", "skříň PC"]],
+	[{"spina": 0.65, "prach": 4.5, "odreni": 0.55, "pod_povrchem": Vector3(0.16, 0.10, 0.07), "skvrny_lesku": 0.5, "otisky": 0.5, "skrabance": 0.35}, ["skříň PC"]],
+	[SMALT, ["radiátor", "trubky", "pot_enamel"]],
+	[{"spina": 0.65, "prach": 0.6, "skvrny_lesku": 0.5, "otisky": 0.9, "skrabance": 0.35}, ["electric_stove"]],
+	[{"spina": 0.7, "prach": 1.8, "odreni": 0.75, "pod_povrchem": Vector3(0.34, 0.22, 0.13), "drsnost_pod": 0.7, "seslapani": -0.6, "skvrny_lesku": 0.3, "otisky": 0.3, "skrabance": 0.5}, ["knihovna"]],
+	[{"spina": 0.5, "prach": 0.5, "skvrny_lesku": 0.4, "otisky": 0.6, "skrabance": 0.4}, ["Ukulele"]],
 	[{"spina": 0.3, "prach": 0.15, "skvrny_lesku": 0.4, "otisky": 0.7, "skrabance": 0.6}, ["vinyl"]],
 	[KOV, ["chrom", "mosaz", "nerez", "brass_pan", "hliník"]],
 	[KOV_LAKOVANY, ["ocelové nohy", "desk_lamp"]],
 	[OKNO, ["ocel okna"]],
 	[DVERE, ["dveře"]],
-	[DREVO, ["lišta", "stůl", "stolek", "rám postele", "knihovna", "kuchyň", "gramofon", "miska", "nožka", "painted_wooden", "wooden_", "Ukulele"]],
+	[DREVO, ["lišta", "stůl", "stolek", "rám postele", "kuchyň", "gramofon", "miska", "nožka", "painted_wooden", "wooden_"]],
 	[LATKA, ["peřina", "prostěradlo", "povlak", "gauč", "deka", "polštář", "batoh", "koberec", "třásně", "utěrka", "ponožka", "rohožka", "potah", "teniska", "podložka", "kůže"]],
 	[LIST, ["list břečťanu", "šlahoun", "anthurium", "calathea", "potted_plant", "food_apple", "brambůrek", "obsah"]],
 	[{"spina": 0.2, "skvrny_lesku": 0.3}, ["hlína"]],

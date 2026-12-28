@@ -5,7 +5,7 @@ import { sha256 } from './sha256.js';
 const TYPE = 'AAAAC3NzaC1lZDI1NTE5AAAAI'; // tímhle začíná každý veřejný klíč ed25519
 const MADE_UP = 'vymyslenyKlicZeSimulatoru';
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789';
-const BLOB = /^AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/;
+export const BLOB = /^AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/;
 const PRIVATE = 'VYMYŠLENÝ SOUKROMÝ KLÍČ ZE SIMULÁTORU. Skutečný vypadá jinak a neukazuje se nikomu.';
 
 const bytes = (text) => new TextEncoder().encode(text);
@@ -56,6 +56,13 @@ export function parsePrivate(text) {
   const value = (name) => rest.find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
   if (first !== PRIVATE || !BLOB.test(value('verejny'))) return null;
   return { blob: value('verejny'), comment: value('komentar'), lock: value('heslo') === 'zadne' ? '' : value('heslo') };
+}
+
+/** Založí ~/.ssh jen pro vlastníka, když ještě není. Kam uživatel nesmí psát, tam nevznikne a ohlásí to chybou. */
+export function sshFolder(fs, path, user) {
+  if (fs[path]) return;
+  vfs.mkdir(fs, path, user);
+  fs[path].m = 0o700;
 }
 
 /** Uloží dvojici klíčů na disk jako ssh-keygen: nový soubor dostane jeho práva, přepsanému zůstanou vlastní. Veřejný, do kterého se psát nesmí, ohlásí chybou. */

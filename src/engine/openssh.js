@@ -4,7 +4,7 @@
 import * as vfs from './fs.js';
 import { derive, look, makeContext, runText } from './shell.js';
 import { noteSeen, stamp } from './world.js';
-import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, privateText, publicLine, randomart, saveKey, secret } from './sshkeys.js';
+import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, privateText, publicLine, randomart, saveKey, secret, sshFolder } from './sshkeys.js';
 import { acceptsKey, acceptsPassword, homeOf, keysFile, limited, logLogin, methods, skipped, sshd, writeLog, wordOf } from './sshd.js';
 
 /** Kdo dnes sedí u notebooku, ten chodí ven z téhle adresy. */
@@ -346,7 +346,7 @@ Host key verification failed.\n`);
 /** Připíše server do known_hosts. */
 export function remember(fs, path, address, blob, user) {
   const folder = vfs.parent(path);
-  if (!fs[folder]) fs[folder] = vfs.dir(user, 0o700);
+  sshFolder(fs, folder, user);
   const old = vfs.textAt(fs, path) ?? '';
   vfs.write(fs, path, `${old && !old.endsWith('\n') ? '\n' : ''}${address} ${publicLine({ blob })}`, user, { append: true });
 }
@@ -477,24 +477,26 @@ export function connect(ctx, call) {
 }
 
 /**
- * Zkusí nanečisto samotné `ssh name` tak, jak by ho hráč teď napsal v okně se shellem `frame`, a vrátí totéž co `connect`.
- * Běží na kopii světa skutečným přihlášením, takže se od něj neliší ani v tom, co se povede. Hesla ke klíčům zná, hesla účtů ne.
+ * Zkusí nanečisto příkaz `call` tak, jak by ho hráč teď napsal v okně se shellem `frame`, a vrátí totéž co `connect`.
+ * Běží na kopii světa skutečným přihlášením, takže se od něj neliší ani v tom, co se povede. Odemkne jen klíč `blob`:
+ * u ostatních hráč dá Enter, takže je přeskočí. Hesla účtů nezná.
  */
-export function rehearse(S, { cwd, env, exported }, name) {
+export function rehearse(S, { cwd, env, exported }, call, blob) {
   const W = { ...S, facts: {}, hosts: structuredClone(S.hosts), course: structuredClone({ ...S.course, backup: null, windows: [], printed: {} }) };
-  const lockOf = (path) => parsePrivate(vfs.textAt(W.hosts.notebook.fs, path) ?? '')?.lock;
-  const ask = (prompt, kind, about) => (kind === 'host' ? 'yes' : (about?.path && lockOf(about.path)) || '');
-  return connect(makeContext(W, { host: 'notebook', user: 'dev', cwd, env, exported, tty: true, emit() {}, ask }), { target: name, options: {}, identities: [] });
+  const lockOf = (path) => { const key = parsePrivate(vfs.textAt(W.hosts.notebook.fs, path) ?? ''); return key?.blob === blob ? key.lock : ''; };
+  const ask = (prompt, kind, about) => (kind === 'host' ? 'yes' : about?.path ? lockOf(about.path) : '');
+  return connect(makeContext(W, { host: 'notebook', user: 'dev', cwd, env, exported, tty: true, emit() {}, ask }), { options: {}, identities: [], ...call });
 }
 
 /**
- * Zapíše přihlášení a vrátí jeho záznam. `call` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
- * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`, první řádek, který vypsal, `said`,
- * a že se otevřel terminál, `shell`. Přihlášení k serveru, který notebook do té chvíle neznal, má `added`.
+ * Zapíše přihlášení a vrátí jeho záznam. V `how` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
+ * řekl o klíč nebo adresu sám, `call` pro `connect`, kterým jde totéž zkusit znovu, a `command` spuštěný na serveru. Jak příkaz dopadl,
+ * doplní `code`, první řádek, který vypsal, `said`, a že se otevřel terminál, `shell`. Přihlášení k serveru, který notebook do té chvíle
+ * neznal, má `added`.
  */
-const noteLogin = (ctx, link, call) => {
+const noteLogin = (ctx, link, how) => {
   const { S } = ctx;
-  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), added: link.added, from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, said: '', shell: false, ...call };
+  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), added: link.added, from: ctx.host, t: S.clock, cwd: ctx.cwd, target: null, extra: false, call: null, command: null, code: null, said: '', shell: false, ...how };
   S.course.logins = [...S.course.logins, entry].slice(-60);
   return entry;
 };
@@ -543,10 +545,11 @@ function ssh(ctx, args) {
   if (command && flags.has('N')) return refuse(ctx, 'Cannot execute command-line and remote command.', 255);
   // Co simulátor neumí, to odmítne dřív, než se připojí. Jinak by se odmítnutý příkaz počítal jako přihlášení.
   const blocked = (host) => (command || host.role === 'git' || hasTerminal(ctx) ? null : flags.has('N') ? 'simulátor: ssh -N pusť přímo z terminálu' : "simulátor: ve skriptu dej ssh rovnou příkaz, třeba ssh vps-01 'uptime'");
-  const link = connect(ctx, { target, options: given, identities: values.i ?? [], user: values.l?.[0], port: values.p?.[0], verbose: flags.has('v'), refuse: blocked });
+  const call = { target, options: given, identities: values.i ?? [], user: values.l?.[0], port: values.p?.[0] };
+  const link = connect(ctx, { ...call, verbose: flags.has('v'), refuse: blocked });
   if (!link) return 255;
   const { host, user, address } = link;
-  const entry = noteLogin(ctx, link, { target, extra: ['i', 'o', 'l', 'p'].some((one) => values[one]), command: command || null });
+  const entry = noteLogin(ctx, link, { target, call, extra: ['i', 'o', 'l', 'p'].some((one) => values[one]), command: command || null });
   if (host.role === 'git') {
     if (command) return refuse(ctx, 'Invalid command: GitHub tu bere jen git, příkazy na něm nespustíš');
     if (!flags.has('T')) ctx.err('PTY allocation request failed on channel 0\n');
@@ -582,9 +585,10 @@ function scp(ctx, args) {
   const side = (text) => {
     const match = /^([^/:]+):(.*)$/s.exec(text);
     if (!match) return { fs: ctx.fs, user: ctx.user, path: ctx.path(text), text, host: ctx.H };
-    const link = connect(ctx, { target: match[1], options: given, identities: values.i ?? [], port: values.P?.[0], verbose: flags.has('v') });
+    const call = { target: match[1], options: given, identities: values.i ?? [], port: values.P?.[0] };
+    const link = connect(ctx, { ...call, verbose: flags.has('v') });
     if (!link || link.host.role === 'git') return null;
-    noteLogin(ctx, link, { command: 'scp' });
+    noteLogin(ctx, link, { call, command: 'scp' });
     const home = homeOf(link.user);
     return { fs: link.host.fs, user: link.user, path: vfs.resolve(home, match[2] || '.', home, { fs: link.host.fs, user: link.user }), text: match[2] || '.', host: link.host, far: true };
   };
@@ -648,9 +652,14 @@ function keygen(ctx, args) {
       return 0;
     }
     ctx.out(`Key has comment '${key.comment}'\n`);
-    const fresh = canAsk(ctx) ? newPassphrase(ctx, 'Enter new passphrase (empty for no passphrase): ') : null;
+    const fresh = values.N ? secret(values.N.at(-1)) : canAsk(ctx) ? newPassphrase(ctx, 'Enter new passphrase (empty for no passphrase): ') : null;
     if (fresh === null) return 1;
-    ctx.fs[path].c = privateText({ ...key, lock: fresh });
+    try {
+      vfs.write(ctx.fs, path, privateText({ ...key, lock: fresh }), ctx.user);
+    } catch (error) {
+      if (!(error instanceof vfs.FsError)) throw error;
+      return refuse(ctx, `Saving key "${path}" failed: ${error.message}`);
+    }
     ctx.out('Your identification has been saved with the new passphrase.\n');
     return 0;
   }
@@ -664,8 +673,13 @@ function keygen(ctx, args) {
   const shown = file ?? typed;
   const folder = vfs.parent(path);
   if (!ctx.fs[folder] && folder === `${home}/.ssh`) {
-    ctx.fs[folder] = vfs.dir(ctx.user, 0o700);
-    if (!calm) ctx.out(`Created directory '${folder}'.\n`);
+    try {
+      sshFolder(ctx.fs, folder, ctx.user);
+      if (!calm) ctx.out(`Created directory '${folder}'.\n`);
+    } catch (error) {
+      if (!(error instanceof vfs.FsError)) throw error;
+      ctx.err(`Could not create directory '${folder}': ${error.message}\n`);
+    }
   }
   if (ctx.fs[path]) {
     ctx.out(`${path} already exists.\n`);
@@ -729,6 +743,8 @@ function knownHostTool(ctx, path, { remove, find, print }) {
     return refuse(ctx, `Cannot stat ${path}: ${error.message}`, 255);
   }
   const name = remove ?? find;
+  // Nový soubor vzniká vedle a starý se jen přejmenuje, takže rozhodují práva složky, ne souboru.
+  if (remove && !vfs.can(ctx.fs[vfs.parent(path)], ctx.user, 2)) return refuse(ctx, 'mkstemp: Permission denied', 255);
   const hits = knownHosts(text).filter(({ names }) => names.includes(name));
   if (find) {
     for (const { line, blob } of hits) {
@@ -744,8 +760,9 @@ function knownHostTool(ctx, path, { remove, find, print }) {
   }
   const gone = new Set(hits.map(({ line }) => line));
   const node = ctx.fs[path];
+  if (ctx.fs[`${path}.old`]?.t === 'd') return refuse(ctx, `unlink ${path}.old: Is a directory`, 255);
   ctx.fs[`${path}.old`] = { ...node };
-  node.c = text.split('\n').filter((_, index) => !gone.has(index + 1)).join('\n');
+  ctx.fs[path] = { ...vfs.file(text.split('\n').filter((_, index) => !gone.has(index + 1)).join('\n'), ctx.user, node.m & 0o644), mine: true };
   ctx.out(`${hits.map(({ line }) => `# Host ${name} found: line ${line}\n`).join('')}${path} updated.\nOriginal contents retained as ${path}.old\n`);
   return 0;
 }
@@ -802,10 +819,10 @@ function copyId(ctx, args) {
   if (!link || link.host.role === 'git') return 1;
   const { host, user } = link;
   const file = keysFile(user);
-  if (!host.fs[vfs.parent(file)]) host.fs[vfs.parent(file)] = vfs.dir(user, 0o700);
   const old = vfs.textAt(host.fs, file) ?? '';
   const text = `${old}${old && !old.endsWith('\n') ? '\n' : ''}${fresh.map(publicLine).join('')}`;
   try {
+    sshFolder(host.fs, vfs.parent(file), user);
     vfs.write(host.fs, file, text, user, { mode: 0o600 });
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;

@@ -3,6 +3,7 @@ import * as game from './game.js';
 import { secret } from './sshkeys.js';
 import { COURSES } from '../content/courses.js';
 import { explain } from '../content/course-errors.js';
+import { isResults, isWhole } from './course-save.js';
 
 /** Zvedne se, když se změní lekce tak, že rozdělaná by neseděla. Hotové lekce hráči zůstanou. */
 export const COURSE_VERSION = 1;
@@ -282,23 +283,8 @@ export function view(S) {
 
 export const serialize = (S) => JSON.stringify(S);
 
-const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
-/** Okno na očích má svoje věci přímo ve stavu a v seznamu null, každé další v něm musí být celé. */
-const windowsFit = ({ windows, window }, model) => windows.length === model.windows.length && windows.every((one, index) => (index === window ? one === null : one !== null && same(model.windows[1], one)));
-/** Shell každého okna začíná na notebooku a každé přihlášení v něm vede na stroj, který kurz zná. */
-const shellFits = (S, { shell }, [first]) => shell[0]?.host === 'notebook' && shell.every((frame) => frame !== null && typeof frame === 'object' && Object.hasOwn(S.hosts, frame.host)
-  && ['user', 'cwd', 'sid'].every((key) => typeof frame[key] === typeof first[key]) && (frame.forwards ?? []).every((one) => typeof one?.port === 'number' && typeof one.toPort === 'number')
-  && (frame.exported ?? []).every((name) => typeof name === 'string') && Object.values(frame.env ?? {}).every((value) => typeof value === 'string'));
-/** Na kopii vyzkouší, že se v každém okně dá psát a odhlásit. Co spadne tady, to by jinak spadlo hráči. */
-const tryWindows = (S) => S.course.windows.forEach((_, index) => {
-  const T = structuredClone(S);
-  if (T.mode?.type === 'ask') T.mode = null;
-  switchWindow(T, index);
-  T.mode = null;
-  run(T, 'ls');
-  for (const _frame of [...T.shell].slice(1)) run(T, 'exit');
-});
-const isResults = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((one) => typeof one?.helped === 'boolean');
+/** Svět, který hra umí ukázat i hrát: celý a na kroku, který lekce má. */
+const sound = (S, model) => S.course.lesson === model.course.lesson && S.course.finished === !stepOf(S);
 /** Načte uložený kurz. Rozdělanou lekci, které nerozumí, začne znovu, ale hotové lekce nechá. Vrací vždycky hratelný stav. */
 export function restore(text, seed) {
   let results = {};
@@ -308,12 +294,9 @@ export function restore(text, seed) {
     const S = JSON.parse(text);
     if (isResults(S.course.results)) ({ results, lesson } = S.course);
     const model = startLesson(S.course.lesson, { seed: S.seed });
-    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && windowsFit(S.course, model.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name])) && [S, ...S.course.windows].every((one) => !one || shellFits(S, one, model.shell))) {
+    if (S.course.v === COURSE_VERSION && isWhole(S, model) && [S, S.mode?.before, S.course.backup].every((one) => !one || sound(one, model))) {
       if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
-      if ([S, ...S.course.windows].some((one) => one && !one.term.every(({ s }) => typeof s === 'string'))) throw new Error('nečitelný terminál');
       view(S); // co nejde ukázat, to nejde ani hrát
-      tryWindows(S);
-      if (S.mode?.type === 'ask') answer(structuredClone(S), '');
       return S;
     }
   } catch { /* poškozený zápis: začne se znovu, viz níž */ }

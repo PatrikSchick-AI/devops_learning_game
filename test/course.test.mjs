@@ -137,6 +137,7 @@ const type = (S, ...lines) => {
       course.closeEditor(S);
     } else if (S.mode?.type === 'ask') course.answer(S, line);
     else course.run(S, line);
+    assert.doesNotMatch(S.course.advice ?? '', /undefined|null|NaN|\[object/, 'rada nesmí ukázat díru v programu');
   }
   return S;
 };
@@ -1022,6 +1023,13 @@ test('přihlášení z úkolu platí, dokud by stejný příkaz prošel stejným
   assert.deepEqual(done(agent), [true, false, true]);
   assert.deepEqual(done(type(agent, 'mv .ssh/config .ssh/pryc')), [true, false, false]);
   assert.deepEqual(done(type(agent, 'ssh deploy@203.0.113.12 uptime')), [true, false, true], 'jiný příkaz se stejným klíčem platí taky');
+  // Volba, která nic nemění, na tom nic nemění.
+  type(agent, 'mv .ssh/pryc .ssh/config', 'ssh -p 22 vps-02 uptime', 'mv .ssh/config .ssh/pryc');
+  assert.deepEqual(done(agent), [true, false, true], 'přihlášení přes adresu pořád platí');
+  const port = await atStep('agent', 'sam');
+  type(port, 'ssh-add .ssh/id_github', 'zelena-rukavice', 'ssh-add -t 1h .ssh/id_ed25519', 'modra-ponozka', 'ssh -p 22 vps-02 uptime');
+  assert.deepEqual(done(port), [true, false, true]);
+  assert.deepEqual(done(type(port, 'mv .ssh/config .ssh/pryc')), [true, false, false]);
   // Klíč s vlastním jménem a volbou -i je v pořádku, i když ho samotné ssh nenajde.
   const own = await atStep('klic-na-server', 'sam');
   type(own, 'exit', 'ssh-keygen -N x -f .ssh/muj', 'ssh-copy-id -i .ssh/muj.pub deploy@203.0.113.12', 'yes', 'pes-okno-17', "ssh deploy@203.0.113.12 'chmod 700 .ssh; chmod 600 .ssh/authorized_keys'", 'pes-okno-17', 'ssh -i .ssh/muj deploy@203.0.113.12', 'x');
@@ -1072,6 +1080,15 @@ test('vysvětlení výpisu nemluví o něčem, co hráč na obrazovce neměl', a
     ['agent', 'otrava', 'ssh vps-01 uptim', 'modra-ponozka', 'clear', 'ssh vps-01 true', 'modra-ponozka'],
     ['agent', 'otrava', 'ssh vps-01 uptim', 'modra-ponozka', 'ssh vps-01 uptime > /dev/null', 'modra-ponozka'],
     ['vlastni-klice', 'prazdno', 'ssh-keygen -q -N x -f .ssh/id_ed25519', 'ls -la ~/.ssh'],
+    ['vlastni-klice', 'prazdno', 'ssh-keygen -q -N x -f .ssh/id_github', 'ls -la ~/.ssh'],
+    ['vlastni-klice', 'prazdno', 'echo x > .ssh/config', 'ls -la ~/.ssh'],
+    ['vlastni-klice', 'prava', 'chmod 644 .ssh/id_ed25519', 'ls -l ~/.ssh'],
+    ['vlastni-klice', 'odvod', 'echo jiny > .ssh/id_ed25519.pub', 'ssh-keygen -y -f ~/.ssh/id_ed25519', 'modra-ponozka'],
+    ['vlastni-klice', 'odvod', 'ssh-keygen -p -N "" -f .ssh/id_ed25519', 'modra-ponozka', 'ssh-keygen -y -f ~/.ssh/id_ed25519'],
+    ['klic-na-server', 'prava', 'chmod 755 ~/.ssh', 'ls -la ~/.ssh'],
+    ['vic-klicu', 'dukaz', 'ssh-keygen -N x -f .ssh/treti', 'ssh-copy-id -i .ssh/treti.pub vps-01', 'modra-ponozka', 'ssh -i ~/.ssh/id_github -o PreferredAuthentications=publickey deploy@203.0.113.11'],
+    ['zabezpeceni', 'soubory', 'sudo sed -i s/yes/no/ /etc/ssh/sshd_config.d/50-cloud-init.conf', 'ls /etc/ssh/sshd_config.d'],
+    ['ztraceny-notebook', 'kdo', 'ssh vps-01 "cat .ssh/authorized_keys > a; cat a a > .ssh/authorized_keys"', 'ssh vps-01 cat .ssh/authorized_keys'],
     ['klic-na-server', 'rozbij', 'chmod 777 ~/.ssh; ls -ld ~/.ssh'],
     ['zabezpeceni', 'zapis', 'echo PasswordAuthentication no > x; echo KbdInteractiveAuthentication no >> x; echo PermitRootLogin no >> x; sudo cp x /etc/ssh/sshd_config.d/10-x.conf; sudo systemctl reload ssh'],
     ['agent', 'pridej', 'ssh-add -q .ssh/id_ed25519', 'modra-ponozka'],
@@ -1128,6 +1145,28 @@ test('kurz s porušeným kterýmkoliv oknem začne lekci znovu a jde hrát', asy
   }
 });
 
+test('poškozený tunel, záloha úkolu ani svět pod dotazem hru neshodí', async () => {
+  const tunnel = type(course.startLesson('kopie-a-tunely', { seed: 7 }), 'okno 2', 'ssh -N -L 8080:localhost:3000 vps-01', 'okno 1');
+  const task = await atStep('zabezpeceni', 'sam');
+  const asked = type(await atStep('agent', 'pridej'), 'ssh-add .ssh/id_ed25519');
+  assert.equal(asked.mode.type, 'ask');
+  const cases = [
+    [tunnel, (S) => { delete S.course.windows[1].mode.forwards; }], [tunnel, (S) => { S.course.windows[1].mode.host = 'nikde'; }], [tunnel, (S) => { S.course.windows[1].mode.forwards = [null]; }],
+    [task, (S) => { delete S.course.backup.shell[0].cwd; }], [task, (S) => { S.course.backup = {}; }], [task, (S) => { S.course.backup.course.step = 99; }], [task, (S) => { S.course.backup.hosts['vps-02'].sshd = null; }],
+    [asked, (S) => { delete S.mode.before.shell; }], [asked, (S) => { S.mode.answers = 7; }], [asked, (S) => { S.hosts.notebook.fs['/home/dev/.ssh/id_ed25519'].c = 7; }],
+  ];
+  for (const [index, [S, harm]] of cases.entries()) {
+    const fine = course.restore(course.serialize(S), 2);
+    assert.equal(fine.course.step, S.course.step, 'nepoškozený se načte');
+    const data = JSON.parse(course.serialize(S));
+    data.course.results = { agent: { helped: false } };
+    harm(data);
+    const back = course.restore(JSON.stringify(data), 2);
+    assert.deepEqual([back.course.lesson, back.course.step, back.course.backup, back.course.results], [S.course.lesson, 0, null, { agent: { helped: false } }], `poškození ${index} se pozná`);
+    type(back, 'curl localhost:8080', 'okno 2', 'ls');
+  }
+});
+
 test('kdo se hlásí jako někdo jiný, dozví se to hned, i když krok zrovna splnil', async () => {
   const S = type(await atStep('prvni-prihlaseni', 'zavolej'), 'ssh 203.0.113.11');
   assert.equal(now(S), 'zavolej');
@@ -1155,6 +1194,72 @@ test('klíč poznává úkol podle něj samotného, ne podle jména souboru', as
   assert.equal(met()[2], true, 'přejmenovaný klíč otevírá pořád totéž');
   type(box.S, 'ssh-copy-id -i .ssh/hub.pub deploy@203.0.113.12', 'pes-okno-17');
   assert.deepEqual(met().slice(0, 3), [false, false, false], 'přejmenovaný klíč není třetí klíč');
+});
+
+test('klíč, který ssh odmítne použít, neotevírá nic, ani když ho server zná', async () => {
+  const { box: { S } } = await atTask('vic-klicu');
+  type(S, 'ssh-keygen -N x -f .ssh/dva', 'ssh-copy-id -i .ssh/dva.pub deploy@203.0.113.12', 'pes-okno-17', 'chmod 644 .ssh/id_ed25519');
+  assert.deepEqual(done(S), [true, true, false, false]);
+  assert.match(S.course.advice, /chmod 600 ~\/\.ssh\/id_ed25519/);
+  assert.deepEqual(done(type(S, 'chmod 600 .ssh/id_ed25519')), [true, true, true, false]);
+  assert.deepEqual(done(type(S, 'chmod 640 .ssh/id_github')), [true, true, false, false]);
+  assert.match(S.course.advice, /chmod 600 ~\/\.ssh\/id_github/);
+  type(S, 'chmod 600 .ssh/id_github', 'echo "PubkeyAuthentication no" >> .ssh/config');
+  assert.deepEqual(done(S), [true, true, false, false]);
+  assert.match(S.course.advice, /ssh -i ~\/\.ssh\/id_github git@github\.com/, 'volba platí jen pro poslední Host');
+});
+
+test('přihlášení druhým ze dvou platných klíčů platí stejně jako prvním', async () => {
+  const { box: { S } } = await atTask('vic-klicu');
+  for (const name of ['a', 'b']) type(S, `ssh-keygen -N x -f .ssh/${name}`, `ssh-copy-id -i .ssh/${name}.pub deploy@203.0.113.12`, 'pes-okno-17');
+  type(S, 'nano .ssh/config', [`${S.hosts.notebook.fs['/home/dev/.ssh/config'].c}\nHost vps-02\n  HostName 203.0.113.12\n  User deploy\n  IdentityFile ~/.ssh/a\n  IdentityFile ~/.ssh/b\n`]);
+  assert.equal(now(type(S, 'ssh vps-02', '')), 'sam');
+  assert.match(S.mode.prompt, /\.ssh\/b'/);
+  assert.equal(now(type(S, 'x')), 'hotovo');
+});
+
+test('klíč bez správné veřejné poloviny není pár', async () => {
+  const { box: { S } } = await atTask('vlastni-klice');
+  type(S, 'echo MOJE > .ssh/id_github.pub', 'chmod 400 .ssh/id_github.pub', 'ssh-keygen -C dev@github -N x -f .ssh/id_github', 'ssh-keygen -lf .ssh/id_github');
+  assert.deepEqual(done(S), [false, true, true, true]);
+  assert.match(S.course.advice, /veřejná polovina chybí nebo patří k jinému/);
+  assert.equal(now(type(S, 'rm -f .ssh/id_github.pub', 'ssh-keygen -y -f .ssh/id_github > .ssh/id_github.pub', 'x')), 'hotovo');
+});
+
+test('nástroje nepřepíšou nic, kam by se skutečné nedostaly', async () => {
+  const known = (S) => S.hosts.notebook.fs['/home/dev/.ssh/known_hosts'].c;
+  const dir = await atStep('zmeneny-klic', 'zapomen');
+  const old = known(dir);
+  type(dir, 'mkdir .ssh/known_hosts.old', 'echo MOJE > .ssh/known_hosts.old/data', 'ssh-keygen -R 203.0.113.11');
+  const { fs } = dir.hosts.notebook;
+  assert.deepEqual([dir.shell[0].last, fs['/home/dev/.ssh/known_hosts.old'].t, fs['/home/dev/.ssh/known_hosts.old/data'].c, known(dir)], [255, 'd', 'MOJE\n', old]);
+  assert.match(termText(dir), /unlink \/home\/dev\/\.ssh\/known_hosts\.old: Is a directory/);
+  assert.match(dir.course.advice, /known_hosts\.old` je složka/);
+  assert.equal(now(type(dir, 'rm -r .ssh/known_hosts.old', 'chmod 400 .ssh/known_hosts', 'ssh-keygen -R 203.0.113.11')), 'novy', 'soubor jen ke čtení se vymění, rozhodují práva složky');
+
+  const shut = type(await atStep('zmeneny-klic', 'zapomen'), 'chmod 500 .ssh', 'ssh-keygen -R 203.0.113.11');
+  assert.equal(known(shut), old);
+  assert.match(shut.course.advice, /chmod 700 ~\/\.ssh/);
+
+  const lock = type(await atStep('klic-na-server', 'sam'), 'exit', 'chmod 400 .ssh/id_ed25519');
+  const key = lock.hosts.notebook.fs['/home/dev/.ssh/id_ed25519'].c;
+  type(lock, 'ssh-keygen -p -N nove -f .ssh/id_ed25519', 'modra-ponozka');
+  assert.match(termText(lock), /Saving key ".*id_ed25519" failed: Permission denied/);
+  assert.equal(lock.hosts.notebook.fs['/home/dev/.ssh/id_ed25519'].c, key);
+
+  const home = await atStep('klic-na-server', 'nahraj');
+  home.hosts['vps-01'].fs['/home/deploy'].o = 'root';
+  type(home, 'ssh-copy-id -i .ssh/id_ed25519.pub deploy@203.0.113.11', 'vlak-mlha-42');
+  assert.equal(home.hosts['vps-01'].fs['/home/deploy/.ssh'], undefined);
+  assert.equal(now(home), 'nahraj');
+});
+
+test('kdo si z nastavení serveru nechá jen jména voleb, dozví se, že chybí hodnoty', async () => {
+  const S = type(await atStep('zabezpeceni', 'stav'), 'sudo sshd -T | grep -oE "passwordauthentication|permitrootlogin"');
+  assert.equal(now(S), 'stav');
+  assert.match(S.course.advice, /`passwordauthentication` vidíš jen jméno, hodnotu ti filtr zahodil/);
+  assert.match(type(S, 'sudo sshd -T | grep passwordauth').course.advice, /`permitrootlogin` vidíš jen jméno/);
+  assert.equal(now(type(S, 'sudo sshd -T | grep permitroot')), 'soubory');
 });
 
 test('klíč k serverům smí znát i GitHub, v agentovi vadí jen ten druhý', async () => {

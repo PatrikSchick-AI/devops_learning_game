@@ -302,18 +302,23 @@ export function copyFile(node, targetFs, target, user, keep = false) {
   if (node.bin) made.bin = node.bin;
 }
 
+/** Zkopíruje i složku. Co v ní uživatel nesmí číst, vynechá jako skutečné `cp -r` a vrátí to v seznamu. */
 export function copy(fs, from, to, user, keep = false) {
-  if (from === NOWHERE) return void write(fs, to, '', user);
-  const folders = [];
-  for (const key of subtree(fs, from)) {
+  const [folders, skipped] = [[], []];
+  if (from === NOWHERE) write(fs, to, '', user);
+  else for (const key of subtree(fs, from)) {
+    if (skipped.some((path) => key.startsWith(prefix(path)))) continue;
     const node = fs[key];
     const target = to + key.slice(from.length);
+    const closed = !can(node, user, 4, fs) || (node.t === 'd' && !can(node, user, 1, fs));
+    if (closed && key !== from) skipped.push(key); // ze zavřené složky vznikne aspoň prázdná
     if (node.t === 'f') {
+      if (skipped.includes(key)) continue;
       read(fs, key, user);
       copyFile(node, fs, target, user, keep);
       continue;
     }
-    if (!can(node, user, 4, fs)) throw new FsError('Permission denied');
+    if (closed && key === from) throw new FsError('Permission denied');
     if (!fs[target]) {
       mkdir(fs, target, user);
       folders.push([node, target]);
@@ -325,6 +330,7 @@ export function copy(fs, from, to, user, keep = false) {
     if (keep && user === 'root') own(fs[target], node);
     if (keep && node.at) fs[target].at = node.at;
   }
+  return skipped;
 }
 
 /** Volné jméno hned vedle, aby se nic nepřepsalo. `ends` jsou koncovky, které musí být volné zároveň, třeba u páru klíčů. */

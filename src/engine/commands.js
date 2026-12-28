@@ -257,6 +257,7 @@ function transferError(ctx, name, word, to, message) {
   if (message.endsWith('into itself')) return name === 'mv' ? `cannot move '${word}' to a subdirectory of itself, '${to}'` : `cannot copy a directory, '${word}', into itself, '${to}'`;
   if (name === 'mv') return `cannot move '${word}' to '${to}': ${message}`;
   if (node.t === 'f' && !vfs.can(node, ctx.user, 4, ctx.fs)) return `cannot open '${word}' for reading: ${message}`;
+  if (node.t === 'd' && ![4, 1].every((bit) => vfs.can(node, ctx.user, bit, ctx.fs))) return `cannot access '${word}': ${message}`;
   return `cannot create ${node.t === 'd' ? 'directory' : 'regular file'} '${to}': ${message}`;
 }
 
@@ -287,17 +288,16 @@ const copyMove = (name) => (ctx, args) => {
     if (name === 'mv' && vfs.essential(from) && node.t !== 'f') throw new vfs.FsError(FORBIDDEN);
     if (name === 'cp' && node.t === 'd' && !['r', 'R', 'a'].some((flag) => flags.has(flag))) throw new vfs.FsError('-r not specified; omitting directory');
     vfs.subtree(ctx.fs, from).forEach((path) => noteLog(ctx.S, ctx.H, path));
-    if (name === 'mv') relocate(ctx.H, from, to, ctx.user);
-    else {
-      vfs.copy(ctx.fs, from, to, ctx.user, flags.has('a') || flags.has('p'));
-      if (node.t === 'd') carry(ctx.H, from, to, false);
-    }
+    if (name === 'mv') return relocate(ctx.H, from, to, ctx.user);
+    const skipped = vfs.copy(ctx.fs, from, to, ctx.user, flags.has('a') || flags.has('p'));
+    if (node.t === 'd') carry(ctx.H, from, to, false);
+    for (const path of skipped) ctx.err(`cp: cannot ${ctx.fs[path].t === 'd' ? 'access' : 'open'} '${word.replace(/\/+$/, '')}${path.slice(from.length)}'${ctx.fs[path].t === 'd' ? '' : ' for reading'}: Permission denied\n`);
+    return skipped.length;
   };
   return words.reduce((code, word) => {
     const to = landing(ctx, word, target);
     try {
-      transfer(word, to);
-      return code;
+      return transfer(word, to) ? 1 : code;
     } catch (error) {
       if (!(error instanceof vfs.FsError)) throw error;
       ctx.err(`${name}: ${transferError(ctx, name, word, to, error.message)}\n`);

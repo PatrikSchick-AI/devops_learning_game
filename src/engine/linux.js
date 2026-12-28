@@ -622,13 +622,15 @@ const since = (t, clock) => { const d = new Date(t * 1000); return `since ${DAYS
 const running = ({ pid, cmd }, name) => `   Main PID: ${pid} (${nameOf(cmd)})\n      Tasks: 1 (limit: 2315)\n     Memory: 3.8M (peak: 3.8M)\n        CPU: 8ms\n     CGroup: /system.slice/${name}\n             └─${pid} ${cmd}\n`;
 const CHANGED = (name) => `Warning: The unit file, source configuration file or drop-ins of ${name} changed on disk. Run 'systemctl daemon-reload' to reload units.\n`;
 
+/** Jediný časovač, který server má. Obsluhuje ho sdílený `systemctl`. */
+const TIMER = 'logrotate.timer';
 /** Služba, kterou si přinesl systém. */
 const systemUnit = (name) => SYSTEM.find(({ unit }) => unit && `${unit}.service` === name);
 /** Naběhne služba po startu serveru? Řekne to její soubor na disku: bez [Install] ji zapnout nejde, je `static`. */
 function keptOf({ S, H: host }, name) {
   const system = systemUnit(name);
   if (system) return system.kept ?? 'enabled';
-  if (!unitFile(host, name)) return null;
+  if (!unitFile(host, name)) return name === TIMER ? 'enabled' : null;
   return loadUnit(S, host, name).enabled ? 'enabled' : parseUnit(unitFile(host, name).c).wanted.length ? 'disabled' : 'static';
 }
 
@@ -640,6 +642,7 @@ function status(ctx, name) {
     return 0;
   }
   const source = unitFile(host, name);
+  if (name === TIMER && !source) return control(ctx, ['status', name]);
   if (!source && !host.units[name]) return refuse(ctx, `Unit ${name} could not be found.`, 4);
   const unit = loadUnit(S, host, name);
   const { def, main, active, failed } = unit;
@@ -705,9 +708,8 @@ function systemctl(ctx, args) {
   if (verb === 'is-enabled' && names.length) {
     const codes = names.map((name) => {
       const kept = keptOf(ctx, name);
-      if (kept === null) return control(ctx, [verb, name]) && 4; // neznámá jednotka, nebo časovač
-      ctx.out(`${kept}\n`);
-      return kept === 'disabled' ? 1 : 0;
+      ctx.out(`${kept ?? 'not-found'}\n`);
+      return kept ? Number(kept === 'disabled') : 4;
     });
     return codes.includes(0) ? 0 : Math.max(...codes); // stačí jedna zapnutá
   }

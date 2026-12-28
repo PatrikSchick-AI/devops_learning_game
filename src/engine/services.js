@@ -411,7 +411,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     if (verb === 'status') ctx.err(`Unit ${name} could not be found.\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'inactive\n' : 'not-found\n');
     else ctx.err(`Failed to ${verb} ${name}: Unit ${name} not found.\n`);
-    return verb === 'status' ? 4 : 5;
+    return verb === 'status' || verb.startsWith('is-') ? 4 : 5;
   }
   if (verb === 'cat') {
     if (source && !vfs.readable(host.fs, `${SYSTEMD}/${name}`, ctx.user)) {

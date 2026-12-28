@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as course from '../src/engine/course.js';
 import * as vfs from '../src/engine/fs.js';
 import { LINUX_COURSE } from '../src/content/course-linux.js';
+import { createPlayer } from './kurz-hrac.mjs';
 import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
 
 const vps = (S) => S.hosts['vps-01'];
@@ -53,6 +54,10 @@ test('soubory a práva vypisují totéž co coreutils v Ubuntu 24.04', () => {
     ['cp b c', "cp: -r not specified; omitting directory 'b'\n"],
     ['rm b', "rm: cannot remove 'b': Is a directory\n"],
   ]) says(S, line, expected);
+  // Co nesmí číst, to cp -r vynechá, ohlásí a zbytek zkopíruje.
+  type(S, 'mkdir -p s/d; touch s/a s/b s/c s/d/x; chmod 200 s/b; chmod 000 s/d');
+  says(S, 'cp -r s z; echo $?; ls z', "cp: cannot access 's/d': Permission denied\ncp: cannot open 's/b' for reading: Permission denied\n1\na  c  d\n");
+  type(S, 'chmod 700 s/d z/d', 'rm -rf s z');
   // Jméno s mezerou je v terminálu v apostrofech a ostatní se o ně odsadí.
   type(S, 'rm -r a b', "touch 'a b' c");
   says(S, 'ls', "'a b'   c\n");
@@ -225,6 +230,8 @@ test('soubor služby: co systemd bere, co odmítne a co simulátor přizná, že
   assert.match(type(S, 'systemctl status holy'), /holy\.service; static\)/);
   says(S, 'systemctl is-enabled holy; echo $?', 'static\n0\n');
   says(S, 'systemctl is-enabled logrotate.timer; echo $?; systemctl is-enabled undefined; echo $?', 'enabled\n0\nnot-found\n4\n');
+  says(S, 'systemctl is-active logrotate.timer undefined; systemctl status logrotate.timer', 'active\ninactive\n● logrotate.timer\n     Active: active\n');
+  says(S, 'sudo mv /etc/systemd/system/holy.service /tmp/; systemctl is-enabled holy; echo $?; systemctl is-active neni; echo $?', 'not-found\n4\ninactive\n4\n');
   const unit = (rows) => { save(S, '/etc/systemd/system/z.service', `[Service]\nUser=deploy\nWorkingDirectory=/srv/krypta\n${rows}\n`); return type(S, 'sudo systemctl daemon-reload', 'sudo systemctl restart z'); };
   assert.match(unit('ExecStart=-'), /has a bad unit file setting/);
   assert.match(unit('ExecStart=krypta/krypta-server'), /has a bad unit file setting/);
@@ -353,6 +360,10 @@ test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor o
   const moved = await task('cteni');
   moved.go('mv /srv/krypta/mapy/archiv/2025 /srv/krypta/stare', 'find /srv -name duchove.ini > ~/kde.txt');
   assert.deepEqual(goals(moved.S), [false, true]);
+  for (const [from, right] of [['/srv/.', true], ['//srv/krypta/logs/..', true], ['.', false]]) {
+    moved.go(`cd /srv; find ${from} -name duchove.ini > ~/kde.txt; cd`);
+    assert.equal(goals(moved.S)[1], right, from);
+  }
   // Dvě kopie, dvě cesty: patří tam jedna a rada řekne, jak ji vybrat.
   const twice = await task('cteni');
   twice.go('cp /srv/krypta/mapy/archiv/2025/duchove.ini /srv/krypta/', 'find /srv -name duchove.ini > ~/kde.txt');
@@ -371,10 +382,10 @@ test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor o
   assert.match(elsewhere.S.course.advice, /má `petr` domov v `\/srv\/petr`/);
   elsewhere.go('sudo mkdir /srv/petr', 'sudo chown petr: /srv/petr');
   assert.equal(goals(elsewhere.S)[0], true);
-  for (const home of ['/srv/petr/', '/srv//petr', '/srv/krypta/../petr/.']) {
+  for (const [home, right] of [['/srv/petr/', true], ['/srv//petr', true], ['/srv/krypta/../petr/.', true], ['/srv/chybi/../petr', false]]) {
     elsewhere.go(`sudo sed -i 's,^\\(petr:.*:\\)/[^:]*:,\\1${home}:,' /etc/passwd`);
     assert.ok(vps(elsewhere.S).fs['/etc/passwd'].c.includes(`:${home}:`), home);
-    assert.equal(goals(elsewhere.S)[0], true, home);
+    assert.equal(goals(elsewhere.S)[0], right, home);
   }
   const mine = await task('procesy');
   mine.go('mkdir /srv/krypta/stare.lock', 'pkill preklad-map', 'pkill pocitadlo', 'pkill -KILL odesilac', 'rm /srv/krypta/odesilac.lock');
@@ -494,7 +505,7 @@ test('rada vede ven i z rozbitého světa, jde rovnou vložit a hráči nic nesm
   const early = at('procesy', 'cizi');
   type(early.S, 'sudo mkdir -p /srv/turnaj/vysledky.txt', 'echo poklad | sudo tee /srv/turnaj/vysledky.txt/a', 'kill 772', 'pkill pocitadlo', 'pkill preklad-map', 'pkill -KILL odesilac', 'rm /srv/krypta/odesilac.lock');
   assert.ok(early.S.course.finished, early.S.course.advice);
-  assert.equal(vps(early.S).fs['/srv/turnaj/vysledky.txt.zaloha/a'].c, 'poklad\n');
+  assert.equal(vps(early.S).fs['/srv/turnaj.zaloha/vysledky.txt/a'].c, 'poklad\n');
   // Bez práva na sudo nebo bez klíče už cesta zpátky není, zbývá tlačítko, a to takové, které pomůže.
   for (const line of ['echo x | sudo tee /etc/group', 'echo x | sudo tee /etc/passwd']) {
     const { S, go } = await task('uzivatele');
@@ -533,6 +544,38 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
   maps.screen.type('mkdir mapy; echo poklad | tee mapy/moje.map mapy/drak.map; echo cizi > stahovani/moje.map');
   follow(maps.screen);
   kept(maps.box, 2);
+  // Složka úkolu, kterou si hráč založil dřív, zůstane vedle i s vlastníkem a právy.
+  for (const id of ['procesy', 'sluzby']) {
+    const taken = start(id);
+    type(taken.S, 'sudo mkdir /srv/turnaj', 'sudo chmod 700 /srv/turnaj');
+    await createPlayer(screenOf(taken)).lesson();
+    says(taken.S, "sudo stat -c '%U:%a %n' /srv/turnaj.zaloha", 'root:700 /srv/turnaj.zaloha\n');
+  }
+  // Úklid po Kubovi: co se nezkopíruje, co už v záloze leží a mapa s vlastními právy.
+  for (const [line, check, left] of [
+    ['echo poklad > stahovani/moje.map; chmod 200 stahovani/moje.map', 'sudo cat stahovani_stary/moje.map', 'poklad\n'],
+    ['mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani_stary/drak.map', 'poklad\n'],
+    ['cp -r stahovani zaloha; mkdir zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map', 'poklad\n'],
+    ['mkdir mapy; cp stahovani/drak.map mapy/; chmod 600 mapy/drak.map', "stat -c '%a' mapy/drak.map_stary", '600\n'],
+  ]) {
+    const tidy = await atTask('soubory');
+    tidy.screen.type(line);
+    follow(tidy.screen);
+    says(tidy.box.S, check, left);
+  }
+  // Výsledné soubory, zámek jiného programu a soubor místo složky.
+  for (const [id, line, aside] of [
+    ['cteni', 'echo poklad | tee chyby.txt kde.txt', 'chyby.txt_stary kde.txt_stary'], ['soubory', 'echo poklad > mapy', 'mapy_stary'],
+    ['procesy', 'pkill -9 preklad-map; echo poklad > /srv/krypta/preklad-map.lock', '/srv/krypta/preklad-map.lock_stary'], ['uzivatele', 'echo poklad > /srv/krypta/grafika; chmod 600 /srv/krypta/grafika', '/srv/krypta/grafika_stary'],
+  ]) {
+    const own = await atTask(id);
+    own.screen.type(line);
+    follow(own.screen);
+    says(own.box.S, `cat ${aside}`, 'poklad\n'.repeat(aside.split(' ').length));
+  }
+  const shut = at('cteni', 'presmeruj');
+  type(shut.S, 'echo poklad > varovani.txt');
+  assert.match(shut.S.course.advice, /něco jiného než řádky z logu.*`mv ~\/varovani\.txt ~\/varovani\.txt_stary`/);
   // Nový prázdný soubor na místě zámku není zámek, i když vypadá stejně. Ani začátek úkolu ho nezahodí.
   const { S } = start('procesy');
   type(S, 'cd /srv/krypta', 'mv nahledy.lock old', 'touch nahledy.lock', 'chmod 400 nahledy.lock', 'kill 2214');
@@ -604,13 +647,19 @@ test('poškozené uložení lekce o Linuxu hru neshodí', () => {
   }
 });
 
-test('účty smazané nebo rozbité ručně nic neshodí', () => {
-  for (const line of ['sudo rm /etc/group', 'sudo rm /etc/passwd', 'echo nesmysl | sudo tee /etc/passwd /etc/group', 'sudo rm -r /etc', 'sudo rm -r /home', 'sudo rm -r /srv']) {
-    for (const { id } of LINUX_COURSE.lessons) {
-      const box = start(id);
+test('účty a složky smazané nebo rozbité ručně nic neshodí', async () => {
+  const tasks = {};
+  for (const { id } of LINUX_COURSE.lessons) {
+    const { box, screen } = await atTask(id);
+    screen.help();
+    tasks[id] = course.serialize(box.S);
+  }
+  for (const line of ['sudo rm /etc/group', 'sudo rm /etc/passwd', 'echo nesmysl | sudo tee /etc/passwd /etc/group', 'sudo rm -r /etc', 'sudo rm -r /home', 'sudo rm -r /srv', 'sudo rm -r /srv/krypta', 'sudo rm -r /srv/turnaj ~/stahovani']) {
+    for (const [id, box] of LINUX_COURSE.lessons.flatMap(({ id: one }) => [[one, start(one)], [one, { S: course.restore(tasks[one], 1) }]])) {
       const screen = screenOf(box);
       for (const text of [line, 'id', 'ls -la', 'ps aux', 'touch x', 'sudo useradd eva', 'sudo groupadd nova', 'sudo usermod -aG nova eva', 'sudo -u eva ls', 'chmod 600 x', 'sudo chown root:root x', 'systemctl status krypta', 'journalctl -u krypta', 'cd /srv']) if (!box.S.mode) screen.type(text);
       assert.ok(course.view(box.S).lesson.id === id);
+      assert.doesNotMatch(screen.term(), /Rozdělaná lekce nejde načíst/, `${id}: ${line}`);
     }
   }
 });

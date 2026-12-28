@@ -284,29 +284,12 @@ function identities(ctx, conf, { verbose, quiet = false }) {
   return [...held.filter(({ known }) => known), ...held.filter(({ known }) => !known && !on(conf, 'identitiesonly')), ...files.filter(({ blob }) => !blob || !held.some((key) => key.blob === blob))];
 }
 
-/**
- * Kterým klíčem by teď prošlo samotné `ssh name`, bez voleb: { host, user, blob }, nebo null. Projde stejná pravidla jako `connect`,
- * ale nic nemění, nevypisuje a na nic se neptá. Úkoly podle toho poznají, že zkratka opravdu funguje, a ne že kdysi fungovala.
- */
-export function wouldEnter(ctx, name) {
-  const { conf, error } = settings(ctx, name, { options: {}, identities: [] });
-  const address = conf?.hostname ?? name;
-  const host = error ? null : machineAt(ctx.S, address);
-  if (!host?.up || String(conf.port ?? 22) !== '22' || (host.sshd && !host.sshd.active)) return null;
-  const known = knownHosts(vfs.textAt(ctx.fs, `${homeFor(ctx)}/.ssh/known_hosts`)).filter(({ names }) => names.includes(address));
-  const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey'];
-  if ((known.length && !known.some(({ blob }) => blob === host.hostKey)) || !wanted.includes('publickey') || !methods(host).includes('publickey') || off(conf, 'pubkeyauthentication')) return null;
-  const user = conf.user ?? ctx.user;
-  const id = identities(ctx, conf, { verbose() {}, quiet: true }).find((one) => one.blob && acceptsKey(host, user, one.blob) && (one.agent || privateKey(ctx, one.path).key?.blob === one.blob));
-  return id ? { host: host.name, user, blob: id.blob } : null;
-}
-
-/** Ověří klíč serveru proti known_hosts. Vrací, jestli se dá pokračovat, a když si ho notebook teprve teď zapsal, tak 'added'. */
-function checkHost(ctx, host, address, conf, verbose) {
+/** Ověří klíč serveru proti known_hosts. Vrací, jestli se dá pokračovat, a když ho notebook do téhle chvíle neznal, tak 'added'. */
+function checkHost(ctx, host, user, address, conf, verbose) {
   const { S } = ctx;
   const path = `${homeFor(ctx)}/.ssh/known_hosts`;
   const shown = path.replace(homeFor(ctx), '~');
-  const records = knownHosts(vfs.textAt(ctx.fs, path));
+  const records = knownHosts(vfs.readable(ctx.fs, path, ctx.user) ? vfs.textAt(ctx.fs, path) : ''); // co nejde přečíst, je pro ssh jako prázdné
   const mine = records.filter(({ names }) => names.includes(address));
   const print = fingerprint(host.hostKey);
   verbose(`Server host key: ssh-ed25519 ${print}`);
@@ -343,15 +326,20 @@ Host key verification failed.\n`);
     }
     const others = records.filter(({ blob }) => blob === host.hostKey).map(({ line, names }) => `    ${shown}:${line}: ${names.join(',')}\n`);
     ctx.err(`The authenticity of host '${address} (${host.ip})' can't be established.\nED25519 key fingerprint is: ${print}\n${others.length ? `This host key is known by the following other names/addresses:\n${others.join('')}` : 'This key is not known by any other names.\n'}`);
-    let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host', host.name).trim();
-    while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host', host.name).trim();
+    let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host', { host: host.name, user }).trim();
+    while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host', { host: host.name, user }).trim();
     if (['', 'no'].includes(given.toLowerCase())) {
       ctx.err('Host key verification failed.\n');
       return false;
     }
   }
-  remember(ctx.fs, path, address, host.hostKey, ctx.user);
-  ctx.err(`Warning: Permanently added '${address}' (ED25519) to the list of known hosts.\n`);
+  try {
+    remember(ctx.fs, path, address, host.hostKey, ctx.user);
+    ctx.err(`Warning: Permanently added '${address}' (ED25519) to the list of known hosts.\n`);
+  } catch (error) {
+    if (!(error instanceof vfs.FsError)) throw error;
+    ctx.err(`Failed to add the host to the list of known hosts (${path}).\n`);
+  }
   return 'added';
 }
 
@@ -360,7 +348,7 @@ export function remember(fs, path, address, blob, user) {
   const folder = vfs.parent(path);
   if (!fs[folder]) fs[folder] = vfs.dir(user, 0o700);
   const old = vfs.textAt(fs, path) ?? '';
-  fs[path] = { ...(fs[path] ?? vfs.file('', user, 0o644)), c: `${old}${old && !old.endsWith('\n') ? '\n' : ''}${address} ${publicLine({ blob })}` };
+  vfs.write(fs, path, `${old && !old.endsWith('\n') ? '\n' : ''}${address} ${publicLine({ blob })}`, user, { append: true });
 }
 
 /** Odemkne soukromý klíč. Heslo ke klíči nikam neodchází, ptá se na něj notebook. */
@@ -375,7 +363,7 @@ function unlock(ctx, id, conf) {
     if (on(conf, 'batchmode') || !canAsk(ctx)) return false;
     let given;
     for (let n = 0; n < 3 && given !== key.lock; n += 1) {
-      given = ctx.ask(`Enter passphrase for key '${id.path}': `, 'secret');
+      given = ctx.ask(`Enter passphrase for key '${id.path}': `, 'secret', { path: id.path });
       if (!given) return false;
       missed(ctx.S, given === key.lock ? null : { kind: 'key', host: ctx.host, path: id.path });
     }
@@ -422,7 +410,7 @@ export function connect(ctx, call) {
   verbose('Connection established.');
   const list = identities(ctx, conf, { verbose, quiet: call.quiet }).filter(({ blob }) => !call.only || blob === call.only);
   verbose(`Authenticating to ${address}:22 as '${user}'`);
-  const trust = checkHost(ctx, host, address, conf, verbose);
+  const trust = checkHost(ctx, host, user, address, conf, verbose);
   if (!trust) return null;
 
   const offered = methods(host);
@@ -466,7 +454,7 @@ export function connect(ctx, call) {
     if (off(conf, PASSWORDS[way].option) || on(conf, 'batchmode') || !canAsk(ctx)) continue;
     verbose(`Next authentication method: ${way}`);
     for (let n = 0; n < 3; n += 1) {
-      const given = ctx.ask(PASSWORDS[way].prompt(user, address), 'secret');
+      const given = ctx.ask(PASSWORDS[way].prompt(user, address), 'secret', { host: host.name, user });
       const right = acceptsPassword(host, user, given, way);
       missed(S, right ? null : { kind: 'account', host: host.name, user });
       if (right) {
@@ -489,12 +477,24 @@ export function connect(ctx, call) {
 }
 
 /**
+ * Zkusí nanečisto samotné `ssh name` tak, jak by ho hráč teď napsal v okně se shellem `frame`, a vrátí totéž co `connect`.
+ * Běží na kopii světa skutečným přihlášením, takže se od něj neliší ani v tom, co se povede. Hesla ke klíčům zná, hesla účtů ne.
+ */
+export function rehearse(S, { cwd, env, exported }, name) {
+  const W = { ...S, facts: {}, hosts: structuredClone(S.hosts), course: structuredClone({ ...S.course, backup: null, windows: [], printed: {} }) };
+  const lockOf = (path) => parsePrivate(vfs.textAt(W.hosts.notebook.fs, path) ?? '')?.lock;
+  const ask = (prompt, kind, about) => (kind === 'host' ? 'yes' : (about?.path && lockOf(about.path)) || '');
+  return connect(makeContext(W, { host: 'notebook', user: 'dev', cwd, env, exported, tty: true, emit() {}, ask }), { target: name, options: {}, identities: [] });
+}
+
+/**
  * Zapíše přihlášení a vrátí jeho záznam. `call` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
- * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`, a že se otevřel terminál, `shell`.
+ * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`, první řádek, který vypsal, `said`,
+ * a že se otevřel terminál, `shell`. Přihlášení k serveru, který notebook do té chvíle neznal, má `added`.
  */
 const noteLogin = (ctx, link, call) => {
   const { S } = ctx;
-  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), added: link.added, from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, shell: false, ...call };
+  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), added: link.added, from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, said: '', shell: false, ...call };
   S.course.logins = [...S.course.logins, entry].slice(-60);
   return entry;
 };
@@ -560,7 +560,7 @@ function ssh(ctx, args) {
     return 0;
   }
   const emit = (kind, text) => {
-    noteSeen(S, `remote:${host.name}`, text);
+    entry.said ||= text.split('\n').find((line) => line.trim())?.trim().slice(0, 200) ?? '';
     ctx.emit(kind, text);
   };
   if (command) return (entry.code = runText(makeContext(S, { host: host.name, user, emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command));
@@ -675,16 +675,22 @@ function keygen(ctx, args) {
   const lock = values.N ? secret(values.N.at(-1)) : newPassphrase(ctx, `Enter passphrase for "${shown}" (empty for no passphrase): `);
   if (lock === null) return 1;
   try {
-    vfs.write(ctx.fs, path, '', ctx.user);
+    vfs.write(ctx.fs, path, '', ctx.user, { mode: 0o600 });
   } catch (error) {
     if (!(error instanceof vfs.FsError)) throw error;
     return refuse(ctx, `Saving key "${shown}" failed: ${error.message}`);
   }
   S.course.serial += 1;
   const key = { blob: newBlob(`${S.seed} ${S.course.serial}`), comment: values.C?.at(-1) ?? `${ctx.user}@${ctx.host}`, lock };
-  saveKey(ctx.fs, path, key, ctx.user);
+  if (!calm) ctx.out(`Your identification has been saved in ${path}\n`);
+  try {
+    saveKey(ctx.fs, path, key, ctx.user);
+  } catch (error) {
+    if (!(error instanceof vfs.FsError)) throw error;
+    return refuse(ctx, `Unable to save public key to ${path}.pub: ${error.message}`, 255);
+  }
   if (calm) return 0;
-  ctx.out(`Your identification has been saved in ${path}\nYour public key has been saved in ${path}.pub\nThe key fingerprint is:\n${fingerprint(key.blob)} ${key.comment}\nThe key's randomart image is:\n${randomart(key.blob)}\n`);
+  ctx.out(`Your public key has been saved in ${path}.pub\nThe key fingerprint is:\n${fingerprint(key.blob)} ${key.comment}\nThe key's randomart image is:\n${randomart(key.blob)}\n`);
   return 0;
 }
 

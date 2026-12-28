@@ -58,10 +58,10 @@ export function parsePrivate(text) {
   return { blob: value('verejny'), comment: value('komentar'), lock: value('heslo') === 'zadne' ? '' : value('heslo') };
 }
 
-/** Uloží dvojici klíčů na disk s právy, jaká jim dává ssh-keygen. */
+/** Uloží dvojici klíčů na disk jako ssh-keygen: nový soubor dostane jeho práva, přepsanému zůstanou vlastní. Veřejný, do kterého se psát nesmí, ohlásí chybou. */
 export function saveKey(fs, path, key, owner) {
-  fs[path] = vfs.file(privateText(key), owner, 0o600);
-  fs[`${path}.pub`] = vfs.file(publicLine(key), owner, 0o644);
+  vfs.write(fs, path, privateText(key), owner, { mode: 0o600 });
+  vfs.write(fs, `${path}.pub`, publicLine(key), owner);
 }
 
 /** Záznamy z known_hosts: { line, names, blob }. */

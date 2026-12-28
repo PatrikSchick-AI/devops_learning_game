@@ -51,7 +51,6 @@ export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.
 function prepare(S) {
   S.course.mark = S.course.count;
   S.course.tries = 0;
-  S.course.shown = [];
   const note = stepOf(S)?.begin?.(S);
   if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
@@ -61,12 +60,19 @@ function prepare(S) {
 const waits = (S) => { const next = lessonOf(S).steps[S.course.step + 1]; return S.mode?.type === 'ask' && Boolean(next?.begin ?? next?.goals); };
 const met = (S, step) => (step.goals ? step.goals.every(({ check }) => check(S)) : step.check(S));
 
+/** Co z vypsaného řádku zbylo na obrazovce: celý, nebo po filtru jen některá slova. Slova z různých řádků obrazovky zůstanou zvlášť. */
+function visible(line, screen, rows) {
+  if (screen.includes(line)) return [line];
+  const words = line.split(/\s+/);
+  return rows.map((row) => words.filter((word) => row.has(word)).join(' ')).filter(Boolean);
+}
 /** Výpis se počítá, až když ho má hráč před očima, v terminálu nebo v editoru. Co skončilo v souboru, v /dev/null nebo za filtrem, mu nic neřeklo. */
 function noticed(S, output) {
   const screen = S.mode?.type === 'editor' ? `${output}\n${S.mode.content}` : output;
+  const rows = screen.split('\n').filter((row) => row.trim()).map((row) => new Set(row.trim().split(/\s+/)));
   for (const [key, text] of Object.entries(S.course.printed ?? {})) {
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-    const seen = lines.filter((line) => screen.includes(line));
+    const seen = [...new Set(lines.flatMap((line) => visible(line, screen, rows)))];
     // Kdo si totéž přečte na dvakrát, třeba dvěma grepy, viděl oboje.
     const before = String(S.facts[key] ?? '').slice(-4000).split('\n').filter(Boolean);
     if (seen.length || !lines.length) S.facts[key] = [...new Set([...before, ...seen])].join('\n');
@@ -74,14 +80,13 @@ function noticed(S, output) {
   delete S.course.printed;
 }
 
-/** Co z toho, o čem mluví vysvětlení kroku, už měl hráč v tomhle kroku na obrazovce. */
-function look(S, step, output) {
+/** Sedí vysvětlení kroku k tomu, co vypsal příkaz, který ho dokončil? */
+const described = (S, { shows = [] }, output) => {
   const screen = `${output}\n${S.mode?.prompt ?? ''}`;
-  const fits = (piece) => (typeof piece === 'function' ? piece(S) : typeof piece === 'string' ? screen.includes(piece) : piece.test(screen));
-  S.course.shown = (step?.shows ?? []).flatMap((piece, index) => (S.course.shown?.includes(index) || fits(piece) ? [index] : []));
-}
+  return shows.every((piece) => (typeof piece === 'function' ? piece(S, output) : typeof piece === 'string' ? screen.includes(piece) : piece.test(screen)));
+};
 /** K cíli vede víc cest a ne každá vypíše totéž. Vysvětlení pak nesmí tvrdit, že to hráč vidí. */
-const APART = 'Krok platí, jen jsi na to šel jinak, takže na obrazovce nemáš všechno, o čem je řeč dál. Po příkazu z kroku platí: ';
+const APART = 'Krok platí, jen jsi na to šel jinak, takže tvůj poslední výpis vypadá jinak. Kdo jde přesně podle kroků, vidí tohle: ';
 const resultOf = (S, { id, result }) => (result && S.course.apart?.includes(id) ? APART + result : result ?? null);
 
 /** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
@@ -99,16 +104,15 @@ function settle(S, output = '') {
   noticed(S, output);
   const events = [];
   const just = [];
-  look(S, stepOf(S), output);
   for (let step = stepOf(S); step && !waits(S) && met(S, step); step = stepOf(S)) {
-    if (course.shown.length < (step.shows?.length ?? 0)) course.apart = [...(course.apart ?? []), step.id];
+    if (!described(S, step, output)) course.apart = [...(course.apart ?? []), step.id];
     just.push(step.id);
     events.push({ type: 'step', title: step.title });
     course.step += 1;
     prepare(S);
-    look(S, stepOf(S), output);
   }
-  if (just.length) Object.assign(course, { just, advice: null });
+  // Po hotovém kroku je ticho, ledaže hráč právě stojí někde, kde další krok nepůjde.
+  if (just.length) Object.assign(course, { just, advice: (stepOf(S) && courseOf(S).warning?.(S, output)) || null });
   else course.advice = advise(S, output);
   delete course.missed;
   if (!stepOf(S) && !course.finished) {
@@ -198,20 +202,23 @@ export function answer(S, text) {
   const { mode } = S;
   if (mode?.type !== 'ask') return [];
   // Svět se vrací před příkaz, postup v lekci ne: krok může být hotový už tím, že se příkaz zeptal.
-  const { step, just, mark, results, helped, finished, shown, apart } = S.course;
+  const { step, just, mark, results, helped, finished, apart } = S.course;
   rewind(S, mode.before);
-  Object.assign(S.course, { step, just, mark, results, helped, finished, shown, apart });
+  Object.assign(S.course, { step, just, mark, results, helped, finished, apart });
   return play(S, { text: mode.text, answers: [...mode.answers, mode.kind === 'secret' ? secret(text) : text], before: mode.before });
 }
 
 /** Ctrl+C: zruší dotaz, nebo zavře tunel, který drží terminál. */
 export function interrupt(S) {
+  const told = S.mode?.type === 'ask' ? S.course.advice : null;
   if (S.mode?.type === 'ask') {
     S.term.push({ k: 'ask', s: `${S.mode.prompt}^C` });
     S.mode = null;
     S.shell.at(-1).last = 130;
   } else if (S.mode) game.interrupt(S);
-  return settle(S);
+  const events = settle(S);
+  if (!events.length) S.course.advice ??= told; // rada říká, co napsat, až hráč dotaz zruší, takže musí zůstat vidět
+  return events;
 }
 
 /** Přepne na druhé okno. Uprostřed otázky to nejde: odpověď by se přehrála na světě, který druhé okno mezitím změnilo. */
@@ -280,7 +287,17 @@ const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[k
 const windowsFit = ({ windows, window }, model) => windows.length === model.windows.length && windows.every((one, index) => (index === window ? one === null : one !== null && same(model.windows[1], one)));
 /** Shell každého okna začíná na notebooku a každé přihlášení v něm vede na stroj, který kurz zná. */
 const shellFits = (S, { shell }, [first]) => shell[0]?.host === 'notebook' && shell.every((frame) => frame !== null && typeof frame === 'object' && Object.hasOwn(S.hosts, frame.host)
-  && ['user', 'cwd', 'sid'].every((key) => typeof frame[key] === typeof first[key]) && (frame.forwards ?? []).every((one) => typeof one?.port === 'number' && typeof one.toPort === 'number'));
+  && ['user', 'cwd', 'sid'].every((key) => typeof frame[key] === typeof first[key]) && (frame.forwards ?? []).every((one) => typeof one?.port === 'number' && typeof one.toPort === 'number')
+  && (frame.exported ?? []).every((name) => typeof name === 'string') && Object.values(frame.env ?? {}).every((value) => typeof value === 'string'));
+/** Na kopii vyzkouší, že se v každém okně dá psát a odhlásit. Co spadne tady, to by jinak spadlo hráči. */
+const tryWindows = (S) => S.course.windows.forEach((_, index) => {
+  const T = structuredClone(S);
+  if (T.mode?.type === 'ask') T.mode = null;
+  switchWindow(T, index);
+  T.mode = null;
+  run(T, 'ls');
+  for (const _frame of [...T.shell].slice(1)) run(T, 'exit');
+});
 const isResults = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((one) => typeof one?.helped === 'boolean');
 /** Načte uložený kurz. Rozdělanou lekci, které nerozumí, začne znovu, ale hotové lekce nechá. Vrací vždycky hratelný stav. */
 export function restore(text, seed) {
@@ -295,7 +312,7 @@ export function restore(text, seed) {
       if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
       if ([S, ...S.course.windows].some((one) => one && !one.term.every(({ s }) => typeof s === 'string'))) throw new Error('nečitelný terminál');
       view(S); // co nejde ukázat, to nejde ani hrát
-      run(structuredClone(S), 'ls');
+      tryWindows(S);
       if (S.mode?.type === 'ask') answer(structuredClone(S), '');
       return S;
     }

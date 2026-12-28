@@ -24,6 +24,7 @@ const ERRORS = [
   [/Job for ssh\.service failed/, 'Služba nové nastavení nevzala, protože je v něm chyba. Kde přesně, řekne `sudo sshd -t`.'],
   [/is not a public key file/, 'V tomhle souboru žádný klíč není. Zkontroluj cestu.'],
   [/All keys were skipped/, 'Tenhle klíč už server má, nic se nepřidalo.'],
+  [/Unable to save public key to (\S+): Permission denied/, (match) => `Soukromá polovina je uložená, ale veřejná ne: \`${match[1]}\` už existuje a nesmíš do něj psát. Smaž ho přes \`rm -f\` a klíč vyrob znovu.`],
   [/already exists\./, 'Soubor s tímhle jménem už existuje. Přepsáním bys o původní klíč přišel napořád, radši vyber jiné jméno.'],
   [/(?:^|\s)([^\s:]+): command not found/, (match) => `Příkaz \`${match[1]}\` tu není. Nejspíš překlep, nebo jsi na jiném stroji, než si myslíš. Podívej se na začátek řádku.`],
   [/: (?:Is|Not) a directory/, 'Cesta ukazuje na složku místo souboru, nebo naopak. Zkontroluj ji.'],

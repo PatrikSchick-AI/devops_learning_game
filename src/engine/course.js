@@ -51,6 +51,7 @@ export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.
 function prepare(S) {
   S.course.mark = S.course.count;
   S.course.tries = 0;
+  S.course.shown = [];
   const note = stepOf(S)?.begin?.(S);
   if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
@@ -73,6 +74,16 @@ function noticed(S, output) {
   delete S.course.printed;
 }
 
+/** Co z toho, o čem mluví vysvětlení kroku, už měl hráč v tomhle kroku na obrazovce. */
+function look(S, step, output) {
+  const screen = `${output}\n${S.mode?.prompt ?? ''}`;
+  const fits = (piece) => (typeof piece === 'function' ? piece(S) : typeof piece === 'string' ? screen.includes(piece) : piece.test(screen));
+  S.course.shown = (step?.shows ?? []).flatMap((piece, index) => (S.course.shown?.includes(index) || fits(piece) ? [index] : []));
+}
+/** K cíli vede víc cest a ne každá vypíše totéž. Vysvětlení pak nesmí tvrdit, že to hráč vidí. */
+const APART = 'Krok platí, jen jsi na to šel jinak, takže na obrazovce nemáš všechno, o čem je řeč dál. Po příkazu z kroku platí: ';
+const resultOf = (S, { id, result }) => (result && S.course.apart?.includes(id) ? APART + result : result ?? null);
+
 /** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
 const STUCK = 'Příkaz máš správně, ale krok ani podruhé neplatí, takže se cestou změnilo něco, s čím počítá: třeba soubor nebo klíč, který jsi smazal nebo přepsal. Lekci vrátí do pořádku tlačítko „Od začátku“.';
 function advise(S, output) {
@@ -88,11 +99,14 @@ function settle(S, output = '') {
   noticed(S, output);
   const events = [];
   const just = [];
+  look(S, stepOf(S), output);
   for (let step = stepOf(S); step && !waits(S) && met(S, step); step = stepOf(S)) {
+    if (course.shown.length < (step.shows?.length ?? 0)) course.apart = [...(course.apart ?? []), step.id];
     just.push(step.id);
     events.push({ type: 'step', title: step.title });
     course.step += 1;
     prepare(S);
+    look(S, stepOf(S), output);
   }
   if (just.length) Object.assign(course, { just, advice: null });
   else course.advice = advise(S, output);
@@ -126,9 +140,9 @@ export function retryTask(S) {
 
 /** Příkaz se potřebuje na něco zeptat hráče. */
 class Question extends Error {
-  constructor(prompt, kind) {
+  constructor(prompt, kind, about) {
     super(prompt);
-    Object.assign(this, { prompt, kind });
+    Object.assign(this, { prompt, kind, about });
   }
 }
 
@@ -147,8 +161,8 @@ const finished = (S) => !S.mode && !S.course.missed && !lastOutput(S).includes('
  */
 function play(S, { text, answers = [], before = copy(S) }) {
   let used = 0;
-  const ask = (prompt, kind = '') => {
-    if (used === answers.length) throw new Question(prompt, kind);
+  const ask = (prompt, kind = '', about = null) => {
+    if (used === answers.length) throw new Question(prompt, kind, about);
     const given = answers[used];
     used += 1;
     S.term.push({ k: 'ask', s: `${prompt}${kind === 'secret' ? '' : given}` });
@@ -159,7 +173,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
     if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;
-    S.mode = { type: 'ask', prompt: error.prompt, kind: error.kind, text, answers, before };
+    S.mode = { type: 'ask', prompt: error.prompt, kind: error.kind, about: error.about, text, answers, before };
   }
   return settle(S, lastOutput(S));
 }
@@ -184,9 +198,9 @@ export function answer(S, text) {
   const { mode } = S;
   if (mode?.type !== 'ask') return [];
   // Svět se vrací před příkaz, postup v lekci ne: krok může být hotový už tím, že se příkaz zeptal.
-  const { step, just, mark, results, helped, finished } = S.course;
+  const { step, just, mark, results, helped, finished, shown, apart } = S.course;
   rewind(S, mode.before);
-  Object.assign(S.course, { step, just, mark, results, helped, finished });
+  Object.assign(S.course, { step, just, mark, results, helped, finished, shown, apart });
   return play(S, { text: mode.text, answers: [...mode.answers, mode.kind === 'secret' ? secret(text) : text], before: mode.before });
 }
 
@@ -240,8 +254,8 @@ export function view(S) {
     lessons: lessons.filter((one) => one.course === lesson.course).map((one) => ({ id: one.id, number: one.number, title: one.title, about: one.about, state: one.id === lesson.id && !course.finished ? 'now' : course.results[one.id] ? 'done' : 'new', helped: Boolean(course.results[one.id]?.helped) })),
     sources: courseOf(S).sources.map(([title, url]) => ({ title, url })),
     lesson: { id: lesson.id, number: lesson.number, title: lesson.title, about: lesson.about, setup: lesson.setup, summary: course.finished ? lesson.summary : null },
-    steps: lesson.steps.map((one, index) => ({ id: one.id, title: one.title, state: index < course.step ? 'done' : index === course.step ? 'now' : 'later', result: index < course.step ? one.result ?? null : null, link: index < course.step ? link(one) : null })),
-    just: lesson.steps.filter(({ id }) => course.just.includes(id)).map((one) => ({ title: one.title, result: one.result ?? null, link: link(one) })),
+    steps: lesson.steps.map((one, index) => ({ id: one.id, title: one.title, state: index < course.step ? 'done' : index === course.step ? 'now' : 'later', result: index < course.step ? resultOf(S, one) : null, link: index < course.step ? link(one) : null })),
+    just: lesson.steps.filter(({ id }) => course.just.includes(id)).map((one) => ({ title: one.title, result: resultOf(S, one), link: link(one) })),
     step: step && {
       id: step.id, title: step.title, why: step.why, link: link(step), done: step.done ?? null,
       command: step.command ?? null, parts: (step.parts ?? []).map(([code, text]) => ({ code, text })), then: step.then ?? [], file: step.file ? { path: step.file[0], text: step.file[1] } : null,
@@ -263,7 +277,10 @@ export const serialize = (S) => JSON.stringify(S);
 
 const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
 /** Okno na očích má svoje věci přímo ve stavu a v seznamu null, každé další v něm musí být celé. */
-const windowsFit = ({ windows, window }, model) => windows.length === model.windows.length && windows.every((one, index) => (index === window ? one === null : one !== null && same(model.windows[1], one) && one.shell.length > 0));
+const windowsFit = ({ windows, window }, model) => windows.length === model.windows.length && windows.every((one, index) => (index === window ? one === null : one !== null && same(model.windows[1], one)));
+/** Shell každého okna začíná na notebooku a každé přihlášení v něm vede na stroj, který kurz zná. */
+const shellFits = (S, { shell }, [first]) => shell[0]?.host === 'notebook' && shell.every((frame) => frame !== null && typeof frame === 'object' && Object.hasOwn(S.hosts, frame.host)
+  && ['user', 'cwd', 'sid'].every((key) => typeof frame[key] === typeof first[key]) && (frame.forwards ?? []).every((one) => typeof one?.port === 'number' && typeof one.toPort === 'number'));
 const isResults = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((one) => typeof one?.helped === 'boolean');
 /** Načte uložený kurz. Rozdělanou lekci, které nerozumí, začne znovu, ale hotové lekce nechá. Vrací vždycky hratelný stav. */
 export function restore(text, seed) {
@@ -274,7 +291,7 @@ export function restore(text, seed) {
     const S = JSON.parse(text);
     if (isResults(S.course.results)) ({ results, lesson } = S.course);
     const model = startLesson(S.course.lesson, { seed: S.seed });
-    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && windowsFit(S.course, model.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name]))) {
+    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && windowsFit(S.course, model.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name])) && [S, ...S.course.windows].every((one) => !one || shellFits(S, one, model.shell))) {
       if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
       if ([S, ...S.course.windows].some((one) => one && !one.term.every(({ s }) => typeof s === 'string'))) throw new Error('nečitelný terminál');
       view(S); // co nejde ukázat, to nejde ani hrát

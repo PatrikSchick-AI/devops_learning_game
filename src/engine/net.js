@@ -316,8 +316,9 @@ export function curl(ctx, args) {
     }
   }
   if (given.format) ctx.out(given.format.replaceAll('%{http_code}', String(got.code)).replaceAll('\\n', '\n'));
-  // Stránka z tunelu se počítá, až když ji hráč dostal, na obrazovku nebo do souboru.
-  if (tunnel && got.code === 200 && ctx.muted !== true && given.file !== '/dev/null' && !flags.has('I')) S.facts[`tunnel:${tunnel.host}:${tunnel.toPort}`] = (S.course.count += 1);
+  // Stránka z tunelu se počítá, až když ji hráč dostal, na obrazovku nebo do souboru. S -o už na zahozeném výstupu nezáleží.
+  const kept = given.file === undefined ? ctx.muted !== true : given.file !== '/dev/null';
+  if (tunnel && got.code === 200 && kept && !flags.has('I')) S.facts[`tunnel:${tunnel.host}:${tunnel.toPort}`] = (S.course.count += 1);
   return 0;
 }
 

@@ -196,8 +196,9 @@ function sshAdd(ctx, args) {
   if (!agent) return refuse(ctx, 'Could not open a connection to your authentication agent.', 2);
   if (flags.has('l') || flags.has('L')) {
     if (!agent.keys.length) return refuse({ err: (text) => ctx.out(text) }, 'The agent has no identities.');
-    const rows = agent.keys.map((key) => (flags.has('L') ? publicLine(key) : `256 ${fingerprint(key.blob)} ${key.comment} (ED25519)\n`));
-    noteSeen(S, 'agent', rows.join(''));
+    const rows = agent.keys.map((key) => (!flags.has('l') ? publicLine(key) : `256 ${fingerprint(key.blob)} ${key.comment} (ED25519)\n`));
+    // Otisk z agenta je stejný řádek, jaký vypíše ssh-keygen -lf. Volba -L ukáže celé veřejné klíče a žádný otisk.
+    if (flags.has('l')) agent.keys.forEach(({ blob }, index) => { for (const fact of ['agent', `print:${blob}`]) noteSeen(S, fact, rows[index]); });
     ctx.out(rows.join(''));
     return 0;
   }
@@ -283,7 +284,24 @@ function identities(ctx, conf, { verbose, quiet = false }) {
   return [...held.filter(({ known }) => known), ...held.filter(({ known }) => !known && !on(conf, 'identitiesonly')), ...files.filter(({ blob }) => !blob || !held.some((key) => key.blob === blob))];
 }
 
-/** Ověří klíč serveru proti known_hosts. Vrací, jestli se dá pokračovat. */
+/**
+ * Kterým klíčem by teď prošlo samotné `ssh name`, bez voleb: { host, user, blob }, nebo null. Projde stejná pravidla jako `connect`,
+ * ale nic nemění, nevypisuje a na nic se neptá. Úkoly podle toho poznají, že zkratka opravdu funguje, a ne že kdysi fungovala.
+ */
+export function wouldEnter(ctx, name) {
+  const { conf, error } = settings(ctx, name, { options: {}, identities: [] });
+  const address = conf?.hostname ?? name;
+  const host = error ? null : machineAt(ctx.S, address);
+  if (!host?.up || String(conf.port ?? 22) !== '22' || (host.sshd && !host.sshd.active)) return null;
+  const known = knownHosts(vfs.textAt(ctx.fs, `${homeFor(ctx)}/.ssh/known_hosts`)).filter(({ names }) => names.includes(address));
+  const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey'];
+  if ((known.length && !known.some(({ blob }) => blob === host.hostKey)) || !wanted.includes('publickey') || !methods(host).includes('publickey') || off(conf, 'pubkeyauthentication')) return null;
+  const user = conf.user ?? ctx.user;
+  const id = identities(ctx, conf, { verbose() {}, quiet: true }).find((one) => one.blob && acceptsKey(host, user, one.blob) && (one.agent || privateKey(ctx, one.path).key?.blob === one.blob));
+  return id ? { host: host.name, user, blob: id.blob } : null;
+}
+
+/** Ověří klíč serveru proti known_hosts. Vrací, jestli se dá pokračovat, a když si ho notebook teprve teď zapsal, tak 'added'. */
 function checkHost(ctx, host, address, conf, verbose) {
   const { S } = ctx;
   const path = `${homeFor(ctx)}/.ssh/known_hosts`;
@@ -325,8 +343,8 @@ Host key verification failed.\n`);
     }
     const others = records.filter(({ blob }) => blob === host.hostKey).map(({ line, names }) => `    ${shown}:${line}: ${names.join(',')}\n`);
     ctx.err(`The authenticity of host '${address} (${host.ip})' can't be established.\nED25519 key fingerprint is: ${print}\n${others.length ? `This host key is known by the following other names/addresses:\n${others.join('')}` : 'This key is not known by any other names.\n'}`);
-    let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host').trim();
-    while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host').trim();
+    let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host', host.name).trim();
+    while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host', host.name).trim();
     if (['', 'no'].includes(given.toLowerCase())) {
       ctx.err('Host key verification failed.\n');
       return false;
@@ -334,7 +352,7 @@ Host key verification failed.\n`);
   }
   remember(ctx.fs, path, address, host.hostKey, ctx.user);
   ctx.err(`Warning: Permanently added '${address}' (ED25519) to the list of known hosts.\n`);
-  return true;
+  return 'added';
 }
 
 /** Připíše server do known_hosts. */
@@ -404,12 +422,13 @@ export function connect(ctx, call) {
   verbose('Connection established.');
   const list = identities(ctx, conf, { verbose, quiet: call.quiet }).filter(({ blob }) => !call.only || blob === call.only);
   verbose(`Authenticating to ${address}:22 as '${user}'`);
-  if (!checkHost(ctx, host, address, conf, verbose)) return null;
+  const trust = checkHost(ctx, host, address, conf, verbose);
+  if (!trust) return null;
 
   const offered = methods(host);
   const from = ctx.host === 'notebook' ? HOME_IP : ctx.H.ip;
   const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey', 'keyboard-interactive', 'password'];
-  const link = { host, user, address, name };
+  const link = { host, user, address, name, added: trust === 'added' };
   const refused = [];
   let skip = null;
   const turnAway = () => { if (!call.quiet) S.course.refusals = [...S.course.refusals, { n: (S.course.count += 1), host: host.name, user, blobs: refused, from: ctx.host, offered }].slice(-40); };
@@ -426,7 +445,7 @@ export function connect(ctx, call) {
       verbose(`Offering public key: ${label}`);
       if (!acceptsKey(host, user, id.blob)) {
         refused.push(id.blob);
-        if (call.verbose) noteSeen(S, `offered:${host.name}`, `Offering public key: ${label}`);
+        if (call.verbose) noteSeen(S, `offered:${host.name}:${user}`, `Offering public key: ${label}`);
         const row = limited(host, user, id.blob);
         if (row && !call.quiet) ctx.err(`simulátor: řádek ${row.line} v authorized_keys na ${host.name} má před klíčem volby (${row.options}). Ty neumí, takže řádek přeskočil\n`);
         verbose(`Authentications that can continue: ${offered.join(',')}`);
@@ -475,7 +494,7 @@ export function connect(ctx, call) {
  */
 const noteLogin = (ctx, link, call) => {
   const { S } = ctx;
-  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, shell: false, ...call };
+  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), added: link.added, from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, shell: false, ...call };
   S.course.logins = [...S.course.logins, entry].slice(-60);
   return entry;
 };
@@ -540,7 +559,11 @@ function ssh(ctx, args) {
     ctx.mode = { type: 'hold', host: host.name, forwards: open };
     return 0;
   }
-  if (command) return (entry.code = runText(makeContext(S, { host: host.name, user, emit: ctx.emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command));
+  const emit = (kind, text) => {
+    noteSeen(S, `remote:${host.name}`, text);
+    ctx.emit(kind, text);
+  };
+  if (command) return (entry.code = runText(makeContext(S, { host: host.name, user, emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command));
   S.nextSid += 1;
   entry.shell = true;
   S.shell.push({ host: host.name, user, cwd: homeOf(user), sid: S.nextSid, how: link.how, blob: link.blob, forwards: open, at: S.clock });

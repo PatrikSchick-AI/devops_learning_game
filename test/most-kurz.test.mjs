@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { promisify } from 'node:util';
 import { Most } from '../most/most.js';
 import { COURSES } from '../src/content/courses.js';
 import { hrac } from './kurz-3d.mjs';
@@ -127,4 +129,39 @@ test('program v okně odmítne běžný příkaz, Ctrl+C zavře jen tunel a okna
   assert.deepEqual(rekni(most, 'okno', { okno: 1 }).kurz.okna.map(({ aktivni, tunel }) => [aktivni, tunel]), [[false, true], [true, false]]);
   assert.equal(rekni(most, 'radek', { text: 'okno 1' }).kurz.okna[0].aktivni, true);
   assert.equal(rekni(most, 'preruseni').kurz.terminal.rezim, null);
+});
+
+test('ze dvou her, které ukládají naráz, uspěje jen jedna a její postup na disku zůstane', async () => {
+  // Dva skutečné procesy. Každý si kurz načte, počká na společný okamžik a pošle příkaz.
+  const kola = 40;
+  const cesty = Array.from({ length: kola }, soubor);
+  for (const kam of cesty) rekni(new Most(kam, 1), 'pokracuj');
+  const hra = `
+    import { Kurz } from ${JSON.stringify(new URL('../most/kurz.js', import.meta.url).href)};
+    const [prikaz, start, ...cesty] = process.argv.slice(1);
+    const hry = cesty.map((cesta) => new Kurz(cesta, 1));
+    for (const jedna of hry) jedna.vyrid({ co: 'stav' });
+    const vysledky = hry.map((jedna, i) => {
+      while (Date.now() < Number(start) + i * 15);
+      return jedna.vyrid({ co: 'radek', text: prikaz }).ok;
+    });
+    console.log(JSON.stringify(vysledky));`;
+  const start = Date.now() + 1500;
+  const spust = async (prikaz) => JSON.parse((await promisify(execFile)(process.execPath, ['--input-type=module', '-e', hra, prikaz, String(start), ...cesty.map(vedle)])).stdout);
+  const [prvni, druha] = await Promise.all([spust('cat poznamky.txt'), spust('pwd')]);
+  cesty.forEach((kam, i) => {
+    assert.equal(Number(prvni[i]) + Number(druha[i]), 1, `kolo ${i}: uložení potvrdily obě hry, nebo žádná`);
+    assert.equal(JSON.parse(readFileSync(vedle(kam), 'utf8')).course.step, prvni[i] ? 1 : 0, `kolo ${i}: na disku je postup té druhé`);
+    assert.deepEqual(readdirSync(join(kam, '..')).filter((jmeno) => jmeno.endsWith('.nove')), []);
+  });
+});
+
+test('nedopsaný soubor po spadlé hře ukládání nezastaví', () => {
+  const kam = soubor();
+  const most = new Most(kam, 1);
+  rekni(most, 'pokracuj');
+  writeFileSync(`${vedle(kam)}.nove`, '{"půlka');
+  rekni(most, 'radek', { text: 'cat poznamky.txt' });
+  assert.equal(JSON.parse(readFileSync(vedle(kam), 'utf8')).course.step, 1);
+  assert.equal(existsSync(`${vedle(kam)}.nove`), false);
 });

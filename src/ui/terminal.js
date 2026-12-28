@@ -41,6 +41,7 @@ export function createTerminal({ act, onEditor, rules = game, id = 'term', name 
   let draft = '';
   let offers = [];
   let refused = false;
+  let hidden = false;
   const log = h('div', { class: 'term-log', role: 'log', 'aria-label': 'Výstup terminálu', tabindex: 0 });
   const label = h('label', { class: 'term-prompt', for: `${id}-input` });
   const input = h('textarea', {
@@ -156,7 +157,10 @@ export function createTerminal({ act, onEditor, rules = game, id = 'term', name 
     if (asks(S)) label.replaceChildren(S.mode.prompt);
     else label.replaceChildren(...(mode ? [''] : promptParts(game.prompt(S))));
     line.classList.toggle('busy', ['app', 'hold'].includes(mode));
-    line.classList.toggle('hidden-text', S.mode?.kind === 'secret');
+    // Rozepsané heslo se nesmí odkrýt, když dotaz zmizí jinak než odpovědí, třeba začátkem lekce znovu.
+    if (hidden && S.mode?.kind !== 'secret') reset();
+    hidden = S.mode?.kind === 'secret';
+    line.classList.toggle('hidden-text', hidden);
     more.replaceChildren(...[extras(S)].flat().filter(Boolean));
     paintHint();
     bottom();

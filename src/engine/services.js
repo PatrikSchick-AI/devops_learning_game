@@ -2,7 +2,7 @@
 import * as vfs from './fs.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
 import { sshService } from './sshd.js';
-import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, rehearsal, serves, stamp } from './world.js';
+import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, noteSeen, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
@@ -28,7 +28,6 @@ function noteDeath(S, line) {
   if (line && !S.facts.deaths?.includes(line)) S.facts.deaths = [...(S.facts.deaths ?? []), line].slice(-100);
 }
 export function noteLog(S, host, path) {
-  if (S.course) S.facts[`read:${host.name}:${path}`] = true;
   if (host.fs[path]?.t === 'f') noteDeath(S, lastWord(host, host.fs[path]));
 }
 /** Ukazuje text poslední slova hry? Řádek, který hráč nevzal z logu, ale sám ho vypsal, se nepočítá. */
@@ -505,7 +504,7 @@ export function journalctl(ctx, args) {
   if (ctx.H.sshd && ctx.user !== 'root') ctx.err('Hint: You are currently not seeing messages from other users and the system.\n      Users in groups \'adm\', \'systemd-journal\' can see all messages.\n      Pass -q to turn off this notice.\n');
   const lines = (ctx.H.sshd && ctx.user !== 'root' ? [] : ctx.H.journal).filter((line) => !unit || line.unit === unit).slice(-count);
   if (!lines.length) ctx.out('-- No entries --\n');
-  if (ctx.S.course) ctx.S.facts[`journal:${ctx.host}`] = lines.map(({ text }) => text).join('\n');
+  noteSeen(ctx.S, `journal:${ctx.host}`, lines.map(({ text }) => text).join('\n'));
   for (const line of lines) {
     if (line.death) noteDeath(ctx.S, line.text);
     ctx.out(`${stamp(line.t)} ${ctx.host} ${line.from ?? line.unit.replace('.service', '')}: ${line.text}\n`);

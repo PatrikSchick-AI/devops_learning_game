@@ -3,6 +3,7 @@ import { parse, ParseError } from './parse.js';
 import * as vfs from './fs.js';
 import { INSTEAD, LATER, NOT_IN_COURSE, commandOf } from './commands.js';
 import { noteLog, startApp } from './services.js';
+import { noteSeen } from './world.js';
 import { syncZone } from './net.js';
 
 const STEP_LIMIT = 4000;
@@ -55,6 +56,7 @@ export function makeContext(S, { host, user, cwd, emit, tty = false, env = {}, e
       vfs.named(this.fs, this.path(text), text, this.user);
       const content = vfs.read(this.fs, this.path(text), this.user);
       noteLog(S, this.H, this.path(text));
+      noteSeen(S, `read:${this.host}:${this.path(text)}`, content);
       return content;
     },
     write(text, content, options) { return vfs.write(this.fs, vfs.writable(this.fs, this.path(text), text, this.user), content, this.user, options); },

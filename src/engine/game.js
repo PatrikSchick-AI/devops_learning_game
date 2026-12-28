@@ -5,7 +5,7 @@ import { COMMANDS, commandNames } from './commands.js';
 import { enter, syncZone, trust } from './net.js';
 import { nginxTest, noteLog, showsDeath, stopProcess } from './services.js';
 import { growLogs, hardNight, rollout, sleepNight } from './night.js';
-import { GB, SAVE_VERSION, ZONE, gameHosts, newWorld } from './world.js';
+import { GB, SAVE_VERSION, ZONE, gameHosts, newWorld, noteSeen } from './world.js';
 import { runsLatest } from './git.js';
 import { MISSIONS } from '../content/missions.js';
 import { SKILLS } from '../content/skills.js';
@@ -59,6 +59,7 @@ function settle(S, mode) {
   S.mode = ['app', 'hostkey', 'editor', 'hold'].includes(mode?.type) ? mode : null;
   if (mode?.type !== 'editor') return;
   noteLog(S, S.hosts[mode.host], mode.path);
+  noteSeen(S, `read:${mode.host}:${mode.path}`, mode.content);
   if (showsDeath(S, mode.content)) S.facts.seenDeath = true;
 }
 

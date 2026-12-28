@@ -108,6 +108,15 @@ test('heslo není vidět, chyba se vysvětlí sama a rozdělaná lekce přežije
   await expect(panel(page).getByText('Krok 5 z 9')).toBeVisible();
   await panel(page).getByRole('button', { name: 'Rozdělaná lekce se zahodí. Opravdu?' }).click();
   await expect(panel(page).getByText('Krok 1 z 9')).toBeVisible();
+
+  // Rozepsané heslo se nesmí odkrýt, když dotaz zmizí jinak než odpovědí.
+  for (const text of ['cat poznamky.txt', 'ssh deploy@203.0.113.11', 'yes']) await screen.type(text);
+  await page.keyboard.insertText('rozepsane-heslo');
+  await panel(page).getByRole('button', { name: 'Od začátku' }).click();
+  await expect(page.locator('#kurz-input')).toHaveValue('rozepsane-heslo');
+  await panel(page).getByRole('button', { name: 'Rozdělaná lekce se zahodí. Opravdu?' }).click();
+  await expect(page.locator('#kurz-input')).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('#kurz-input')).toHaveValue('');
 });
 
 test('dokumentace je v kroku i v přehledu a otevírá se mimo hru', async ({ page }) => {

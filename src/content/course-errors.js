@@ -12,7 +12,7 @@ const ERRORS = [
   [/Passphrases do not match/, 'Hesla se lišila, ssh-keygen se ptá znovu.'],
   [/Host key verification failed/, 'Klíč serveru jsi nepotvrdil, takže ssh spojení ukončilo a nic neposlalo. Pusť příkaz znovu a porovnej otisk.'],
   [/Permission denied \(publickey\)/, 'Server bere jen klíče a žádným ses neprokázal: buď ho u tohohle uživatele nezná, nebo jsi klíč neodemkl jeho heslem. Co se nabídlo, ukáže `ssh -v`.'],
-  [/Permission denied \(publickey,password\)/, 'Server nevzal ani klíč, ani heslo. Zkontroluj uživatele, adresu a heslo.'],
+  [/Permission denied \(publickey,(?:password|keyboard-interactive)/, 'Server nevzal ani klíč, ani heslo. Zkontroluj uživatele, adresu a heslo.'],
   [/Could not resolve hostname (\S+?):/, (match) => `Jméno \`${match[1]}\` nikdo nezná. Není v ~/.ssh/config, nebo je v něm překlep.`],
   [/port \d+: Connection timed out/, 'Na téhle adrese nikdo neodpovídá. Nejčastěji je to překlep v adrese.'],
   [/ssh: connect to host .* Connection refused/, 'Stroj odpověděl, ale na tomhle portu SSH neběží. Zkontroluj port, nebo jestli služba ssh na serveru běží.'],

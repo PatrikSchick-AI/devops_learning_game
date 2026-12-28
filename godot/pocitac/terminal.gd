@@ -70,6 +70,8 @@ func _ready() -> void:
 # ---------------------------------------------------------------- co volá plocha
 
 func nastav(stav: Dictionary) -> void:
+	# Rozepsané heslo se nesmí odkrýt, když dotaz zmizí jinak než odpovědí. Po odpovědi už může být rozepsaný další příkaz.
+	if _stav.tajne and not stav.tajne and not _vyrizuje: _nastav_vstup("")
 	_stav = stav
 	_vypis(stav.radky)
 	_napis_vyzvu()

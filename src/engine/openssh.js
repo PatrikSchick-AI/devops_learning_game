@@ -3,7 +3,7 @@
 // Výpisy jsou opsané z OpenSSH 10.2. Co lekce nepotřebují, to příkazy odmítnou a nic nezmění.
 import * as vfs from './fs.js';
 import { derive, look, makeContext, runText } from './shell.js';
-import { stamp } from './world.js';
+import { noteSeen, stamp } from './world.js';
 import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, privateText, publicLine, randomart, saveKey, secret } from './sshkeys.js';
 import { acceptsKey, acceptsPassword, homeOf, keysFile, limited, logLogin, methods, skipped, sshd, writeLog } from './sshd.js';
 
@@ -23,7 +23,7 @@ PubkeyAuthentication RefuseConnection RekeyLimit RemoteCommand RemoteForward Req
 ServerAliveCountMax ServerAliveInterval SessionType SetEnv StdinNull StreamLocalBindMask StreamLocalBindUnlink StrictHostKeyChecking SyslogFacility Tag
 TCPKeepAlive Tunnel TunnelDevice UpdateHostKeys User UserKnownHostsFile VerifyHostKeyDNS VersionAddendum VisualHostKey WarnWeakCrypto XAuthLocation`.toLowerCase().split(/\s+/));
 /** Volby, které simulace bere vážně, a ty, na kterých v ní nezáleží. Ostatní odmítne nahlas. */
-const ABLE = new Set(['addkeystoagent', 'batchmode', 'hostname', 'identitiesonly', 'identityfile', 'passwordauthentication', 'port', 'preferredauthentications', 'pubkeyauthentication', 'stricthostkeychecking', 'user',
+const ABLE = new Set(['addkeystoagent', 'batchmode', 'hostname', 'identitiesonly', 'identityfile', 'kbdinteractiveauthentication', 'passwordauthentication', 'port', 'preferredauthentications', 'pubkeyauthentication', 'stricthostkeychecking', 'user',
   'connecttimeout', 'serveraliveinterval', 'serveralivecountmax', 'tcpkeepalive', 'compression', 'loglevel', 'hashknownhosts']);
 const OPEN_KEY = (path, mode) => `@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 @         WARNING: UNPROTECTED PRIVATE KEY FILE!          @
@@ -196,11 +196,9 @@ function sshAdd(ctx, args) {
   if (!agent) return refuse(ctx, 'Could not open a connection to your authentication agent.', 2);
   if (flags.has('l') || flags.has('L')) {
     if (!agent.keys.length) return refuse({ err: (text) => ctx.out(text) }, 'The agent has no identities.');
-    for (const key of agent.keys) {
-      S.facts[`print:${key.blob}`] = true;
-      ctx.out(flags.has('L') ? publicLine(key) : `256 ${fingerprint(key.blob)} ${key.comment} (ED25519)\n`);
-    }
-    S.facts.agentListed = true;
+    const rows = agent.keys.map((key) => (flags.has('L') ? publicLine(key) : `256 ${fingerprint(key.blob)} ${key.comment} (ED25519)\n`));
+    noteSeen(S, 'agent', rows.join(''));
+    ctx.out(rows.join(''));
     return 0;
   }
   if (flags.has('D')) {
@@ -301,7 +299,7 @@ function checkHost(ctx, host, address, conf, verbose) {
     return true;
   }
   if (mine.length) {
-    S.facts[`changed:${host.name}`] = true;
+    noteSeen(S, `changed:${host.name}`, 'REMOTE HOST IDENTIFICATION HAS CHANGED');
     ctx.err(`@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 @    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -327,11 +325,9 @@ Host key verification failed.\n`);
     }
     const others = records.filter(({ blob }) => blob === host.hostKey).map(({ line, names }) => `    ${shown}:${line}: ${names.join(',')}\n`);
     ctx.err(`The authenticity of host '${address} (${host.ip})' can't be established.\nED25519 key fingerprint is: ${print}\n${others.length ? `This host key is known by the following other names/addresses:\n${others.join('')}` : 'This key is not known by any other names.\n'}`);
-    S.facts[`print:${host.hostKey}`] = true;
     let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host').trim();
     while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host').trim();
     if (['', 'no'].includes(given.toLowerCase())) {
-      S.facts[`declined:${host.name}`] = true;
       ctx.err('Host key verification failed.\n');
       return false;
     }
@@ -353,7 +349,6 @@ export function remember(fs, path, address, blob, user) {
 function unlock(ctx, id, conf) {
   const { key, warning, problem } = privateKey(ctx, id.path);
   if (!key) {
-    ctx.S.facts.badKey = problem;
     ctx.err(`${warning ?? ''}Load key "${id.path}": ${problem}\n`);
     return false;
   }
@@ -375,6 +370,12 @@ function unlock(ctx, id, conf) {
   else if (!['yes', 'no'].includes(wish) && !life) ctx.err(`simulátor: AddKeysToAgent umí jen yes, no a dobu, třeba 1h. Hodnotu ${wish} nezná, takže klíč agentovi nedal\n`);
   return true;
 }
+
+/** Dva způsoby, jak se server ptá na heslo účtu. Klient je zkouší v pořadí z PreferredAuthentications. */
+const PASSWORDS = {
+  'keyboard-interactive': { option: 'kbdinteractiveauthentication', prompt: (user, address) => `(${user}@${address}) Password: ` },
+  password: { option: 'passwordauthentication', prompt: (user, address) => `${user}@${address}'s password: ` },
+};
 
 /**
  * Naváže spojení. Vrací { host, user, address, how, blob }, nebo null, když to nevyšlo.
@@ -407,7 +408,7 @@ export function connect(ctx, call) {
 
   const offered = methods(host);
   const from = ctx.host === 'notebook' ? HOME_IP : ctx.H.ip;
-  const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey', 'password'];
+  const wanted = conf.preferredauthentications?.toLowerCase().split(',') ?? ['publickey', 'keyboard-interactive', 'password'];
   const link = { host, user, address, name };
   const refused = [];
   let skip = null;
@@ -424,7 +425,7 @@ export function connect(ctx, call) {
       verbose(`Offering public key: ${label}`);
       if (!acceptsKey(host, user, id.blob)) {
         refused.push(id.blob);
-        if (call.verbose) S.facts[`offered:${host.name}`] = id.blob;
+        if (call.verbose) noteSeen(S, `offered:${host.name}`, `Offering public key: ${label}`);
         const row = limited(host, user, id.blob);
         if (row && !call.quiet) ctx.err(`simulátor: řádek ${row.line} v authorized_keys na ${host.name} má před klíčem volby (${row.options}). Ty neumí, takže řádek přeskočil\n`);
         verbose(`Authentications that can continue: ${offered.join(',')}`);
@@ -433,27 +434,28 @@ export function connect(ctx, call) {
       verbose(`Server accepts key: ${label}`);
       if (id.agent || unlock(ctx, id, conf)) {
         if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "publickey".\n`);
-        logLogin(S, host, user, from, 'key', id.blob);
+        logLogin(S, host, user, from, 'key', { blob: id.blob });
         return { ...link, how: id.agent ? 'agent' : 'key', blob: id.blob, typed: !id.agent && Boolean(privateKey(ctx, id.path).key?.lock) };
       }
     }
     if (refused.length && host.accounts && Object.hasOwn(host.accounts, user)) skip = skipped(host, user);
     if (skip) writeLog(S, host, skip.log);
   }
-  if (wanted.includes('password') && offered.includes('password') && !off(conf, 'passwordauthentication') && !on(conf, 'batchmode') && canAsk(ctx)) {
-    verbose('Next authentication method: password');
+  for (const way of wanted.filter((one) => Object.hasOwn(PASSWORDS, one) && offered.includes(one))) {
+    if (off(conf, PASSWORDS[way].option) || on(conf, 'batchmode') || !canAsk(ctx)) continue;
+    verbose(`Next authentication method: ${way}`);
     for (let n = 0; n < 3; n += 1) {
-      const given = ctx.ask(`${user}@${address}'s password: `, 'secret');
-      const right = acceptsPassword(host, user, given);
+      const given = ctx.ask(PASSWORDS[way].prompt(user, address), 'secret');
+      const right = acceptsPassword(host, user, given, way);
       missed(S, right ? null : 'account');
       if (right) {
-        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "password".\n`);
+        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "${way}".\n`);
         // Důvod, proč klíč nevzal, server řekne až přihlášenému.
         if (skip?.remote) verbose(`Remote: ${skip.remote}`);
-        logLogin(S, host, user, from, 'password');
+        logLogin(S, host, user, from, 'password', { way });
         return { ...link, how: 'password', blob: null };
       }
-      logLogin(S, host, user, from, 'bad-password');
+      logLogin(S, host, user, from, 'bad-password', { way });
       if (n < 2) ctx.err('Permission denied, please try again.\n');
     }
   }
@@ -465,9 +467,15 @@ export function connect(ctx, call) {
   return null;
 }
 
-const noteLogin = (ctx, link, command = null) => {
+/**
+ * Zapíše přihlášení a vrátí jeho záznam. `call` je příkaz, kterým vzniklo: `target` tak, jak ho hráč napsal, `extra`, když si volbou
+ * řekl o klíč nebo adresu sám, a `command` spuštěný na serveru. Jak příkaz dopadl, doplní `code`.
+ */
+const noteLogin = (ctx, link, call) => {
   const { S } = ctx;
-  S.course.logins = [...S.course.logins, { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, name: link.name, typed: Boolean(link.typed), from: ctx.host, command, t: S.clock }].slice(-60);
+  const entry = { n: (S.course.count += 1), host: link.host.name, user: link.user, how: link.how, blob: link.blob, typed: Boolean(link.typed), from: ctx.host, t: S.clock, target: null, extra: false, command: null, code: null, ...call };
+  S.course.logins = [...S.course.logins, entry].slice(-60);
+  return entry;
 };
 
 /** Tunel z -L: { port, to, toPort }, nebo null, když zápis nedává smysl. */
@@ -517,7 +525,7 @@ function ssh(ctx, args) {
   const link = connect(ctx, { target, options: given, identities: values.i ?? [], user: values.l?.[0], port: values.p?.[0], verbose: flags.has('v'), refuse: blocked });
   if (!link) return 255;
   const { host, user, address } = link;
-  noteLogin(ctx, link, command || null);
+  const entry = noteLogin(ctx, link, { target, extra: ['i', 'o', 'l', 'p'].some((one) => values[one]), command: command || null });
   if (host.role === 'git') {
     if (command) return refuse(ctx, 'Invalid command: GitHub tu bere jen git, příkazy na něm nespustíš');
     if (!flags.has('T')) ctx.err('PTY allocation request failed on channel 0\n');
@@ -530,7 +538,7 @@ function ssh(ctx, args) {
     ctx.mode = { type: 'hold', host: host.name, forwards: open };
     return 0;
   }
-  if (command) return runText(makeContext(S, { host: host.name, user, emit: ctx.emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command);
+  if (command) return (entry.code = runText(makeContext(S, { host: host.name, user, emit: ctx.emit, stdin: ctx.stdin, muted: ctx.muted, budget: ctx.budget }), command));
   S.nextSid += 1;
   S.shell.push({ host: host.name, user, cwd: homeOf(user), sid: S.nextSid, how: link.how, blob: link.blob, forwards: open, at: S.clock });
   ctx.out(`Welcome to Ubuntu 24.04 LTS (${host.name})\n${host.last ? `Last login: ${host.last}\n` : ''}`);
@@ -550,7 +558,7 @@ function scp(ctx, args) {
     if (!match) return { fs: ctx.fs, user: ctx.user, path: ctx.path(text), text, host: ctx.H };
     const link = connect(ctx, { target: match[1], options: given, identities: values.i ?? [], port: values.P?.[0], verbose: flags.has('v') });
     if (!link || link.host.role === 'git') return null;
-    noteLogin(ctx, link, 'scp');
+    noteLogin(ctx, link, { command: 'scp' });
     const home = homeOf(link.user);
     return { fs: link.host.fs, user: link.user, path: vfs.resolve(home, match[2] || '.', home, { fs: link.host.fs, user: link.user }), text: match[2] || '.', host: link.host, far: true };
   };
@@ -609,7 +617,7 @@ function keygen(ctx, args) {
     if (key.lock) missed(S, given === key.lock ? null : 'key');
     if (key.lock && given !== key.lock) return refuse(ctx, `${flags.has('y') ? `Load key "${path}"` : `Failed to load key ${path}`}: incorrect passphrase supplied to decrypt private key`, 255);
     if (flags.has('y')) {
-      S.facts[`derived:${key.blob}`] = true;
+      if (ctx.muted !== true) S.facts[`derived:${key.blob}`] = true;
       ctx.out(publicLine(key));
       return 0;
     }
@@ -673,11 +681,10 @@ function showPrint(ctx, path) {
     return key ? [{ ...key, comment: key.comment || (/^\S+ ssh-ed25519 /.test(line) ? line.split(' ')[0] : 'no comment') }] : [];
   });
   if (!keys.length) return refuse(ctx, `${path} is not a public key file.`, 255);
-  for (const key of keys) {
-    ctx.S.facts[`print:${key.blob}`] = true;
-    ctx.S.facts[`print:${ctx.host}:${path}`] = true;
-    ctx.out(`256 ${fingerprint(key.blob)} ${key.comment || 'no comment'} (ED25519)\n`);
-  }
+  const rows = keys.map((key) => `256 ${fingerprint(key.blob)} ${key.comment || 'no comment'} (ED25519)\n`);
+  keys.forEach(({ blob }, index) => noteSeen(ctx.S, `print:${blob}`, rows[index]));
+  noteSeen(ctx.S, `print:${ctx.host}:${path}`, rows.join(''));
+  ctx.out(rows.join(''));
   return 0;
 }
 
@@ -693,9 +700,9 @@ function knownHostTool(ctx, path, { remove, find, print }) {
   const hits = knownHosts(text).filter(({ names }) => names.includes(name));
   if (find) {
     for (const { line, blob } of hits) {
-      if (print) ctx.S.facts[`print:${blob}`] = true;
-      ctx.S.facts[`found:${name}`] = true;
-      ctx.out(`# Host ${name} found: line ${line} \n${name} ${print ? `ED25519 ${fingerprint(blob)}` : `ssh-ed25519 ${blob}`}\n`);
+      const row = `${name} ${print ? `ED25519 ${fingerprint(blob)}` : `ssh-ed25519 ${blob}`}\n`;
+      noteSeen(ctx.S, `found:${name}`, row);
+      ctx.out(`# Host ${name} found: line ${line} \n${row}`);
     }
     return hits.length ? 0 : 1;
   }
@@ -786,10 +793,11 @@ function gh(ctx, args) {
   if (!github || area !== 'ssh-key' || !['add', 'list', 'delete'].includes(verb)) return refuse(ctx, 'simulátor: gh tu umí jen ssh-key add, ssh-key list a ssh-key delete');
   if (verb === 'list') {
     if (rest.length) return refuse(ctx, `simulátor: gh ssh-key list neumí ${rest[0]}`);
-    ctx.S.facts.ghListed = true;
     if (!github.keys.length) return refuse(ctx, 'no SSH keys present in the GitHub account');
     const wide = Math.max(5, ...github.keys.map(({ title }) => title.length));
-    ctx.out(`${'TITLE'.padEnd(wide)}  ID         KEY                                        TYPE            ADDED\n${github.keys.map(({ id, title, blob, added }) => `${title.padEnd(wide)}  ${id}  ssh-ed25519 ${blob.slice(0, 13)}...${blob.slice(-14)}  authentication  ${added}\n`).join('')}`);
+    const rows = github.keys.map(({ id, title, blob, added }) => `${title.padEnd(wide)}  ${id}  ssh-ed25519 ${blob.slice(0, 13)}...${blob.slice(-14)}  authentication  ${added}\n`).join('');
+    noteSeen(ctx.S, 'gh', rows);
+    ctx.out(`${'TITLE'.padEnd(wide)}  ID         KEY                                        TYPE            ADDED\n${rows}`);
     return 0;
   }
   if (verb === 'add') {

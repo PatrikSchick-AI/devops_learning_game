@@ -1,6 +1,6 @@
 // Serverová strana SSH v kurzu: nastavení sshd, komu server otevře a co o tom napíše do logu.
 import * as vfs from './fs.js';
-import { stamp } from './world.js';
+import { noteSeen, stamp } from './world.js';
 import { fingerprint, parsePublic } from './sshkeys.js';
 
 const MAIN = '/etc/ssh/sshd_config';
@@ -104,13 +104,14 @@ export function sshd(ctx, args) {
     ctx.S.facts[`sshd-t:${ctx.host}`] = running({ conf });
     return 0;
   }
-  ctx.S.facts[`sshd-T:${ctx.host}`] = running({ conf });
   const rows = {
     port: '22', addressfamily: 'any', listenaddress: '0.0.0.0:22', usepam: 'yes', logingracetime: '120', maxauthtries: '6', permitrootlogin: conf.permitrootlogin === 'prohibit-password' ? 'without-password' : conf.permitrootlogin, /* OpenSSH 9.6 v Ubuntu 24.04 vypisuje starší jméno */ pubkeyauthentication: conf.pubkeyauthentication,
     passwordauthentication: conf.passwordauthentication, kbdinteractiveauthentication: conf.kbdinteractiveauthentication, x11forwarding: conf.x11forwarding ?? 'no', strictmodes: 'yes', permitemptypasswords: 'no',
     loglevel: 'INFO', authorizedkeysfile: '.ssh/authorized_keys .ssh/authorized_keys2', hostkey: '/etc/ssh/ssh_host_ed25519_key',
   };
-  ctx.out(`${Object.entries(rows).map(([name, value]) => `${name} ${value}\n`).join('')}`);
+  const text = Object.entries(rows).map(([name, value]) => `${name} ${value}\n`).join('');
+  noteSeen(ctx.S, `sshd-T:${ctx.host}`, text);
+  ctx.out(text);
   return 0;
 }
 
@@ -160,8 +161,10 @@ export function sshService(ctx, verb, name, deny) {
   return 0;
 }
 
+/** Způsoby přihlášení a volba, která je na serveru povoluje. Na heslo se umí zeptat dva, druhý přes PAM. */
+const WAYS = { publickey: 'pubkeyauthentication', password: 'passwordauthentication', 'keyboard-interactive': 'kbdinteractiveauthentication' };
 /** Způsoby přihlášení, které server nabízí. */
-export const methods = (host) => (host.role === 'git' ? ['publickey'] : [['pubkeyauthentication', 'publickey'], ['passwordauthentication', 'password']].filter(([key]) => host.sshd.conf[key] === 'yes').map(([, name]) => name));
+export const methods = (host) => (host.role === 'git' ? ['publickey'] : Object.keys(WAYS).filter((way) => host.sshd.conf[WAYS[way]] === 'yes'));
 
 export const homeOf = (user) => (user === 'root' ? '/root' : `/home/${user}`);
 export const keysFile = (user) => `${homeOf(user)}/.ssh/authorized_keys`;
@@ -205,17 +208,18 @@ export function acceptsKey(host, user, blob) {
   return host.sshd.conf.pubkeyauthentication === 'yes' && !looseModes(host, user) && authorized(host, user).some((key) => key.blob === blob);
 }
 
-export function acceptsPassword(host, user, given) {
-  if (host.role === 'git' || !Object.hasOwn(host.accounts, user) || host.sshd.conf.passwordauthentication !== 'yes') return false;
+export function acceptsPassword(host, user, given, way = 'password') {
+  if (!Object.hasOwn(host.accounts ?? {}, user) || !methods(host).includes(way)) return false;
   return given !== '' && host.accounts[user] === given && (user !== 'root' || host.sshd.conf.permitrootlogin === 'yes');
 }
 
+const LOGGED = { password: 'password', 'keyboard-interactive': 'keyboard-interactive/pam' };
 /** Co o pokusu napíše sshd do svého logu. */
-export function logLogin(S, host, user, from, result, blob) {
+export function logLogin(S, host, user, from, result, { blob, way = 'password' } = {}) {
   if (host.role === 'git') return;
   const place = `${user} from ${from} port ${40000 + (host.nextPid * 37) % 20000}`;
   if (result === 'key') writeLog(S, host, `Accepted publickey for ${place} ssh2: ED25519 ${fingerprint(blob)}`);
-  else if (result === 'password') writeLog(S, host, `Accepted password for ${place} ssh2`);
-  else if (result === 'bad-password') writeLog(S, host, `Failed password for ${Object.hasOwn(host.accounts, user) ? '' : 'invalid user '}${place} ssh2`);
+  else if (result === 'password') writeLog(S, host, `Accepted ${LOGGED[way]} for ${place} ssh2`);
+  else if (result === 'bad-password') writeLog(S, host, `Failed ${LOGGED[way]} for ${Object.hasOwn(host.accounts, user) ? '' : 'invalid user '}${place} ssh2`);
   else writeLog(S, host, `Connection closed by authenticating user ${place.replace(' from', '')} [preauth]`);
 }

@@ -63,7 +63,7 @@ Statická stránka bez sestavování: HTML, CSS a moduly JavaScriptu.
 | `scripts/server.mjs` | malý server, který hru vydá jen na tomhle počítači |
 | `test`, `e2e` | testy simulace a průchod hrou v prohlížeči |
 
-Lekce kurzu jsou v `src/content/course-ssh.js`: svět, kroky s podmínkou `check`, závěrečný úkol a postup k němu. Hráč v `test/kurz-hrac.mjs` je projde jen podle textu na obrazovce, stejný v simulaci, na webu i ve 3D.
+Lekce kurzu jsou v `src/content/course-ssh.js`: svět, kroky s podmínkou `check`, závěrečný úkol a postup k němu. Co příkaz vypsal, hlásí simulátor přes `noteSeen` a podmínka z toho uvidí jen řádky, které hráči opravdu došly na obrazovku. Hráč v `test/kurz-hrac.mjs` je projde jen podle textu na obrazovce, stejný v simulaci, na webu i ve 3D.
 
 Nový krok mise je objekt v `src/content/missions.js`: `check` pozná hotový stav, `hints` jsou čtyři nápovědy a `solution` vrací příkazy pátého stupně. Testy samy ověří, že řešení krok opravdu splní a že ho nesplní příkaz, který nic nezměnil.
 

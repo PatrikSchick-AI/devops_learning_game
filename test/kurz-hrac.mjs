@@ -51,7 +51,11 @@ export function createPlayer(screen) {
   function edited(content, { file, near }) {
     if (file) return file.text;
     const words = near.join(' ');
-    if (/[Ss]maž řádek/.test(words)) return content.split('\n').filter((line) => !line.includes('dev@stary-notebook')).join('\n');
+    if (/[Ss]maž řádek/.test(words)) {
+      const wanted = /[Ss]maž řádek `?([\w-]+@[\w-]+)/.exec(words)?.[1];
+      assert.ok(wanted && content.includes(wanted), `text neříká, který řádek smazat: ${words}`);
+      return content.split('\n').filter((line) => !line.includes(wanted)).join('\n');
+    }
     const block = words.slice(words.indexOf('\n') + 1);
     return /Na konec přidej/.test(words) ? `${content}\n${block}` : block;
   }

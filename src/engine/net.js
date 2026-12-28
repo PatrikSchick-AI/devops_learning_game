@@ -1,7 +1,7 @@
 // Síť: ssh, scp, curl, ping, dig, ip, ss a zónový soubor DNS.
 import * as vfs from './fs.js';
 import { Exit, makeContext, runText } from './shell.js';
-import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, resolveName, siteOn, stamp } from './world.js';
+import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, noteSeen, resolveName, siteOn, stamp } from './world.js';
 import { hangup, noteLog, reboot } from './services.js';
 import { tunnels } from './openssh.js';
 
@@ -289,7 +289,7 @@ export function curl(ctx, args) {
   // Tunel z kurzu: na notebooku je to místní port, odpovídá ale server na druhém konci.
   const tunnel = S.course && target.local ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
   const got = tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
-  if (S.course) S.facts[`web:${tunnel?.host ?? target.host.name}:${tunnel?.toPort ?? port}:${!got ? 'refused' : tunnel ? 'tunnel' : 'direct'}`] = true;
+  if (S.course && !got && !tunnel) S.facts[`refused:${target.host.name}:${port}`] = true;
   if (!got && tunnel) return complain(52, 'Empty reply from server');
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
@@ -314,6 +314,8 @@ export function curl(ctx, args) {
     }
   }
   if (given.format) ctx.out(given.format.replaceAll('%{http_code}', String(got.code)).replaceAll('\\n', '\n'));
+  // Stránka z tunelu se počítá, až když ji hráč dostal, na obrazovku nebo do souboru.
+  if (tunnel && got.code === 200 && ctx.muted !== true && given.file !== '/dev/null' && !flags.has('I')) S.facts[`tunnel:${tunnel.host}:${tunnel.toPort}`] = (S.course.count += 1);
   return 0;
 }
 
@@ -410,7 +412,7 @@ export function ss(ctx, args) {
   if (ctx.S.course) {
     for (const { bind, port, name } of host.web ?? []) rows.push(['LISTEN', `${bind}:${port}`, '0.0.0.0:*', owner(name)]);
     for (const { port } of tunnels(ctx.S).filter(({ client }) => client === ctx.host)) rows.push(['LISTEN', `127.0.0.1:${port}`, '0.0.0.0:*', owner('ssh')]);
-    ctx.S.facts[`ss:${ctx.host}`] = true;
+    noteSeen(ctx.S, `ss:${ctx.host}`, rows.map(([, local]) => local).join('\n'));
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);

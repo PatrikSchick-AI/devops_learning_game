@@ -57,9 +57,21 @@ function prepare(S) {
 
 const met = (S, step) => (step.goals ? step.goals.every(({ check }) => check(S)) : step.check(S));
 
+/** Výpis se počítá, až když ho má hráč před očima, v terminálu nebo v editoru. Co skončilo v souboru, v /dev/null nebo za filtrem, mu nic neřeklo. */
+function noticed(S, output) {
+  const screen = S.mode?.type === 'editor' ? `${output}\n${S.mode.content}` : output;
+  for (const [key, text] of Object.entries(S.course.printed ?? {})) {
+    const lines = text.slice(-20000).split('\n').map((line) => line.trim()).filter(Boolean);
+    const seen = lines.filter((line) => screen.includes(line));
+    if (seen.length || !lines.length) S.facts[key] = seen.join('\n');
+  }
+  delete S.course.printed;
+}
+
 /** Vyhodnotí svět po každé akci hráče. Vrací, co se povedlo. `output` je, co mu terminál právě vypsal. */
 function settle(S, output = '') {
   const { course } = S;
+  noticed(S, output);
   const events = [];
   const just = [];
   for (let step = stepOf(S); step && met(S, step); step = stepOf(S)) {
@@ -225,6 +237,9 @@ export function view(S) {
 
 export const serialize = (S) => JSON.stringify(S);
 
+const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
+/** Okno na očích má svoje věci přímo ve stavu a v seznamu null, každé další v něm musí být celé. */
+const windowsFit = ({ windows, window }, model) => windows.length === model.windows.length && windows.every((one, index) => (index === window ? one === null : one !== null && same(model.windows[1], one) && one.shell.length > 0));
 const isResults = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((one) => typeof one?.helped === 'boolean');
 /** Načte uložený kurz. Rozdělanou lekci, které nerozumí, začne znovu, ale hotové lekce nechá. Vrací vždycky hratelný stav. */
 export function restore(text, seed) {
@@ -235,8 +250,7 @@ export function restore(text, seed) {
     const S = JSON.parse(text);
     if (isResults(S.course.results)) ({ results, lesson } = S.course);
     const model = startLesson(S.course.lesson, { seed: S.seed });
-    const same = (one, other) => Object.keys(one).every((key) => Array.isArray(one[key]) === Array.isArray(other[key]) && (one[key] === null || typeof one[key] === typeof other[key]));
-    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name]))) {
+    if (S.course.v === COURSE_VERSION && lessonOf(S) && S.course.finished === !stepOf(S) && S.course.step <= lessonOf(S).steps.length && same(model, S) && same(model.course, S.course) && windowsFit(S.course, model.course) && Object.keys(model.hosts).every((name) => same(model.hosts[name], S.hosts[name]))) {
       if (S.mode?.type === 'editor') S.mode = null; // rozepsaný text se neukládá
       if ([S, ...S.course.windows].some((one) => one && !one.term.every(({ s }) => typeof s === 'string'))) throw new Error('nečitelný terminál');
       view(S); // co nejde ukázat, to nejde ani hrát

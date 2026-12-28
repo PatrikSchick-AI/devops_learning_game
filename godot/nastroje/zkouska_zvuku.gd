@@ -21,6 +21,7 @@ func zkouska() -> void:
 	await _noc()
 	await _u_dveri()
 	await _zakazka()
+	await _terminal_po_zaklepani()
 	await _otevre_hned()
 	await _usne_po_zaklepani()
 	await _davka()
@@ -142,10 +143,14 @@ func _zakazka() -> void:
 		hra.energie = 80.0
 		var hotovo: int = hra.zakazka.hotovo
 		var od := cas
+		# Při prvním sezení Karel za dveřmi čeká dál. Posledním dostane, pro co přišel, a jde pryč.
+		if i in [0, kroku - 1]: await _zaklepe("karel_po_terminu")
 		await vyber(&"pocitac", &"prace")
 		await az(v_byte)
 		var potom := cas
 		await ozve_se("krok zakázky je hotový", &"krok_splnen", potom - 0.05, 1.5)
+		if i == 0: over("kdo při práci čeká za dveřmi, ten zazvoní", hra.kde_je_karel() == &"klepe" and kolikrat(&"zvonek", od) == 1, zaznelo.slice(-6))
+		if i == kroku - 1: over("kdo se odevzdání dočkal, ten už nezvoní", hra.kde_je_karel() == &"pryc" and kolikrat(&"zvonek", od) == 0, zaznelo.slice(-6))
 		over("a ne dřív, než práce skončí", po(&"krok_splnen", od) >= potom - od - 0.05 and hra.zakazka.get("hotovo", 0) != hotovo, po(&"krok_splnen", od))
 		await create_timer(1.5).timeout
 		if i < kroku - 1: await klavesa(KEY_1)
@@ -247,13 +252,36 @@ func _u_dveri() -> void:
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 
 
+## Karel přijde ke dveřím kvůli záznamu z Obsah.NASLEDKY. Vrátí, kdy zaklepal.
+func _zaklepe(kvuli: String) -> float:
+	var od := cas
+	hra.plan = [{"co": kvuli, "cas": hra.cas + 0.1, "kdyz": ""}]
+	hra.tik(1.0)
+	await ozve_se("Karel zaklepe", &"klepani", od)
+	return od
+
+
+## Terminál Karla nevyžene. Zazvoní, ať u něj hráč zůstane, nebo se hned vrátí.
+func _terminal_po_zaklepani() -> void:
+	for vrati_se: bool in [true, false]:
+		var od := await _zaklepe("karel_podruhe")
+		ovladani.jdi_k(&"pocitac")
+		await az(func() -> bool: return pocitac.je_otevreny, 1.5)
+		if vrati_se: await klavesa(KEY_ESCAPE)
+		over("%s terminálu dřív, než by zazvonil" % ("hráč se vrátí od" if vrati_se else "hráč je u"), rezie.rezim == (R.BYT if vrati_se else R.POCITAC) and cas - od < Zvuk.KAREL_CEKA, cas - od)
+		await ozve_se("Karel stejně zazvoní", &"zvonek", od, 2.0)
+		await create_timer(2.0).timeout
+		over("ale jen jednou", kolikrat(&"zvonek", od) == 1 and kolikrat(&"klepani", od) == 1, zaznelo.slice(-6))
+		await od_pocitace()
+		await cekej(90)
+	hra.tik(100.0)
+	over("Karel to vzdá", hra.kde_je_karel() == &"pryc")
+
+
 ## Kdo otevře hned po zaklepání, tomu už Karel nezvoní.
 func _otevre_hned() -> void:
 	await dojdi(&"dvere")
-	var od := cas
-	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 0.1, "kdyz": ""}]
-	hra.tik(1.0)
-	await ozve_se("Karel zase zaklepe", &"klepani", od)
+	var od := await _zaklepe("karel_podruhe")
 	await klavesa(KEY_E)
 	await az(func() -> bool: return rezie._dvere > 0.0, 5.0)
 	over("dveře se otevřou dřív, než by zazvonil", cas - od < Zvuk.KAREL_CEKA, cas - od)
@@ -269,10 +297,8 @@ func _otevre_hned() -> void:
 func _usne_po_zaklepani() -> void:
 	hra.cas = floorf(hra.cas / Hra.DEN) * Hra.DEN + 22.0 * 60.0
 	await dojdi(&"postel")
-	var od := cas
-	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 0.1, "kdyz": ""}, {"co": "karel_podruhe", "cas": hra.cas + 300.0, "kdyz": ""}]
-	hra.tik(1.0)
-	await ozve_se("Karel zaklepe pozdě večer", &"klepani", od)
+	var od := await _zaklepe("karel_podruhe")
+	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 300.0, "kdyz": ""}]
 	await vyber(&"postel", &"spat")
 	over("hráč usne dřív, než by zazvonil", rezie.rezim == R.NOC and cas - od < Zvuk.KAREL_CEKA, cas - od)
 	await create_timer(2.5).timeout

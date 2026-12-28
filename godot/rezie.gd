@@ -7,6 +7,8 @@ extends Node
 signal uloz_hned
 ## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
 signal ohlaseno(u: Dictionary)
+## Karel už u dveří není. Přijde hned, i když se o tom hráč dozví až po činnosti nebo ráno.
+signal karel_odesel
 ## Hráč začal něco dělat, id je z Obsah.AKCE.
 signal cinnost(id: StringName)
 signal rezim_zmenen(novy: Rezim)
@@ -149,6 +151,7 @@ func _zmena() -> void:
 
 
 func _udalost(u: Dictionary) -> void:
+	if u.typ == &"karel" and u.kde == &"odchazi": karel_odesel.emit()
 	if _odloz: _odlozene.append(u)
 	else: _ohlas(u)
 

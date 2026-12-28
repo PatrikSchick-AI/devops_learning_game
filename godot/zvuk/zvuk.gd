@@ -94,10 +94,8 @@ func _napoj() -> void:
 	ovladani.vstava.connect(func(misto: StringName) -> void: _hraj(VSTAVANI[misto], hrac.global_position))
 	pocitac.napsano.connect(func() -> void: _hraj(&"klavesa", hrac.global_position, ODSTUP_KLAVES))
 	rezie.cinnost.connect(_cinnost)
-	rezie.rezim_zmenen.connect(func(novy: Rezie.Rezim) -> void:
-		_rezim = novy
-		# Hráč otevřel, usnul nebo se pustil do práce. Karel na nic z toho dál nezvoní, někdy už tam ani není.
-		if novy != Rezie.Rezim.BYT: _u_dveri.clear())
+	rezie.rezim_zmenen.connect(func(novy: Rezie.Rezim) -> void: _rezim = novy)
+	rezie.karel_odesel.connect(_u_dveri.clear)
 	rezie.dvere_se_hnuly.connect(func(oteviraji: bool) -> void: _hraj(&"dvere_otevrit" if oteviraji else &"dvere_zavrit", DVERE))
 	rezie.ohlaseno.connect(_ohlaseno)
 	rezie.nocni_krok.connect(func(krok: StringName) -> void:
@@ -119,6 +117,7 @@ func _napoj() -> void:
 # ---------------------------------------------------------------- děje
 
 func _cinnost(id: StringName) -> void:
+	if id == &"otevrit": _u_dveri.clear()
 	for jmeno: StringName in CINNOSTI.get(id, []): _hraj(jmeno, hrac.global_position)
 
 

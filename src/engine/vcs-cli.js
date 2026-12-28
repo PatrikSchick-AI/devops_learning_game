@@ -467,7 +467,7 @@ const VERBS = {
       clean(at, target);
       ctx.out(`HEAD is now at ${short(id)} ${subject(repo.objects[id].msg)}\n`);
     } else if (kinds[0] === '--soft') {
-      if (repo.doing?.kind === 'merge') fail('fatal: Cannot do a soft reset in the middle of a merge.\n');
+      if (repo.doing?.kind === 'merge' || namesOf(repo.unmerged).length) fail('fatal: Cannot do a soft reset in the middle of a merge.\n');
     } else Object.assign(repo, { index: structuredClone(target), unmerged: {}, doing: null });
     if (!rest.length && id) advance(repo, id, `reset: moving to ${rev}`);
     if (kinds[0] === '--hard' || kinds[0] === '--soft') return 0;
@@ -732,7 +732,7 @@ const HELP = `Příkazy Gitu, které kurz umí:
 Co přesně který dělá, je v dokumentaci na https://git-scm.com/docs
 `;
 
-/** Spustí příkaz git. Co vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`. */
+/** Spustí příkaz git. Co vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`, u rozdílu připravených změn `git:<krok>:diff --staged`. */
 export function git(outer, argv) {
   let args = [...argv];
   let ctx = outer;
@@ -753,7 +753,8 @@ export function git(outer, argv) {
     ctx.err(error instanceof GitError ? error.message : `fatal: ${error.message}\n`);
     return error.code ?? 128;
   } finally {
-    noteSeen(ctx.S, `git:${ctx.S.course.step}:${verb()}`, heard.join(''));
+    const staged = verb() === 'diff' && args.some((word) => ['--staged', '--cached'].includes(word)); // rozdíl připravených změn je jiná odpověď než rozdíl těch ostatních
+    noteSeen(ctx.S, `git:${ctx.S.course.step}:${verb()}${staged ? ' --staged' : ''}`, heard.join(''));
   }
 }
 

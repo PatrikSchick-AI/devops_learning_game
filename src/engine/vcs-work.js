@@ -280,12 +280,16 @@ export function pause(ctx, repo, { files, unmerged }, doing, said) {
   ctx[doing.kind === 'merge' ? 'out' : 'err'](said);
   return 1;
 }
-/** Založí prázdný repozitář. Složka .git v něm má jen nastavení, historii drží simulátor vedle. */
+/** Založí prázdný repozitář v hotové složce. Složka .git v něm má jen nastavení, historii drží simulátor vedle. */
+export function lay(host, path, user, head = 'main') {
+  host.fs[`${path}/.git`] = vfs.dir(user);
+  host.fs[LOCAL(path)] = vfs.file('[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n', user);
+  host.git[path] = newRepo(head);
+  return host.git[path];
+}
+/** Totéž na přání hráče: složku si založí a smí jen tam, kam smí on. */
 export function create(ctx, path, head) {
   vfs.mkdir(ctx.fs, path, ctx.user, true);
   if (!writable(ctx.fs, path, ctx.user)) fail(`fatal: cannot mkdir ${path}/.git: Permission denied\n`);
-  ctx.fs[`${path}/.git`] = vfs.dir(ctx.user);
-  ctx.fs[LOCAL(path)] = vfs.file('[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n', ctx.user);
-  ctx.H.git[path] = newRepo(head);
-  return ctx.H.git[path];
+  return lay(ctx.H, path, ctx.user, head);
 }

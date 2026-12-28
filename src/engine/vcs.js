@@ -3,6 +3,7 @@
 //   cloned: true po git clone, takový repozitář zná i hlavní větev serveru, origin/HEAD,
 //   objects: { číslo: text souboru, nebo commit { files, parents, who, at, msg } }, log: [{ id, what }] od nejnovějšího, doing: rozdělané sloučení nebo revert, nebo null }.
 // Čísla se počítají z obsahu stejně jako ve skutečném Gitu (gitformat-tree a git-commit-tree), takže vycházejí stejně.
+import { each, fits, nullable } from './course-save.js';
 import { linesOf } from './git.js';
 import { sha1 } from './sha1.js';
 
@@ -347,4 +348,18 @@ export function mergeFiles(repo, base, ours, theirs, labels) {
   const all = namesOf(files, texts);
   if (all.some((name) => all.some((other) => other.startsWith(`${name}/`)))) return { unable: 'na jedné straně je soubor a na druhé složka stejného jména, a to' };
   return { files, unmerged, texts, said };
+}
+
+// ---------------------------------------------------------------- uložená hra
+
+const COMMIT = { files: each({ id: 'string', x: 'boolean' }), parents: ['string'], who: 'string', at: 'number', msg: 'string' };
+const REPO = { head: 'string', cloned: 'boolean', refs: each('string'), index: each({ id: 'string', x: 'boolean' }), unmerged: each([nullable({ id: 'string', x: 'boolean' })]), objects: each((one) => typeof one === 'string' || fits(COMMIT, one)), log: [{ id: 'string', what: 'string' }], doing: nullable({ kind: 'string', id: 'string', msg: 'string' }) };
+/** Je repozitář z uložené hry celý? Každé číslo, na které se odkazuje, v něm musí být a znamenat to, co má. */
+export function isRepo(repo) {
+  if (!fits(REPO, repo)) return false;
+  const text = (entry) => typeof get(repo.objects, entry.id) === 'string';
+  const commit = (id) => Boolean(commitAt(repo, id));
+  return Object.values(repo.objects).every((one) => typeof one === 'string' || (Object.values(one.files).every(text) && one.parents.every(commit)))
+    && Object.values(repo.refs).every(commit) && Object.values(repo.index).every(text) && Object.values(repo.unmerged).every((three) => three.length === 3 && three.every((entry) => !entry || text(entry)))
+    && repo.log.every(({ id }) => commit(id)) && (!repo.doing || commit(repo.doing.id));
 }

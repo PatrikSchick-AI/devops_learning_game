@@ -50,6 +50,25 @@ function fetch(at, { server, label }, { only = null, prune = false, code } = {})
   if (rows.length) ctx.err(`From ${label.replace(/\.git$/, '')}\n${rows.map(([mark, what, name, to, more]) => `${mark}${what.padEnd(17)} ${name.padEnd(wide)} -> ${to}${more}\n`).join('')}`);
 }
 
+/** Udělá z čerstvě založeného repozitáře klon toho na serveru. Vrací commit, na kterém klon stojí. */
+export function adopt(ctx, path, server, url, label = url.replace(/^[^@/:]+@/, '')) {
+  const repo = ctx.H.git[path];
+  writeConfig(ctx, LOCAL(path), 'remote.origin.url', url);
+  writeConfig(ctx, LOCAL(path), 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  for (const [ref, id] of Object.entries(server.refs)) {
+    carryObjects(server, repo, id);
+    repo.refs[`remotes/origin/${ref.slice(6)}`] = id;
+  }
+  follow({ ctx, path }, 'main', 'main');
+  const id = tip(server);
+  if (!id) return null;
+  Object.assign(repo, { cloned: true, index: structuredClone(filesAt(repo, id)) });
+  repo.refs['heads/main'] = id;
+  repo.log.unshift({ id, what: `clone: from ${label}` });
+  checkout(ctx, repo, path, filesAt(repo, id));
+  return id;
+}
+
 export const REMOTE_VERBS = {
   clone({ ctx }, { words }) {
     const [url, folder, ...more] = words;
@@ -59,21 +78,8 @@ export const REMOTE_VERBS = {
     if (ctx.fs[path] && (ctx.fs[path].t !== 'd' || vfs.children(ctx.fs, path).length)) fail(`fatal: destination path '${name}' already exists and is not an empty directory.\n`);
     ctx.err(`Cloning into '${name}'...\n`);
     const { server, label } = reachUrl(ctx, url);
-    const repo = create(ctx, path, 'main');
-    const id = tip(server);
-    writeConfig(ctx, LOCAL(path), 'remote.origin.url', url);
-    writeConfig(ctx, LOCAL(path), 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
-    for (const ref of Object.keys(server.refs)) {
-      carryObjects(server, repo, server.refs[ref]);
-      repo.refs[`remotes/origin/${ref.slice(6)}`] = server.refs[ref];
-    }
-    follow({ ctx, path }, 'main', 'main');
-    if (!id) return void ctx.err('warning: You appear to have cloned an empty repository.\n');
-    repo.refs['heads/main'] = id;
-    repo.cloned = true;
-    repo.log.unshift({ id, what: `clone: from ${label}` });
-    checkout(ctx, repo, path, filesAt(repo, id));
-    repo.index = structuredClone(filesAt(repo, id));
+    create(ctx, path, 'main');
+    if (!adopt(ctx, path, server, url, label)) ctx.err('warning: You appear to have cloned an empty repository.\n');
     return 0;
   },
 

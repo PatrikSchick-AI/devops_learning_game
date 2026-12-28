@@ -31,10 +31,10 @@ async function solveAll(lesson, ...lines) {
 
 // ---------------------------------------------------------------- proti skutečnému Gitu
 
-// Přepis je z ubuntu:24.04 s balíkem git 2.43.0: příkazy lekcí nad stejným světem, scénáře a1 až a7 a náhodné sekvence b1 až b5. Čas šel po osmi vteřinách jako ve hře,
+// Přepis je z ubuntu:24.04 s balíkem git 2.43.0: příkazy lekcí nad stejným světem, scénáře a1 až a8 a náhodné sekvence b1 až b5. Čas šel po osmi vteřinách jako ve hře,
 // takže sedí i čísla commitů. Průběh přenosu (Counting objects…) hra nevypisuje a v přepisu není. U příkazů mimo Git platí výpis a návratový kód, jen u těch, které
 // skončí chybou, jen kód: hlášky sed, mv a bashe sem nepatří. Příkazy gh a nano v přepisu nejsou, ls v lekcích se neporovnává, protože domovská složka má v kontejneru víc věcí.
-const [LESSONS, SCENARIOS] = [150, 1401]; // kolik příkazů se porovná, ať se žádný neztratí potichu
+const [LESSONS, SCENARIOS] = [150, 1494]; // kolik příkazů se porovná, ať se žádný neztratí potichu
 const PARTS = Object.fromEntries(gunzipSync(fs.readFileSync(new URL('fixtures/git-2.43.txt.gz', import.meta.url))).toString().split(/^%%% /m).slice(1).map((part) => {
   const [name, ...rest] = part.split('\n');
   return [name, rest.join('\n').split(/^(?=\$ )/m).filter((one) => one.startsWith('$ ')).map((one) => { const cut = one.indexOf('\n'); return [one.slice(2, cut), one.slice(cut + 1)]; })];

@@ -107,7 +107,7 @@ export const REMOTE_VERBS = {
     fetch(at, link, { only: asked ?? null, code: 1 });
     if (!asked && !upstream) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to merge with.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=origin/<branch> ${repo.head}\n\n`, 1);
     const name = asked ?? upstream.slice(7);
-    const id = tip(repo, `remotes/origin/${name}`) ?? fail(`Your configuration specifies to merge with the ref 'refs/heads/${name}'\nfrom the remote, but no such ref was fetched.\n`, 1);
+    const id = (tip(link.server, `heads/${name}`) && tip(repo, `remotes/origin/${name}`)) ?? fail(`Your configuration specifies to merge with the ref 'refs/heads/${name}'\nfrom the remote, but no such ref was fetched.\n`, 1);
     const mine = tip(repo);
     const [rebase, ff] = ['pull.rebase', 'pull.ff'].map((key) => setting(ctx, path, key));
     if (rebase && rebase !== 'false' && !flags.has('--no-rebase')) cannot('pull s nastavením pull.rebase=true (kurz slučuje, pusť `git config pull.rebase false`)');

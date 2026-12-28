@@ -196,10 +196,21 @@ test('rada pojmenuje, co se stalo, a slepou uličku vrátí tlačítkem', async 
   assert.match(await hint('prvni-repozitar', 'zalozeni', 'git init'), /domovské složce.*cd ~\/hra/s);
   assert.match(await hint('vraceni', 'sam', 'cd ~/bot', 'git revert --no-edit HEAD~1'), /`git restore --staged`/);
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'git merge --no-edit pokus'), /Začít úkol znovu/);
+  assert.match(await hint('vetve', 'sam', 'cd ~/web', 'sed -i s/bile/cerne/ styl.txt', 'git commit -am noc', 'git switch -c noc', 'git switch main', 'git revert --no-edit HEAD', 'git switch noc', 'git merge --no-edit main'), /zase bílé/);
+  assert.doesNotMatch(await hint('vetve', 'sam', 'cd ~/web', 'git branch -d main'), /git switch main/);
   assert.match(await hint('konflikt', 'naraz', 'git switch mlha', 'git status'), /`git switch main`/);
   assert.match(await hint('konflikt', 'naraz', 'cd ~', 'rm -rf hra', 'ls'), /není, kde má být.*Od začátku/s);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git commit -am Hodiny', 'git push'), /git pull --no-rebase --no-edit/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git pull'), /Nejdřív ji ulož commitem/);
+  assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git restore .', 'git pull'), /hodiny jsou pryč.*Začít úkol znovu/);
+  assert.doesNotMatch(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git switch -c vedle', 'git commit -am Hodiny', 'git switch main'), /pryč/);
+  assert.match(await hint('vzdaleny-repozitar', 'srovnani', 'git push', 'git push', 'git pull --no-rebase --no-edit'), /Chybí jen `git push`/);
+});
+
+test('git pull ve větvi, kterou Kuba po sloučení na serveru smazal, řekne totéž co skutečný Git', async () => {
+  const S = await atStep('pull-request', 'slouceno');
+  assert.match(output(S, 'git pull'), /^Your configuration specifies to merge with the ref 'refs\/heads\/pasti'\nfrom the remote, but no such ref was fetched\.$/m);
+  assert.match(course.view(S).advice, /`git switch main`/);
 });
 
 test('co simulátor neumí, to řekne a nic nezmění', async () => {

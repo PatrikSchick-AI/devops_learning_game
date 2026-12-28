@@ -30,10 +30,14 @@ export class Kurz {
       case 'uloz_soubor': return { chyba_souboru: kurz.saveFile(S, text) };
       case 'zavri_editor': return { splneno: kurz.closeEditor(S) };
       case 'okno': return { splneno: kurz.switchWindow(S, okno) };
-      case 'prehled': kurz.showOverview(S, true); return {};
-      case 'pokracuj': kurz.showOverview(S, false); return {};
+      case 'temata': kurz.showTopic(S); return {};
+      case 'tema':
+        if (!kurz.COURSES.some((tema) => tema.id === id)) throw new Error(`neznámé téma ${id}`);
+        kurz.showTopic(S, id);
+        return {};
+      case 'pokracuj': kurz.resume(S); return {};
       case 'lekce':
-        if (!kurz.view(S).lessons.some((lekce) => lekce.id === id)) throw new Error(`neznámá lekce ${id}`);
+        if (!kurz.COURSES.some(({ lessons }) => lessons.some((lekce) => lekce.id === id))) throw new Error(`neznámá lekce ${id}`);
         this.S = kurz.openLesson(S, id);
         return {};
       case 'postup': kurz.showHelp(S); return {};

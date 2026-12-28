@@ -1,8 +1,8 @@
 extends "res://pocitac/zkouska_pocitac.gd"
-## Projde celý kurz SSH na počítači ve hře. Co napsat, vymýšlí hráč v test/kurz-3d.mjs jen z textů, které jsou na obrazovce,
-## tady se to opravdu tiskne a kliká. nastroje/zkus.sh pocitac/zkouska_kurz [složka na snímky]
-
-const LEKCI := 9
+## Projde celé jedno téma kurzu na počítači ve hře. Co napsat, vymýšlí hráč v test/kurz-3d.mjs jen z textů, které jsou na obrazovce,
+## tady se to opravdu tiskne a kliká. TEMA=dns nastroje/zkus.sh pocitac/zkouska_kurz [složka na snímky]
+## Bez TEMA jde o SSH a tak to pouští i vsechny.sh: SSH má dotazy, hesla, editor, tunel i obě okna, takže projde všechno, co obrazovka umí.
+## Z ostatních témat se tam zkouší přehled a první krok každé lekce, celé je projde pravidlový test, web a TEMA při změně tématu.
 
 var hrac: FileAccess
 var hrac_pid := 0
@@ -10,6 +10,7 @@ var hrac_ctenar: Thread
 var dotazy: Array[Dictionary] = []
 var videne: Dictionary[String, bool] = {}
 var jmeno_lekce := ""
+var tema := OS.get_environment("TEMA") if OS.get_environment("TEMA") else "ssh"
 
 
 func _initialize() -> void:
@@ -23,8 +24,14 @@ func _initialize() -> void:
 	p.otevri()
 	await _klid()
 	await _prehled()
-	await _prvni_lekce()
-	await _odkazy()
+	await _temata()
+	if tema == "ssh":
+		await _otevri_tema(tema)
+		await _prvni_lekce()
+		await _odkazy()
+	else:
+		await _otevri_tema(tema)
+		await _klikni(_tlacitko("Začít"))
 	await _cely_kurz()
 	await _po_kurzu()
 	most.queue_free()
@@ -45,20 +52,56 @@ func _prehled() -> void:
 	await snimek("01-uvod-mise")
 	var hra := FileAccess.get_file_as_string(soubor)
 	await _klikni(_tlacitko("Nejdřív se naučit SSH"))
-	over("kurz začíná přehledem lekcí", _je_videt("SSH do hloubky") and p._stav_kurzu.lekce.size() == LEKCI)
-	over("v přehledu jsou všechny lekce", p._stav_kurzu.lekce.all(func(l: Dictionary) -> bool: return _je_videt(l.nazev) and _je_videt(l.popis)))
-	over("a celá dokumentace", p._stav_kurzu.zdroje.size() >= 9 and p._stav_kurzu.zdroje.all(func(z: Dictionary) -> bool: return _tlacitko(z.nazev) != null))
-	over("přehled se neořezává %s" % [_orezane()], _orezane().is_empty())
+	over("z úvodu mise se jde rovnou na SSH", p._stav_kurzu.tema == "ssh" and p._stav_kurzu.lekce.size() == 9)
+	_zkontroluj_prehled()
 	await snimek("02-prehled")
 	_klavesa(KEY_ESCAPE)
 	await _klid()
 	over("Esc z přehledu vede na provoz", p.je_otevreny and p._zalozka == "provoz" and _pise_do_terminalu())
-	_klavesa(KEY_F3)
-	await _klid()
-	await _klikni(p._okna["zalozka"].obsah.get_child(0)._tlacitka["ssh"])
-	await _klikni(_tlacitko("Projít krok za krokem"))
-	over("do kurzu vede i strom dovedností", p._zalozka == "kurz" and _tlacitko("Začít") != null)
+	for t: Dictionary in p._stav_kurzu.temata:
+		_klavesa(KEY_F3)
+		await _klid()
+		var dovednosti: Array = p._okna["zalozka"].obsah.get_child(0)._data.dovednosti
+		await _klikni(p._okna["zalozka"].obsah.get_child(0)._tlacitka[dovednosti.filter(func(d: Dictionary) -> bool: return d.kurz == t.id)[0].id])
+		await _klikni(_tlacitko("Projít krok za krokem"))
+		over("strom dovedností vede na téma %s" % t.nazev, p._zalozka == "kurz" and p._stav_kurzu.tema == t.id and _je_videt(t.nazev) and _tlacitko("Začít") != null)
 	over("kurz se hry nedotkl", FileAccess.get_file_as_string(soubor) == hra)
+
+
+func _zkontroluj_prehled() -> void:
+	var s: Dictionary = p._stav_kurzu
+	over("%s: přehled má název a všechny lekce" % s.nazev, _je_videt(s.nazev) and s.lekce.all(func(l: Dictionary) -> bool: return _je_videt(l.nazev) and _je_videt(l.popis)))
+	over("%s: a celou dokumentaci" % s.nazev, s.zdroje.size() >= 5 and s.zdroje.all(func(z: Dictionary) -> bool: return _tlacitko(z.nazev) != null))
+	over("%s: přehled se neořezává %s" % [s.nazev, _orezane()], _orezane().is_empty())
+
+
+## Výběr témat, přehled každého z nich a první krok každé lekce. Téma, které se pak projde celé, se tady přeskočí.
+func _temata() -> void:
+	await _klikni(_tlacitko("Výběr témat"))
+	var temata: Array = p._stav_kurzu.temata
+	over("ve výběru jsou všechna témata", p._stav_kurzu.tema == null and temata.all(func(t: Dictionary) -> bool: return _je_videt(t.nazev) and _je_videt(t.popis)))
+	over("výběr se neořezává %s" % [_orezane()], _orezane().is_empty())
+	await snimek("02-temata")
+	for t: Dictionary in temata:
+		if t.id == tema: continue
+		await _otevri_tema(t.id)
+		_zkontroluj_prehled()
+		await snimek("02-prehled-%s" % t.id)
+		for l: Dictionary in p._stav_kurzu.lekce:
+			p._posli_kurz({"co": "lekce", "id": l.id})
+			await _klid()
+			over("%s: lekce se otevře" % l.nazev, p._v_lekci() and p._stav_kurzu.ted.id == l.id)
+			await _zkontroluj_krok()
+		await _klikni(_tlacitko("Přehled lekcí"))
+		over("z lekce se jde zpátky na přehled téhož tématu", p._stav_kurzu.tema == t.id)
+		await _klikni(_tlacitko("Výběr témat"))
+	videne.clear()
+
+
+func _otevri_tema(id: String) -> void:
+	if p._stav_kurzu.tema: await _klikni(_tlacitko("Výběr témat"))
+	await _klikni(_tlacitko_s("Otevřít téma " + p._stav_kurzu.temata.filter(func(t: Dictionary) -> bool: return t.id == id)[0].nazev))
+	over("téma %s se otevře z výběru" % id, p._stav_kurzu.tema == id)
 
 
 func _prvni_lekce() -> void:
@@ -149,7 +192,7 @@ func _odkazy() -> void:
 	p._prubeh.zahod()
 
 
-# ---------------------------------------------------------------- všech devět lekcí
+# ---------------------------------------------------------------- všechny lekce tématu
 
 func _cely_kurz() -> void:
 	var skript := ProjectSettings.globalize_path("res://").path_join("../test/kurz-3d.mjs").simplify_path()
@@ -192,7 +235,8 @@ func _cely_kurz() -> void:
 	hrac.store_line("null")
 	hrac.flush()
 	hrac_ctenar.wait_to_finish()
-	over("hráč prošel všech devět lekcí jen podle obrazovky", hotovych == LEKCI, hotovych)
+	over("hráč prošel celé téma %s jen podle obrazovky" % tema, hotovych == p._stav_kurzu.lekce.size(), hotovych)
+	over("po poslední lekci se nabízí výběr témat", _tlacitko("Výběr témat") != null)
 
 
 func _cti_hrace() -> void:

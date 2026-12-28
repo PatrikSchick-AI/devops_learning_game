@@ -34,7 +34,7 @@ const REFUSAL = { n: 'number', host: 'string', user: 'string', blobs: [isBlob], 
 const AGENT = { host: 'string', pid: 'number', keys: [{ blob: isBlob, comment: 'string', lock: optional('string'), life: optional(nullable('number')), until: optional(nullable('number')) }] };
 const COURSE = {
   windows: [nullable({ ...WINDOW, mode: nullable(HOLD) })], logins: [LOGIN], refusals: [REFUSAL], agents: each(AGENT), just: ['string'], apart: optional(['string']),
-  results: each({ helped: 'boolean' }), advice: nullable('string'),
+  results: each({ helped: 'boolean' }), advice: nullable('string'), topic: optional(nullable('string')),
 };
 const WORLD = { ...WINDOW, hosts: each(HOST), dns: { records: each(isObject), cache: isObject }, facts: isObject, course: COURSE };
 

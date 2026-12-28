@@ -2,7 +2,7 @@
 import { h, number, s } from './dom.js';
 import { BRANCHES, SKILLS } from '../content/skills.js';
 import { MISSIONS } from '../content/missions.js';
-import { COURSES } from '../content/courses.js';
+import { COURSES } from '../engine/course.js';
 import { inventory } from '../engine/world.js';
 import { starList, stars } from './mission.js';
 
@@ -56,6 +56,7 @@ export function treeView(S, { selected, select, openCourse }) {
 
 function detail(S, skill, openCourse) {
   const open = S.skills[skill.id];
+  const topic = COURSES.find((course) => course.skill === skill.id);
   return h('aside', { class: 'panel skill-detail', 'aria-live': 'polite' },
     h('p', { class: 'comment acid' }, `// ${BRANCHES.find((b) => b.id === skill.branch).name}`),
     h('h2', {}, skill.name),
@@ -64,7 +65,7 @@ function detail(S, skill, openCourse) {
     h('p', {}, skill.what),
     skill.pitfall ? h('p', { class: 'learned' }, h('b', {}, 'Na co si dát pozor: '), skill.pitfall) : null,
     skill.commands?.length ? h('dl', { class: 'commands' }, skill.commands.map(([cmd, does]) => [h('dt', {}, h('code', {}, cmd)), h('dd', {}, does)])) : null,
-    openCourse && COURSES.some((course) => course.skill === skill.id) ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'course', onclick: openCourse }, 'Projít krok za krokem')) : null,
+    openCourse && topic ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', 'data-key': 'course', onclick: () => openCourse(topic.id) }, 'Projít krok za krokem')) : null,
     h('h3', {}, 'Zdroje'),
     h('ul', { class: 'sources' }, skill.sources.map(({ title, url }) => h('li', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, title)))));
 }

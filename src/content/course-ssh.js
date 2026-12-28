@@ -1510,7 +1510,9 @@ function newKeys(S) {
 }
 
 export const SSH_COURSE = {
-  id: 'ssh', title: 'SSH do hloubky', skill: 'ssh', advice, warning: stranger,
+  id: 'ssh', name: 'SSH', title: 'SSH do hloubky', skill: 'ssh', advice, warning: stranger,
+  about: 'Klíče místo hesel, zkratky, agent, tunely a server, na který se cizí nedostane. Tím začíná práce s každým serverem.',
+  overview: 'Servery i klíče jsou simulované, na tvůj skutečný ~/.ssh hra nesahá.', pretend: 'Servery i klíče jsou jen jako, ke skutečným se nic nedostane.',
   lessons: [l1, l2, l3, l4, l5, l6, l7, l8, l9],
   sources: [
     ['OpenSSH: všechny manuály', 'https://www.openssh.com/manual.html'], ['ssh(1): klient', man('ssh')], ['ssh_config(5): nastavení klienta', man('ssh_config')], ['ssh-keygen(1): klíče', man('ssh-keygen')],

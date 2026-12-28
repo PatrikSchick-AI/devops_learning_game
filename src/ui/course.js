@@ -5,6 +5,7 @@ import { createTerminal } from './terminal.js';
 import { createEditor } from './editor.js';
 
 const SAVE = 'production-kurz';
+const HOW = 'Vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz a potom vysvětlí, co ti terminál vypsal. Na konci lekce si to zkusíš bez nápovědy.';
 
 const outside = ({ title, url }, label = 'Dokumentace: ') => h('a', { class: 'doc', href: url, target: '_blank', rel: 'noopener noreferrer' }, `${label}${title}`, h('span', { 'aria-hidden': 'true' }, ' ↗'), h('span', { class: 'sr-only' }, ' (otevře se v nové kartě)'));
 
@@ -47,8 +48,10 @@ export function createCourse({ storage, newSeed, onSaved }) {
   const button = (label, key, onclick, kind = 'secondary') => h('button', { type: 'button', class: kind, 'data-key': key, onclick }, label);
   /** Tlačítko, které zahodí rozdělanou lekci. Napoprvé jen řekne, co se stane. */
   function risky(label, key, change, kind) {
-    const busy = S.course.step > 0 && !S.course.finished;
-    return button(busy && asked === key ? 'Rozdělaná lekce se zahodí. Opravdu?' : label, key, () => {
+    const { topics, topic } = course.view(S);
+    const busy = topics.find(({ now }) => now);
+    const warning = busy?.id === topic ? 'Rozdělaná lekce se zahodí. Opravdu?' : `Zahodí se rozdělaná lekce ${busy?.now.number} z tématu ${busy?.title}. Opravdu?`;
+    return button(busy && asked === key ? warning : label, key, () => {
       if (busy && asked !== key) {
         asked = key;
         paint();
@@ -65,17 +68,31 @@ export function createCourse({ storage, newSeed, onSaved }) {
     act(change);
     terminal.focus();
   }
-  const list = (value) => (value ? act : enter)(() => course.showOverview(S, value));
+  /** Přehled tématu, bez `id` výběr témat. */
+  function go(id) {
+    act(() => course.showTopic(S, id));
+    overview.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  function topicsView(view) {
+    return [
+      h('header', { class: 'view-head' }, h('h1', {}, 'Kurz krok za krokem'), h('p', { class: 'lead' }, HOW),
+        h('p', { class: 'comment' }, 'Všechno je simulované a rozehrané mise zůstanou, jak jsou.')),
+      h('ol', { class: 'lessons' }, view.topics.map((topic) => h('li', { class: `panel ${topic.now ? 'now' : topic.done === topic.total ? 'done' : ''}` },
+        h('span', { class: 'lesson-number' }, topic.done === topic.total ? '✓' : `${topic.done}/${topic.total}`),
+        h('div', {}, h('h2', {}, topic.title), h('p', {}, topic.about), h('p', { class: 'comment' }, `Hotové lekce: ${topic.done} z ${topic.total}.${topic.now ? ` Rozdělaná je ${topic.now.number}: ${topic.now.title}.` : ''}`)),
+        h('button', { type: 'button', class: topic.now ? 'primary' : 'secondary', 'data-key': `topic-${topic.id}`, 'aria-label': `Otevřít téma ${topic.title}`, onclick: () => go(topic.id) }, 'Otevřít téma'))))];
+  }
 
   function overviewView(view) {
     return [
-      h('header', { class: 'view-head' }, h('h1', {}, view.course), h('p', { class: 'lead' }, 'Vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz a potom vysvětlí, co ti terminál vypsal. Na konci lekce si to zkusíš bez nápovědy.'),
-        h('p', { class: 'comment' }, 'Servery i klíče jsou simulované, na tvůj skutečný ~/.ssh hra nesahá. Rozehrané mise zůstanou, jak jsou.')),
+      h('header', { class: 'view-head' }, button('Výběr témat', 'topics', () => go(null), 'plain'), h('h1', {}, view.course), h('p', { class: 'lead' }, HOW),
+        h('p', { class: 'comment' }, `${view.overview} Rozehrané mise zůstanou, jak jsou.`)),
       h('ol', { class: 'lessons' }, view.lessons.map((lesson) => h('li', { class: `panel ${lesson.state}` },
         h('span', { class: 'lesson-number' }, lesson.state === 'done' ? '✓' : lesson.number),
         h('div', {}, h('h2', {}, lesson.title), h('p', {}, lesson.about), lesson.helped ? h('p', { class: 'comment' }, 'Úkol na konci hotový s ukázaným postupem.') : null),
-        lesson.state === 'now' ? button(S.course.step ? 'Pokračovat' : 'Začít', `open-${lesson.id}`, () => list(false), 'primary')
-          : risky(lesson.state === 'done' ? 'Projít znovu' : 'Otevřít', `open-${lesson.id}`, open(lesson.id))))),
+        lesson.state === 'now' ? button(S.course.step ? 'Pokračovat' : 'Začít', `open-${lesson.id}`, () => enter(() => course.resume(S)), 'primary')
+          : risky(lesson.state === 'done' ? 'Projít znovu' : lesson.ahead ? 'Začít' : 'Otevřít', `open-${lesson.id}`, open(lesson.id), lesson.ahead ? 'primary' : 'secondary')))),
       h('section', { class: 'panel all-docs' }, h('h2', {}, 'Celá dokumentace'), h('p', { class: 'comment' }, 'Otevře se v nové kartě, kurz tu počká.'), h('ul', { class: 'sources' }, view.sources.map((source) => h('li', {}, outside(source, '')))))];
   }
 
@@ -109,14 +126,14 @@ export function createCourse({ storage, newSeed, onSaved }) {
     h('h3', {}, `Lekce ${view.lesson.number} je hotová`), h('ul', { class: 'summary' }, view.lesson.summary.map((text) => h('li', {}, rich(text)))),
     view.helped ? h('p', { class: 'comment' }, 'Závěrečný úkol jsi dodělal s ukázaným postupem. Zkus si ho někdy bez něj.') : null,
     h('div', { class: 'actions' },
-      view.next ? button(`Lekce ${view.next.number}: ${view.next.title}`, 'next', () => enter(open(view.next.id)), 'primary') : null,
-      button('Přehled lekcí', 'overview-end', () => list(true))));
+      view.next ? button(`Lekce ${view.next.number}: ${view.next.title}`, 'next', () => enter(open(view.next.id)), 'primary') : button('Výběr témat', 'next', () => go(null), 'primary'),
+      button('Přehled lekcí', 'overview-end', () => go(view.topic))));
 
   function panelView(view) {
     const { lesson, steps, step } = view;
     return [
       h('header', { class: 'course-head' }, h('span', { class: 'comment acid' }, `// ${view.course}, lekce ${lesson.number} z ${view.lessons.length}`),
-        h('div', {}, button('Přehled lekcí', 'overview', () => list(true), 'plain'), risky('Od začátku', 'again', open(lesson.id), 'plain')),
+        h('div', {}, button('Přehled lekcí', 'overview', () => go(view.topic), 'plain'), risky('Od začátku', 'again', open(lesson.id), 'plain')),
         h('h2', {}, lesson.title), h('p', { class: 'comment' }, view.finished ? `Všech ${steps.length} kroků hotových` : `Krok ${S.course.step + 1} z ${steps.length}`)),
       S.course.step === 0 ? h('p', { class: 'setup' }, h('b', {}, 'Co máš připravené: '), rich(lesson.setup)) : null,
       seenView(view), step ? stepView(view, step) : doneView(view),
@@ -130,7 +147,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
     const view = course.view(S);
     if (!view.opened) {
       place.replaceChildren(overview);
-      swap(overview, overviewView(view));
+      swap(overview, view.topic ? overviewView(view) : topicsView(view));
       return;
     }
     if (!desk.isConnected) place.replaceChildren(desk);
@@ -148,6 +165,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
   return {
     root, editor, SAVE,
     show() { paint(); if (S.course.opened) terminal.focus(); },
+    openTopic: go,
     /** Druhé okno prohlížeče kurz posunulo dál. */
     adopt(text) {
       S = course.restore(text, S.seed);

@@ -1,17 +1,21 @@
 // Kurz krok za krokem: vlastní simulovaný svět vedle rozehrané hry, dvě okna terminálu a kroky, které se poznají ze stavu světa.
 import * as game from './game.js';
 import { secret } from './sshkeys.js';
-import { COURSES } from '../content/courses.js';
+import * as registry from '../content/courses.js';
 import { explain } from '../content/course-errors.js';
+import { SKILLS } from '../content/skills.js';
 import { isResults, isWhole } from './course-save.js';
+import { addTopic, topicOf } from './topics.js';
 
 /** Zvedne se, když se změní lekce tak, že rozdělaná by neseděla. Hotové lekce hráči zůstanou. */
 export const COURSE_VERSION = 1;
 const WINDOW = ['shell', 'term', 'history', 'mode'];
 
+const place = ({ skill }) => SKILLS.findIndex(({ id }) => id === skill);
+export const COURSES = Object.values(registry).sort((a, b) => place(a) - place(b));
+COURSES.forEach(addTopic);
 const lessons = COURSES.flatMap((course) => course.lessons.map((lesson, index) => ({ ...lesson, course: course.id, number: index + 1 })));
 export const lessonOf = (S) => lessons.find(({ id }) => id === S.course.lesson);
-const courseOf = (S) => COURSES.find(({ id }) => id === lessonOf(S).course);
 export const stepOf = (S) => lessonOf(S).steps[S.course.step] ?? null;
 
 const copy = (S) => structuredClone({ ...S, course: { ...S.course, backup: null } });
@@ -29,24 +33,27 @@ function rewind(S, state) {
 export function startLesson(id, { seed, results = {} }) {
   const lesson = lessons.find((one) => one.id === id) ?? lessons[0];
   const S = lesson.world(seed);
-  Object.assign(S.course, { v: COURSE_VERSION, lesson: lesson.id, step: 0, just: [], advice: null, helped: false, finished: false, opened: true, backup: null, mark: 0, results });
+  Object.assign(S.course, { v: COURSE_VERSION, lesson: lesson.id, step: 0, just: [], advice: null, helped: false, finished: false, opened: true, topic: null, backup: null, mark: 0, results });
   S.course.windows[0] = null;
-  S.term = [{ k: 'note', s: `Kurz SSH, lekce ${lesson.number}: ${lesson.title}. Servery i klíče jsou jen jako, ke skutečným se nic nedostane.\n` }];
+  const { name, pretend } = topicOf(S);
+  S.term = [{ k: 'note', s: `Kurz ${name}, lekce ${lesson.number}: ${lesson.title}. ${pretend}\n` }];
   prepare(S);
   return S;
 }
 export const newCourse = (seed) => {
   const S = startLesson(lessons[0].id, { seed });
-  S.course.opened = false; // napoprvé uvidí hráč nejdřív přehled lekcí
+  S.course.opened = false; // napoprvé si hráč nejdřív vybere téma
   return S;
 };
 /** Otevře lekci od začátku. Rozdělaná práce v té předchozí zmizí, její výsledek ne. */
 export const openLesson = (S, id) => startLesson(id, { seed: S.seed + 1, results: S.course.results });
-/** Přehled lekcí. Rozdělaná lekce pod ním čeká, jak byla. */
-export function showOverview(S, open) {
-  if (S.mode?.type !== 'editor') S.course.opened = !open; // rozepsaný soubor se nejdřív zavře
+/** Přehled lekcí tématu, bez `id` výběr témat. Rozdělaná lekce pod ním čeká, jak byla. */
+export function showTopic(S, id = null) {
+  if (S.mode?.type !== 'editor') Object.assign(S.course, { opened: false, topic: id }); // rozepsaný soubor se nejdřív zavře
 }
-export const nextLesson = (S) => lessons[lessons.findIndex(({ id }) => id === S.course.lesson) + 1] ?? null;
+export const resume = (S) => { S.course.opened = true; };
+/** Další lekce stejného tématu. Po poslední si hráč téma vybírá sám. */
+export const nextLesson = (S) => { const { course, number } = lessonOf(S); return lessons.find((one) => one.course === course && one.number === number + 1) ?? null; };
 
 /** Před závěrečným úkolem si kurz schová svět, aby šel úkol zkusit znovu. */
 function prepare(S) {
@@ -95,7 +102,8 @@ const STUCK = 'Příkaz máš správně, ale krok ani podruhé neplatí, takže 
 function advise(S, output) {
   const step = stepOf(S);
   if (!step) return null;
-  const said = courseOf(S).advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output);
+  const topic = topicOf(S);
+  const said = topic.advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, topic.errors);
   return !(S.course.tries >= 2) || S.mode || S.course.missed || said?.includes('„Od začátku“') ? said : [said, STUCK].filter(Boolean).join(' ');
 }
 
@@ -113,7 +121,7 @@ function settle(S, output = '') {
     prepare(S);
   }
   // Po hotovém kroku je ticho, ledaže hráč právě stojí někde, kde další krok nepůjde.
-  if (just.length) Object.assign(course, { just, advice: (stepOf(S) && courseOf(S).warning?.(S, output)) || null });
+  if (just.length) Object.assign(course, { just, advice: (stepOf(S) && topicOf(S).warning?.(S, output)) || null });
   else course.advice = advise(S, output);
   delete course.missed;
   if (!stepOf(S) && !course.finished) {
@@ -250,18 +258,32 @@ export function closeEditor(S) {
 
 const link = (step) => ({ title: step.link[0], url: step.link[1] });
 
+/** Přehled lekcí tématu. */
+function overview({ course }, topic) {
+  const own = lessons.filter((one) => one.course === topic.id).map((one) => {
+    const state = one.id === course.lesson && !course.finished ? 'now' : course.results[one.id] ? 'done' : 'new';
+    return { id: one.id, number: one.number, title: one.title, about: one.about, state, helped: Boolean(course.results[one.id]?.helped) };
+  });
+  const ahead = own.some(({ state }) => state === 'now') ? null : own.find(({ state }) => state === 'new')?.id;
+  return { course: topic.title, overview: topic.overview, lessons: own.map((one) => ({ ...one, ahead: one.id === ahead })), sources: topic.sources.map(([title, url]) => ({ title, url })) };
+}
+
 /** Všechno, co kurz ukazuje vedle terminálu, jako prostá data. Kreslí je web i počítač v 3D hře. */
 export function view(S) {
   const { course } = S;
   const lesson = lessonOf(S);
+  const topic = course.opened ? topicOf(S) : COURSES.find(({ id }) => id === course.topic);
   const step = stepOf(S);
   const here = S.shell.at(-1).host;
   const next = nextLesson(S);
   return {
-    course: courseOf(S).title, opened: course.opened,
-    lessons: lessons.filter((one) => one.course === lesson.course).map((one) => ({ id: one.id, number: one.number, title: one.title, about: one.about, state: one.id === lesson.id && !course.finished ? 'now' : course.results[one.id] ? 'done' : 'new', helped: Boolean(course.results[one.id]?.helped) })),
-    sources: courseOf(S).sources.map(([title, url]) => ({ title, url })),
-    lesson: { id: lesson.id, number: lesson.number, title: lesson.title, about: lesson.about, setup: lesson.setup, summary: course.finished ? lesson.summary : null },
+    opened: course.opened, topic: topic?.id ?? null,
+    topics: COURSES.map((one) => ({
+      id: one.id, title: one.title, about: one.about, done: one.lessons.filter(({ id }) => course.results[id]).length, total: one.lessons.length,
+      now: one.id === lesson.course && !course.finished && course.step > 0 ? { number: lesson.number, title: lesson.title } : null,
+    })),
+    ...(topic ? overview(S, topic) : { course: null, overview: null, lessons: [], sources: [] }),
+    lesson: { id: lesson.id, topic: lesson.course, number: lesson.number, title: lesson.title, about: lesson.about, setup: lesson.setup, summary: course.finished ? lesson.summary : null },
     steps: lesson.steps.map((one, index) => ({ id: one.id, title: one.title, state: index < course.step ? 'done' : index === course.step ? 'now' : 'later', result: index < course.step ? resultOf(S, one) : null, link: index < course.step ? link(one) : null })),
     just: lesson.steps.filter(({ id }) => course.just.includes(id)).map((one) => ({ title: one.title, result: resultOf(S, one), link: link(one) })),
     step: step && {

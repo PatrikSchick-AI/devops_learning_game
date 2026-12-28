@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { promisify } from 'node:util';
 import { Most } from '../most/most.js';
-import { COURSES } from '../src/content/courses.js';
+import { COURSES } from '../src/engine/course.js';
 import { hrac } from './kurz-3d.mjs';
 
 const slozka = mkdtempSync(join(tmpdir(), 'kurz-'));
@@ -20,9 +20,9 @@ const rekni = (most, co, dalsi = {}) => {
   assert.equal(o.ok, true, o.chyba);
   return o;
 };
-const LEKCE = COURSES[0].lessons;
+const LEKCE = COURSES.flatMap(({ id, lessons }) => lessons.map((lekce, i) => ({ ...lekce, tema: id, dalsi: lessons[i + 1]?.id })));
 
-test('všech devět lekcí jde projít přes most jen podle textu a hra vedle se nezmění', async () => {
+test('lekce všech témat jdou projít přes most jen podle textu a hra vedle se nezmění', async () => {
   const kam = soubor();
   const most = new Most(kam, 1);
   assert.equal(most.vyrid({ co: 'start' }).ok, true);
@@ -45,9 +45,12 @@ test('všech devět lekcí jde projít přes most jen podle textu a hra vedle se
       posli('zavri_editor');
     },
   });
-  assert.equal((await stav()).otevreno, false, 'napoprvé je vidět přehled lekcí');
-  posli('pokracuj');
-  for (const [i, lekce] of LEKCE.entries()) {
+  assert.deepEqual([(await stav()).otevreno, (await stav()).tema], [false, null], 'napoprvé je vidět výběr témat');
+  for (const lekce of LEKCE) {
+    if ((await stav()).ted.id !== lekce.id || !(await stav()).otevreno) {
+      const { lekce: vsechny } = posli('tema', { id: lekce.tema }).kurz;
+      posli(vsechny[0].stav === 'ted' ? 'pokracuj' : 'lekce', { id: lekce.id });
+    }
     assert.equal((await stav()).ted.nazev, lekce.title);
     hotovo = [];
     await ten.lesson();
@@ -55,10 +58,12 @@ test('všech devět lekcí jde projít přes most jen podle textu a hra vedle se
     assert.equal(hotovo.at(-1).druh, 'lekce');
     const { dalsi, hotova, ted } = await stav();
     assert.ok(hotova && ted.shrnuti.length > 0);
-    assert.equal(dalsi?.id, LEKCE[i + 1]?.id);
+    assert.equal(dalsi?.id, lekce.dalsi, 'po poslední lekci tématu se nenabízí lekce jiného');
     if (dalsi) posli('lekce', { id: dalsi.id });
   }
-  assert.ok((await stav()).lekce.every(({ stav: jaky }) => jaky === 'hotovo'));
+  const { temata } = posli('temata').kurz;
+  assert.deepEqual(temata.map(({ id, hotovo: kolikHotovo, celkem }) => [id, kolikHotovo, celkem]), COURSES.map(({ id, lessons }) => [id, lessons.length, lessons.length]));
+  for (const { id } of COURSES) assert.ok(posli('tema', { id }).kurz.lekce.every(({ stav: jaky }) => jaky === 'hotovo'));
   assert.equal(readFileSync(kam, 'utf8'), hra);
   assert.equal(most.vyrid({ co: 'stav' }).stav.mise.faze, 'run');
 });
@@ -113,7 +118,7 @@ test('chybný dotaz kurz nezmění a druhá hra ho nepřepíše', () => {
   rekni(druha, 'stav');
   rekni(most, 'radek', { text: 'cat poznamky.txt' });
   const pred = readFileSync(vedle(kam), 'utf8');
-  for (const dotaz of [{ co: 'nesmysl' }, { co: 'lekce', id: 'constructor' }, { co: 'radek', text: 5 }, { co: 'okno', okno: 7 }, {}]) most.vyrid({ kde: 'kurz', ...dotaz });
+  for (const dotaz of [{ co: 'nesmysl' }, { co: 'lekce', id: 'constructor' }, { co: 'tema', id: 'nesmysl' }, { co: 'tema' }, { co: 'radek', text: 5 }, { co: 'okno', okno: 7 }, {}]) most.vyrid({ kde: 'kurz', ...dotaz });
   assert.equal(readFileSync(vedle(kam), 'utf8'), pred);
   assert.match(druha.vyrid({ kde: 'kurz', co: 'lekce', id: LEKCE[2].id }).chyba, /jiná spuštěná hra/);
   assert.equal(readFileSync(vedle(kam), 'utf8'), pred);

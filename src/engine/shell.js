@@ -1,7 +1,7 @@
 // Spouští rozebraný příkaz nad falešným serverem. Kontext (ctx) nese stav hry, stroj, uživatele a výstup.
 import { parse, ParseError } from './parse.js';
 import * as vfs from './fs.js';
-import { INSTEAD, LATER, NOT_IN_COURSE, commandOf } from './commands.js';
+import { INSTEAD, LATER, commandOf, notInCourse } from './commands.js';
 import { noteLog, startApp } from './services.js';
 import { noteSeen } from './world.js';
 import { syncZone } from './net.js';
@@ -497,7 +497,7 @@ function launch(ctx, words, background) {
     const command = commandOf(ctx.S, name);
     if (!command || (command.on && !command.on(ctx.host))) {
       if (ctx.S.course && command) ctx.err(`simulátor: ${name} je v kurzu jen na ${command.on('notebook') ? 'notebooku, vrátíš se tam příkazem exit' : 'serveru, nejdřív se tam přihlas'}\n`);
-      else if (ctx.S.course && NOT_IN_COURSE.has(name)) ctx.err(`simulátor: ${name} v kurzu není, lekce ho nepotřebují\n`);
+      else if (notInCourse(ctx.S, name)) ctx.err(`simulátor: ${name} v kurzu není, ${notInCourse(ctx.S, name)}\n`);
       else if (Object.hasOwn(LATER, name)) ctx.err(`${name}: tahle technologie přijde až v další kapitole (${LATER[name]})\n`);
       else if (Object.hasOwn(INSTEAD, name)) ctx.err(`${name}: ${INSTEAD[name]}\n`);
       else ctx.err(`${ctx.name}: ${name}: command not found\n`);

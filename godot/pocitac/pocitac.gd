@@ -205,7 +205,7 @@ func _posli_kurz(dotaz: Dictionary, zpet := Callable()) -> void:
 ## Otevřít lekci znovu znamená zahodit rozdělanou, na to se kurz nejdřív zeptá.
 func _dotaz_kurzu(dotaz: Dictionary) -> void:
 	if dotaz.co != "lekce" or not _stav_kurzu.zacato: return _posli_kurz(dotaz)
-	_otevri_dialog("Zahodit rozdělanou lekci?", "Lekce %d začala a není hotová. Hotové lekce i rozehraná hra zůstanou, jak jsou." % _stav_kurzu.ted.cislo, [["Nechat ji být", _zavri_dialog, ""], ["Zahodit a začít", func() -> void:
+	_otevri_dialog("Zahodit rozdělanou lekci?", "Lekce %d z tématu %s začala a není hotová. Hotové lekce i rozehraná hra zůstanou, jak jsou." % [_stav_kurzu.ted.cislo, _stav_kurzu.ted.tema], [["Nechat ji být", _zavri_dialog, ""], ["Zahodit a začít", func() -> void:
 		_zavri_dialog()
 		_posli_kurz(dotaz), "Nebezpecne"]])
 
@@ -336,7 +336,7 @@ func _postav_okna() -> void:
 	_mise.vloz.connect(_terminal.vloz)
 	_mise.spat.connect(_jdi_spat)
 	_mapa.server.connect(_prihlas_na)
-	_mise.kurz.connect(_otevri_zalozku.bind("kurz"))
+	_mise.kurz.connect(_otevri_tema)
 	_kurz_terminal.posli = _posli_kurz
 	_kurz_terminal.zkopirovano.connect(_prubeh.oznam.bind("Schránka", "Označený text je zkopírovaný."))
 	_kurz.dotaz.connect(_dotaz_kurzu)
@@ -472,7 +472,7 @@ func _vyber_zalozku(id: String) -> void:
 	_tlacitka[id].button_pressed = true
 
 
-func _otevri_zalozku(id: String) -> void:
+func _otevri_zalozku(id: String, dotaz := {"co": "stav"}) -> void:
 	_vyber_zalozku(id)
 	_rozloz()
 	_spolecne()
@@ -480,7 +480,7 @@ func _otevri_zalozku(id: String) -> void:
 		_vrat_fokus()
 		return
 	if id == "kurz":
-		_posli_kurz({"co": "stav"})
+		_posli_kurz(dotaz)
 		return
 	_posli({"co": "pohled", "jaky": id}, func(o: Dictionary) -> void:
 		if not o.ok or _zalozka != id: return
@@ -491,7 +491,7 @@ func _otevri_zalozku(id: String) -> void:
 			"strom":
 				var strom := Strom.new(o.zalozka, _tema_stromu)
 				strom.odkaz.connect(_otevri_odkaz)
-				strom.kurz.connect(_otevri_zalozku.bind("kurz"))
+				strom.kurz.connect(_otevri_tema)
 				strom.tree_exiting.connect(func() -> void: _tema_stromu = strom.vybrano())
 				okno.obsah.add_child(strom)
 				strom.vezmi_fokus()
@@ -501,6 +501,11 @@ func _otevri_zalozku(id: String) -> void:
 			var prvni := okno.obsah.find_next_valid_focus()
 			if prvni and okno.is_ancestor_of(prvni): prvni.grab_focus()
 			else: _tlacitka[id].grab_focus())
+
+
+## Ze stromu a z úvodu mise rovnou na téma.
+func _otevri_tema(tema: String) -> void:
+	_otevri_zalozku("kurz", {"co": "tema", "id": tema})
 
 
 func _zkopiruj(text: String, nazev: String) -> void:

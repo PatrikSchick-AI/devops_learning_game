@@ -34,9 +34,9 @@ const ERRORS = [
   [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 
-/** Vysvětlení poslední chyby, nebo null. Rady, které na notebooku něco přesouvají, sem nepatří: ty zná jen téma, viz `repair`. */
-export function explain(output) {
-  for (const [pattern, text] of ERRORS) {
+/** Vysvětlení poslední chyby, nebo null. Přednost mají `own`, chyby tématu. Rady, které na notebooku něco přesouvají, sem nepatří: ty zná jen téma, viz `repair`. */
+export function explain(output, own = []) {
+  for (const [pattern, text] of [...own, ...ERRORS]) {
     const match = pattern.exec(output);
     if (match) return typeof text === 'function' ? text(match) : text;
   }

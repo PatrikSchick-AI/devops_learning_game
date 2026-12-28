@@ -8,6 +8,7 @@ import { git } from './git.js';
 import { ansible, ansiblePlaybook } from './ansible.js';
 import { COURSE_COMMANDS } from './openssh.js';
 import { PatternError, compile, matches, shots } from './regex.js';
+import { topicOf } from './topics.js';
 
 export const LATER = {
   docker: 'Kontejnery', podman: 'Kontejnery', 'docker-compose': 'Kontejnery', kubectl: 'Orchestrace', helm: 'Orchestrace', k9s: 'Orchestrace',
@@ -30,8 +31,8 @@ export const INSTEAD = {
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
 
-/** Skutečné nástroje, po kterých se dá v kurzu SSH rozumně sáhnout. Bez téhle zmínky by je rada vydávala za překlep. */
-export const NOT_IN_COURSE = new Set(['git', 'rsync', 'sftp', 'ssh-keyscan', 'ssh-import-id', 'source', '.', 'passwd', 'ufw', 'nc', 'ncat', 'telnet', 'nmap', 'openssl', 'gpg']);
+/** Skutečné nástroje, po kterých se dá v kurzu rozumně sáhnout. Bez téhle zmínky by je rada vydávala za překlep. Téma přidá svoje v `missing`. */
+const NOT_IN_COURSE = new Set(['git', 'rsync', 'sftp', 'ssh-keyscan', 'ssh-import-id', 'source', '.', 'passwd', 'ufw', 'nc', 'ncat', 'telnet', 'nmap', 'openssl', 'gpg']);
 
 const MISSING = 'No such file or directory';
 const servers = (host) => host !== 'notebook';
@@ -291,14 +292,22 @@ function shellOptions(ctx, name, args, found, extra = '') {
   return at;
 }
 
-/** Příkaz podle jména. V kurzu má přednost jeho vlastní sada a příkazy mise v něm nejsou. */
+/** Proč nástroj v kurzu není, nebo null, když o něm kurz neví. */
+export function notInCourse(S, name) {
+  const { missing = {} } = topicOf(S) ?? {};
+  return Object.hasOwn(missing, name) ? missing[name] : S.course && NOT_IN_COURSE.has(name) ? 'lekce ho nepotřebují' : null;
+}
+
+/** Příkaz podle jména. V kurzu mají přednost příkazy tématu a sada kurzu, příkazy mise jen když si je téma vezme v `allow`. */
 export function commandOf(S, name) {
+  const { commands = {}, allow = [] } = topicOf(S) ?? {};
+  if (Object.hasOwn(commands, name)) return commands[name];
   if (S.course && Object.hasOwn(COURSE_COMMANDS, name)) return COURSE_COMMANDS[name];
-  return Object.hasOwn(COMMANDS, name) && !(S.course ? MISSION_ONLY : COURSE_ONLY).includes(name) ? COMMANDS[name] : null;
+  return Object.hasOwn(COMMANDS, name) && (allow.includes(name) || !(S.course ? MISSION_ONLY : COURSE_ONLY).includes(name)) ? COMMANDS[name] : null;
 }
 const MISSION_ONLY = ['start', 'dalsi', 'vyber', 'spat', 'ansible', 'ansible-playbook', 'git', 'nginx', 'logrotate'];
 const COURSE_ONLY = ['okno'];
-export const commandNames = (S, host) => [...new Set([...Object.keys(COMMANDS), ...(S.course ? Object.keys(COURSE_COMMANDS) : [])])].filter((name) => commandOf(S, name) && (!commandOf(S, name).on || commandOf(S, name).on(host)));
+export const commandNames = (S, host) => [...new Set([...Object.keys(COMMANDS), ...(S.course ? Object.keys(COURSE_COMMANDS) : []), ...Object.keys(topicOf(S)?.commands ?? {})])].filter((name) => commandOf(S, name) && (!commandOf(S, name).on || commandOf(S, name).on(host)));
 
 /** Příkazy hry, ne Linuxu. Provede je až game.js, sem jen patří do nápovědy a doplňování. */
 const gameVerb = (verb) => (ctx, args) => {

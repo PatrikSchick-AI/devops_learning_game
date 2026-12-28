@@ -1,30 +1,17 @@
-// Kurz: devět lekcí SSH projde hráč, který čte jen obrazovku. A co se nesmí: splnit úkol bez práce, prozradit heslo, sáhnout na rozehranou hru.
+// Kurz: lekce všech témat projde hráč, který čte jen obrazovku. A co se nesmí: splnit úkol bez práce, prozradit heslo, sáhnout na rozehranou hru.
+// Od druhé půlky jsou tu věci jen k SSH, další téma má svoje v `course-<téma>.test.mjs`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as course from '../src/engine/course.js';
 import { harmless } from '../src/engine/openssh.js';
-import { COURSES } from '../src/content/courses.js';
 import { createPlayer } from './kurz-hrac.mjs';
+import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
 
-const LESSONS = COURSES[0].lessons;
-const termText = (S) => S.term.map((row) => `${row.p ? `${row.p.user}@${row.p.host}:${row.p.place}$ ` : ''}${row.s}${row.s.endsWith('\n') ? '' : '\n'}`).join('');
-const start = (id, seed = 7) => ({ S: course.startLesson(id, { seed }) });
+const LESSONS = course.COURSES.find(({ id }) => id === 'ssh').lessons;
+/** Lekce všech témat. Nové téma tím projde samo, stačí ho zapsat do registru. */
+const EVERY = course.COURSES.flatMap(({ lessons }) => lessons);
 
-/** Obrazovka přímo nad pravidly. Stav se po každé akci uloží a načte, jako kdyby hráč pokaždé zavřel hru. */
-function screenOf(box, { reload = true } = {}) {
-  const done = () => { if (reload && box.S.mode?.type !== 'editor') box.S = course.restore(course.serialize(box.S), 1); };
-  return {
-    view: () => course.view(box.S), term: () => termText(box.S),
-    asking: () => (box.S.mode?.type === 'ask' ? { prompt: box.S.mode.prompt, secret: box.S.mode.kind === 'secret' } : null),
-    editing: () => (box.S.mode?.type === 'editor' ? box.S.mode : null),
-    type: (text) => { if (box.S.mode?.type === 'ask') course.answer(box.S, text); else course.run(box.S, text); done(); },
-    save: (text) => { assert.equal(course.saveFile(box.S, text), null); course.closeEditor(box.S); done(); },
-    window: (n) => { course.switchWindow(box.S, n - 1); done(); },
-    help: () => { course.showHelp(box.S); done(); },
-  };
-}
-
-for (const lesson of LESSONS) {
+for (const lesson of EVERY) {
   test(`lekce „${lesson.title}“ jde projít jen podle obrazovky`, async () => {
     const box = start(lesson.id);
     const seen = await createPlayer(screenOf(box)).lesson();
@@ -32,16 +19,6 @@ for (const lesson of LESSONS) {
     assert.deepEqual(box.S.course.apart ?? [], [], 'kdo píše příkazy z kroků, vidí všechno, o čem mluví vysvětlení');
     assert.deepEqual(box.S.course.results, { [lesson.id]: { helped: true } });
   });
-}
-
-/** Lekce otevřená rovnou na závěrečném úkolu. */
-async function atTask(id) {
-  const box = start(id);
-  const screen = screenOf(box);
-  const player = createPlayer(screen);
-  await player.lesson(() => { throw new Error('dost'); }).catch((error) => { if (error.message !== 'dost') throw error; });
-  assert.ok(course.isTask(box.S));
-  return { box, screen, player, met: () => course.view(box.S).step.goals.map(({ met }) => met) };
 }
 
 test('úkol zná i jinou správnou cestu a pozná, že hráč postup neviděl', async () => {
@@ -97,12 +74,12 @@ test('úkol zná i jinou správnou cestu a pozná, že hráč postup neviděl', 
 });
 
 test('úkol nejde splnit bez skutečné změny stavu', async () => {
-  for (const { id } of LESSONS) {
+  for (const { id, steps } of EVERY) {
     const { box, screen, met } = await atTask(id);
     const before = met();
     for (const text of ['ls', 'help', 'echo "yes"', 'cat ~/.ssh/config', "echo 'Accepted publickey for deploy'", 'echo Permission denied', 'history']) if (!box.S.mode) await screen.type(text);
     // Opsaný postup vypsaný na obrazovku není provedený postup.
-    for (const [code] of LESSONS.find((one) => one.id === id).steps.at(-1).help) if (!box.S.mode) await screen.type(`echo '${code.replaceAll("'", '')}'`);
+    for (const [code] of steps.at(-1).help) if (!box.S.mode) await screen.type(`echo '${code.replaceAll("'", '')}'`);
     assert.deepEqual(met(), before, id);
     assert.ok(!box.S.course.finished);
   }
@@ -388,7 +365,7 @@ test('poškozený nebo starší zápis kurzu nechá hotové lekce', () => {
 });
 
 test('každý krok má vysvětlení, příkaz s rozpisem, výklad výstupu a odkaz', () => {
-  for (const lesson of LESSONS) {
+  for (const lesson of EVERY) {
     assert.ok(lesson.setup && lesson.about && lesson.summary.length >= 2);
     for (const step of lesson.steps) {
       const place = `${lesson.id}.${step.id}`;

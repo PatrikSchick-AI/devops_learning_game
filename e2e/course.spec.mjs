@@ -1,11 +1,12 @@
 // Kurz v prohlížeči: hráč čte jen to, co je na stránce, a píše na klávesnici.
 import { createPlayer } from '../test/kurz-hrac.mjs';
-import { COURSES } from '../src/content/courses.js';
+import { COURSES } from '../src/engine/course.js';
+import { SKILLS } from '../src/content/skills.js';
 import { startOf } from '../test/helpers.mjs';
 import { expect, openWith, state, test } from './helpers.mjs';
 
-const LESSONS = COURSES[0].lessons;
 const openCourse = (page) => page.getByRole('navigation', { name: 'Části hry' }).getByRole('button', { name: 'Kurz' }).click();
+const openTopic = (page, { title }) => page.getByRole('button', { name: `Otevřít téma ${title}` }).click();
 const panel = (page) => page.getByRole('region', { name: 'Kurz', exact: true });
 
 /** Panel kurzu přečtený ze stránky. Co na ní není, hráč neví. */
@@ -62,27 +63,60 @@ function screenOf(page) {
   };
 }
 
-test('všech devět lekcí jde projít jen podle textu na stránce a rozehraná hra zůstane, jak byla', async ({ page }) => {
-  test.setTimeout(240_000);
-  await openWith(page, startOf('m2'));
-  const before = await page.evaluate(() => localStorage.getItem('production-save'));
-  await openCourse(page);
-  await expect(page.locator('.lessons > li')).toHaveCount(9);
+for (const topic of COURSES) {
+  test(`${topic.title}: všechny lekce jdou projít jen podle textu na stránce a rozehraná hra zůstane, jak byla`, async ({ page }) => {
+    test.setTimeout(240_000);
+    const { lessons } = topic;
+    await openWith(page, startOf('m2'));
+    const before = await page.evaluate(() => localStorage.getItem('production-save'));
+    await openCourse(page);
+    await expect(page.locator('.lessons > li')).toHaveCount(COURSES.length);
+    await openTopic(page, topic);
+    await expect(page.getByRole('heading', { level: 1 }).last()).toHaveText(topic.title);
+    await expect(page.locator('.lessons > li')).toHaveCount(lessons.length);
+    await page.getByRole('button', { name: 'Začít', exact: true }).click();
+    const player = createPlayer(screenOf(page));
+    for (const [index, lesson] of lessons.entries()) {
+      await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(lesson.title);
+      const seen = await player.lesson();
+      expect(seen.map(({ title }) => title)).toEqual(lesson.steps.map(({ title }) => title));
+      await expect(panel(page).getByRole('heading', { name: `Lekce ${index + 1} je hotová` })).toBeVisible();
+      if (lessons[index + 1]) await panel(page).getByRole('button', { name: `Lekce ${index + 2}: ${lessons[index + 1].title}` }).click();
+    }
+    await panel(page).getByRole('button', { name: 'Přehled lekcí' }).last().click();
+    await expect(page.getByRole('button', { name: 'Projít znovu' })).toHaveCount(lessons.length);
+    await page.getByRole('button', { name: 'Výběr témat' }).click();
+    await expect(page.locator('.lessons > li').filter({ hasText: topic.title })).toContainText(`Hotové lekce: ${lessons.length} z ${lessons.length}.`);
+    expect(await page.evaluate(() => localStorage.getItem('production-save'))).toBe(before);
+    await page.reload();
+    await expect(page.locator('#term-input')).toBeFocused();
+    expect((await state(page)).stars.m1.done).toBe(true);
+  });
+}
+
+test('strom dovedností vede rovnou na dané téma a rozdělaná lekce jiného tématu se nezahodí omylem', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Nejdřív se naučit SSH' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'SSH do hloubky' })).toBeVisible();
   await page.getByRole('button', { name: 'Začít', exact: true }).click();
-  const player = createPlayer(screenOf(page));
-  for (const [index, lesson] of LESSONS.entries()) {
-    await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(lesson.title);
-    const seen = await player.lesson();
-    expect(seen.map(({ title }) => title)).toEqual(lesson.steps.map(({ title }) => title));
-    await expect(panel(page).getByRole('heading', { name: `Lekce ${index + 1} je hotová` })).toBeVisible();
-    if (index < 8) await panel(page).getByRole('button', { name: `Lekce ${index + 2}: ${LESSONS[index + 1].title}` }).click();
+  await screenOf(page).type('cat poznamky.txt');
+  for (const { title, skill } of COURSES) {
+    await page.getByRole('navigation', { name: 'Části hry' }).getByRole('button', { name: 'Strom' }).click();
+    await page.getByRole('button', { name: new RegExp(`^${SKILLS.find(({ id }) => id === skill).name}`) }).first().click();
+    await page.getByRole('button', { name: 'Projít krok za krokem' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   }
-  await panel(page).getByRole('button', { name: 'Přehled lekcí' }).last().click();
-  await expect(page.getByRole('button', { name: 'Projít znovu' })).toHaveCount(9);
-  expect(await page.evaluate(() => localStorage.getItem('production-save'))).toBe(before);
-  await page.reload();
-  await expect(page.locator('#term-input')).toBeFocused();
-  expect((await state(page)).stars.m1.done).toBe(true);
+  await page.getByRole('button', { name: 'Výběr témat' }).click();
+  await expect(page.locator('.lessons > .now')).toContainText('Rozdělaná je 1: První přihlášení');
+  await openTopic(page, COURSES.at(-1));
+  if (COURSES.length > 1) {
+    await page.getByRole('button', { name: 'Začít', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Zahodí se rozdělaná lekce 1 z tématu SSH do hloubky. Opravdu?' })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Výběr témat' }).click();
+  await openTopic(page, COURSES[0]);
+  await page.getByRole('button', { name: 'Pokračovat' }).click();
+  await expect(panel(page).getByText('Krok 2 z 9')).toBeVisible();
 });
 
 test('heslo není vidět, chyba se vysvětlí sama a rozdělaná lekce přežije obnovení stránky', async ({ page }) => {
@@ -122,13 +156,14 @@ test('heslo není vidět, chyba se vysvětlí sama a rozdělaná lekce přežije
 test('dokumentace je v kroku i v přehledu a otevírá se mimo hru', async ({ page }) => {
   await page.goto('/');
   await openCourse(page);
+  await openTopic(page, COURSES[0]);
   const docs = page.locator('.all-docs a');
   await expect(docs).toHaveCount(COURSES[0].sources.length);
   await page.getByRole('button', { name: 'Začít', exact: true }).click();
   for (const link of [panel(page).getByRole('link').first()]) {
     await expect(link).toHaveAttribute('target', '_blank');
     await expect(link).toHaveAttribute('rel', /noopener/);
-    await expect(link).toHaveAttribute('href', LESSONS[0].steps[0].link[1]);
+    await expect(link).toHaveAttribute('href', COURSES[0].lessons[0].steps[0].link[1]);
   }
 });
 
@@ -137,9 +172,15 @@ for (const [width, height] of [[390, 800], [1024, 768], [1440, 900], [2560, 1440
     await page.setViewportSize({ width, height });
     await page.goto('/');
     await openCourse(page);
+    const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    expect(await fits(), 'výběr témat').toBe(true);
+    await openTopic(page, COURSES.at(-1));
+    expect(await fits(), 'přehled lekcí').toBe(true);
+    await page.getByRole('button', { name: 'Výběr témat' }).click();
+    await openTopic(page, COURSES[0]);
     await page.getByRole('button', { name: 'Začít', exact: true }).click();
     await screenOf(page).type('cat poznamky.txt');
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await fits()).toBe(true);
     const [terminal, course] = await Promise.all([page.getByRole('region', { name: 'Terminál kurzu' }).boundingBox(), panel(page).boundingBox()]);
     if (width > 1040) expect(terminal.x + terminal.width).toBeLessThanOrEqual(course.x);
     else expect(course.x).toBeGreaterThanOrEqual(0);

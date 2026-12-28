@@ -151,18 +151,8 @@ func _kurz() -> void:
 	(pocitac._kurz.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Začít")[0] as Button).pressed.emit()
 	await az(pocitac._v_lekci)
 	await create_timer(1.5).timeout
-	# Vložené řádky dokončí víc kroků najednou, rychleji než zní znělka. Po posledním se ozve hned, ne až po frontě starších.
 	var zacatek := cas
-	var naposled := 0.0
-	for i in 3:
-		await napis(["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes"][i])
-		await klavesa(KEY_ENTER)
-		await az(func() -> bool: return pocitac._kurz._poradi(pocitac._stav_kurzu) == i + 1, 5.0)
-		naposled = cas
-	await ozve_se("po rychlých krocích", &"krok_splnen", naposled - 0.05, Zvuk.ODSTUP_ZNELEK + 0.1)
-	await create_timer(1.5).timeout
-	over("a pak je ticho", kolikrat(&"krok_splnen", zacatek) in [1, 2, 3] and kolikrat(&"krok_splnen", naposled + 0.7) == 0, zaznelo.slice(-4))
-	for radek: String in ["vlak-mlha-42", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "exit", "cat ~/.ssh/known_hosts", "ssh deploy@203.0.113.11", "vlak-mlha-42",
+	for radek: String in ["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes", "vlak-mlha-42", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "exit", "cat ~/.ssh/known_hosts", "ssh deploy@203.0.113.11", "vlak-mlha-42",
 			"exit", "ssh deploy@203.0.113.12", "yes", "pes-okno-17", "exit"]:
 		var od := cas
 		var hotovo: int = pocitac._kurz._poradi(pocitac._stav_kurzu)
@@ -178,6 +168,20 @@ func _kurz() -> void:
 		if pocitac._stav_kurzu.hotova: over("hotová lekce zní jako splněná mise, ještě před krokem", po(&"mise_splnena", odeslano) >= 0.0 and po(&"mise_splnena", odeslano) < po(&"krok_splnen", odeslano), zaznelo.slice(-4))
 	over("první lekce je hotová a zazněla jednou", pocitac._stav_kurzu.hotova and kolikrat(&"mise_splnena", zacatek) == 1, pocitac._stav_kurzu.krok)
 	await create_timer(1.5).timeout
+	# Tři kroky rychleji, než zní jedna znělka: první zazní hned a další dva spolu, chvilku po posledním.
+	pocitac._kurz.dotaz.emit({"co": "lekce", "id": pocitac._stav_kurzu.ted.id})
+	await az(func() -> bool: return not pocitac._stav_kurzu.hotova)
+	var od := cas
+	var naposled := 0.0
+	for i in 3:
+		pocitac._kurz_terminal._nastav_vstup(["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes"][i])
+		await klavesa(KEY_ENTER)
+		await az(func() -> bool: return pocitac._kurz._poradi(pocitac._stav_kurzu) == i + 1, 5.0)
+		naposled = cas
+	over("kroky jsou hotové rychle po sobě", naposled - od < Zvuk.ODSTUP_ZNELEK, naposled - od)
+	await create_timer(2.0).timeout
+	var znelky := zaznelo.filter(func(z: Array) -> bool: return z[0] == &"krok_splnen" and z[1] >= od)
+	over("první zazní hned a po posledním jedna za oba", znelky.size() == 2 and znelky[0][1] - od < 0.3 and znelky[1][1] >= naposled and znelky[1][1] - naposled <= Zvuk.ODSTUP_ZNELEK, [od, naposled, znelky])
 
 
 ## Dodělá zakázku, na kterou si Karel nechal ještě den. Každé sezení je jeden krok úkolu.

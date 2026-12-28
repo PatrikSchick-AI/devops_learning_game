@@ -20,6 +20,7 @@ const DEJE: Dictionary[StringName, float] = {
 const SMYCKY: Array[StringName] = [&"psani", &"alarm"]
 ## Upozornění od nejdůležitějšího. Když jich přijde víc naráz, začínají s odstupem a každé zazní jednou:
 ## stejné, které na svou řadu teprve čeká, platí i za to nové. Řada stejných za sebou by zněla ještě dlouho potom, co se něco stalo.
+## Hlídá to _kurz() a _davka() v nastroje/zkouska_zvuku.gd.
 const ZNELKY: Array[StringName] = [&"mise_splnena", &"krok_splnen", &"zprava", &"posta"]
 ## Jak brzy smí zaznít znovu tentýž zvuk (vteřiny).
 const ODSTUP := 0.25

@@ -2,10 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import * as course from '../src/engine/course.js';
+import * as game from '../src/engine/game.js';
 import { parseZone } from '../src/engine/zone.js';
 import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
 import { createPlayer } from './kurz-hrac.mjs';
+import { finish, output as said, step } from './helpers.mjs';
 
 const FILE = '/etc/bind/db.krypta.example';
 const RELOAD = 'sudo rndc reload krypta.example';
@@ -175,4 +178,15 @@ test('poškozené uložení lekce o DNS hru neshodí', () => {
   damage(root, ['dns']);
   damage(root, ['hosts', 'ns1', 'named']);
   assert.ok(tried > 400, `zkoušek ${tried}`);
+});
+
+test('mise 03 má dál vlastní DNS a hra uložená před kurzem o DNS jde dohrát', () => {
+  // Skutečné uložení z commitu 83a60b0: mise 03, hráč čeká, až resolver zapomene starou adresu.
+  const S = game.restore(gunzipSync(fs.readFileSync(new URL('fixtures/save-v2-mise03.json.gz', import.meta.url))).toString());
+  assert.deepEqual([S.mission, step(S)], ['m3', 'ttl']);
+  assert.match(said(S, 'dig @ns1.krypta.example play.krypta.example'), /300\tIN\tA\t203\.0\.113\.5\n/);
+  assert.match(said(S, 'dig play.krypta.example'), /\tIN\tA\t203\.0\.113\.11\n[^]*127\.0\.0\.53 \(resolver, odpověď může být z cache\)/);
+  assert.match(said(S, 'named-checkzone krypta.example x'), /command not found/);
+  finish(S, 'boss');
+  assert.equal(S.stage, 'done');
 });

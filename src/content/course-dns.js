@@ -2,7 +2,7 @@
 // Výpisy v textech odpovídají dig a BIND 9.18 z Ubuntu 24.04, jména končí na .example a adresy jsou z rozsahů pro dokumentaci (RFC 2606 a RFC 5737).
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { MOBILE, RESOLVER, addressOf, checkzone, dig, getent, hostsRows, peek, publish, resolvectl, rndc, seenKey, staleUntil, startDns, startNamed, stragglers, warm } from '../engine/dns.js';
+import { MOBILE, RESOLVER, addressOf, checkzone, dig, getent, hostsRows, peek, publish, resolvectl, rndc, seenKey, services, staleUntil, startDns, startNamed, stragglers, warm, whole } from '../engine/dns.js';
 import { parseZone, targetOf } from '../engine/zone.js';
 import { explain } from './course-errors.js';
 
@@ -792,7 +792,7 @@ export const DNS_COURSE = {
   id: 'dns', name: 'DNS', title: 'DNS od dotazu po stěhování', skill: 'dns', advice, errors: [...TOOLS, ...REPLIES],
   about: 'Kdo na jméno odpovídá, proč se změna neprojeví hned a jak přestěhovat hru na jiný server bez výpadku.',
   overview: 'Jména, servery i resolvery jsou simulované. Žádný dotaz z hry neodejde do internetu.', pretend: 'Jména i servery jsou jen jako, do skutečného DNS se nic neposílá.',
-  lessons: [l1, l2, l3, l4, l5, l6],
+  lessons: [l1, l2, l3, l4, l5, l6], services, whole,
   commands: {
     dig: { help: 'zeptá se DNS: dig jméno, dig MX doména, dig @server jméno', run: dig },
     getent: { help: 'přeloží jméno jako programy: getent hosts jméno', run: getent },

@@ -1,6 +1,7 @@
 // DNS v kurzu: autoritativní servery s BINDem, resolvery s cache a příkazy, které se jich ptají. Výpisy odpovídají dig a BIND 9.18 z Ubuntu 24.04.
 // Mise mají vlastní jednodušší DNS v net.js. Téhle části se netýkají, svět s DNS se pozná podle `S.dns.foreign`.
 import * as vfs from './fs.js';
+import { alike, each, fits, nullable, optional } from './course-save.js';
 import { sha256 } from './sha256.js';
 import { hostByAddress, noteSeen, stamp } from './world.js';
 import { OTHER_TYPES, TYPES, nameTrouble, numbersOf, parseZone, targetOf, within } from './zone.js';
@@ -192,7 +193,7 @@ export function checkzone(ctx, args) {
 }
 
 /** Služba named pod systemctl. */
-export function namedService(ctx, verb, name, deny) {
+function namedService(ctx, verb, name, deny) {
   const { S, H: host } = ctx;
   const { named } = host;
   if (verb === 'is-active' || verb === 'is-enabled') {
@@ -221,6 +222,16 @@ export function namedService(ctx, verb, name, deny) {
   if (trouble) ctx.err(trouble);
   return trouble ? 1 : 0;
 }
+
+export const services = ({ named }) => (named ? [{ names: ['named.service', 'bind9.service'], active: named.active, run: namedService }] : []);
+
+const RECORD = { name: 'string', ttl: 'number', type: 'string', data: 'string' };
+const ZONE = nullable({ serial: 'number', records: (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA') });
+const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
+const CACHE = each(each({ until: 'number', rows: [RECORD], soa: optional(RECORD) }));
+/** Je v uloženém světě celé DNS? Cizí servery se během lekce nemění a každý resolver má svoji paměť. */
+export const whole = ({ dns, hosts }, model) => alike(model.dns, dns) && fits(CACHE, dns.cache) && alike(model.dns.cache, dns.cache) && JSON.stringify(model.dns.foreign) === JSON.stringify(dns.foreign)
+  && Object.entries(model.hosts).every(([name, { named }]) => !named || fits(NAMED, hosts[name]?.named));
 
 // ---------------------------------------------------------------- odpovědi
 

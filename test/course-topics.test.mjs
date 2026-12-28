@@ -83,16 +83,18 @@ test('kurz uložený verzí jen s SSH se načte beze změny a jde dohrát', asyn
 
 // ---------------------------------------------------------------- téma navíc
 
-const SAMPLE = `// Ukázkové téma: vlastní příkaz, vlastní chyba, příkaz půjčený z misí a zmínka o nástroji, který v něm není.
-import { emptyWorld } from '../engine/courseworld.js';
+const SAMPLE = `// Ukázkové téma: vlastní příkaz, vlastní chyba, příkaz půjčený z misí, vlastní služba a zmínka o nástroji, který v něm není.
+import { addServer, allow, emptyWorld, giveKey, know } from '../engine/courseworld.js';
 const link = ['RFC 2606', 'https://www.rfc-editor.org/rfc/rfc2606'];
+const world = (seed) => { const S = emptyWorld(seed); addServer(S, 'vps-01', 11).zvonek = { active: true }; know(S, 'vps-01'); allow(S, 'vps-01', giveKey(S, 'id_ed25519')); return S; };
 const greeted = (S, who) => S.facts.greeted === who;
 export const SAMPLE_COURSE = {
   id: 'ukazka', name: 'Ukázka', title: 'Ukázkové téma', skill: 'git', about: 'Zdravení.', overview: 'Nic skutečného.', pretend: 'Jen jako.', sources: [link],
   commands: { pozdrav: { help: 'pozdraví', run(ctx, [who]) { if (!who) { ctx.err('pozdrav: koho?\\n'); return 1; } ctx.S.facts.greeted = who; ctx.out(\`Ahoj, \${who}\\n\`); return 0; } } },
   allow: ['git'], missing: { mavani: 'stačí pozdrav' }, errors: [[/pozdrav: koho\\?/, 'Za příkaz patří jméno.']],
+  services: (host) => (host.zvonek ? [{ names: ['zvonek.service'], active: host.zvonek.active, run(ctx, verb) { ctx.out(\`zvonek \${verb}\\n\`); return 0; } }] : []), whole: (S) => typeof S.hosts['vps-01'].zvonek?.active === 'boolean',
   lessons: [{
-    id: 'zdraveni', title: 'Zdravení', about: 'První pozdrav.', setup: 'Nic.', world: emptyWorld, summary: ['Umíš zdravit.', 'I podruhé.'],
+    id: 'zdraveni', title: 'Zdravení', about: 'První pozdrav.', setup: 'Nic.', world, summary: ['Umíš zdravit.', 'I podruhé.'],
     steps: [
       { id: 'svet', title: 'Pozdrav svět', why: 'Začíná se zdravením.', command: 'pozdrav svet', parts: [['svet', 'koho']], check: (S) => greeted(S, 'svet'), shows: ['Ahoj, svet'], done: 'vypíše pozdrav', result: 'Pozdravil jsi.', link },
       { id: 'sam', title: 'Teď sám', why: 'Bez nápovědy.', goals: [{ text: 'Pozdravíš Janu', check: (S) => greeted(S, 'Jana') }, { text: 'Jsi na notebooku', check: (S) => S.shell.length === 1 }], help: [['pozdrav Jana', 'Pozdraví ji.']], result: 'Hotovo.', link },
@@ -120,6 +122,10 @@ test('další téma přidá vlastní soubor a jeden řádek v registru', async (
   assert.match(type('mavani'), /simulátor: mavani v kurzu není, stačí pozdrav/);
   assert.match(type('git --version'), /git version/, 'příkaz půjčený z misí');
   assert.match(type('help'), /pozdrav +pozdraví/);
+  assert.match(type("ssh deploy@203.0.113.11 'systemctl status zvonek; systemctl list-units'"), /zvonek status\n[^]*zvonek\.service +active/, 'vlastní služba na serveru');
+  const hurt = JSON.parse(theirs.serialize(S));
+  delete hurt.hosts['vps-01'].zvonek;
+  assert.match(termText(theirs.restore(JSON.stringify(hurt), 1)), /Rozdělaná lekce nejde načíst/, 'svůj svět si téma při načtení zkontroluje');
 
   const box = { S: theirs.startLesson('zdraveni', { seed: 7 }) };
   const screen = screenOf(box, { reload: false });

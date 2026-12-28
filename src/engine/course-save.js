@@ -1,18 +1,19 @@
 // Jak vypadá uložený kurz. Soubor se může poškodit nebo ho někdo upraví a hra nad ním nesmí spadnout, takže se před načtením celý projde.
 import { BLOB } from './sshkeys.js';
+import { topicOf } from './topics.js';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const kind = (value) => (value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
 /** Sedí hodnota na tvar? Tvar je jméno typu, `[tvar]` seznam, `{ klíč: tvar }` objekt, nebo funkce. */
-const fits = (shape, value) => {
+export const fits = (shape, value) => {
   if (typeof shape === 'function') return Boolean(shape(value));
   if (typeof shape === 'string') return typeof value === shape;
   if (Array.isArray(shape)) return Array.isArray(value) && value.every((one) => fits(shape[0], one));
   return isObject(value) && Object.entries(shape).every(([key, inner]) => fits(inner, value[key]));
 };
-const each = (shape) => (value) => isObject(value) && Object.values(value).every((one) => fits(shape, one));
-const optional = (shape) => (value) => value === undefined || fits(shape, value);
-const nullable = (shape) => (value) => value === null || fits(shape, value);
+export const each = (shape) => (value) => isObject(value) && Object.values(value).every((one) => fits(shape, one));
+export const optional = (shape) => (value) => value === undefined || fits(shape, value);
+export const nullable = (shape) => (value) => value === null || fits(shape, value);
 const isBlob = (value) => typeof value === 'string' && BLOB.test(value);
 
 const NODE = (node) => fits({ t: 'string', o: 'string', m: 'number' }, node) && (node.t === 'd' || (node.t === 'f' && typeof node.c === 'string'));
@@ -23,13 +24,10 @@ const HOLD = (mode) => mode?.type === 'hold' && fits({ host: 'string', forwards:
 const ASK = { prompt: 'string', kind: 'string', text: 'string', answers: ['string'], about: nullable(each('string')) };
 const WINDOW = { shell: [FRAME], term: [ROW], history: ['string'] };
 const CONF = { passwordauthentication: 'string', pubkeyauthentication: 'string', kbdinteractiveauthentication: 'string', permitrootlogin: 'string' };
-const RECORD = { name: 'string', ttl: 'number', type: 'string', data: 'string' };
-const ZONE = nullable({ serial: 'number', records: (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA') });
-const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
 const HOST = {
   name: 'string', up: 'boolean', ip: 'string', fs: each(NODE), procs: [isObject], units: isObject, git: isObject, journal: [{ unit: 'string', t: 'number', text: 'string' }],
   nextPid: optional('number'), hostKey: optional(isBlob), web: optional([{ port: 'number', bind: 'string', name: 'string', body: 'string' }]),
-  accounts: optional(each(nullable('string'))), sshd: optional({ active: 'boolean', conf: CONF, loadedAt: optional('number') }), named: optional(NAMED), keys: optional([{ id: 'number', title: 'string', blob: isBlob, added: 'string' }]),
+  accounts: optional(each(nullable('string'))), sshd: optional({ active: 'boolean', conf: CONF, loadedAt: optional('number') }), keys: optional([{ id: 'number', title: 'string', blob: isBlob, added: 'string' }]),
 };
 const CALL = nullable({ target: 'string', options: isObject, identities: ['string'] });
 const LOGIN = { n: 'number', host: 'string', user: 'string', how: 'string', blob: nullable(isBlob), from: 'string', said: 'string', call: CALL, cwd: 'string' };
@@ -39,20 +37,18 @@ const COURSE = {
   windows: [nullable({ ...WINDOW, mode: nullable(HOLD) })], logins: [LOGIN], refusals: [REFUSAL], agents: each(AGENT), just: ['string'], apart: optional(['string']),
   results: each({ helped: 'boolean' }), advice: nullable('string'), topic: optional(nullable('string')),
 };
-/** Resolvery a cizí servery mají jen lekce o DNS. */
-const DNS = (dns) => fits({ records: each(isObject), cache: isObject }, dns) && (!dns.foreign || fits({ cache: each(each({ until: 'number', rows: [RECORD], soa: optional(RECORD) })) }, dns));
-const WORLD = { ...WINDOW, hosts: each(HOST), dns: DNS, facts: isObject, course: COURSE };
+const WORLD = { ...WINDOW, hosts: each(HOST), dns: { records: each(isObject), cache: isObject }, facts: isObject, course: COURSE };
 
 export const isResults = each({ helped: 'boolean' });
 
 /** Má `saved` všechno, co čerstvě začatá lekce `model`, a ve stejném tvaru? */
-const alike = (model, saved) => Object.keys(model).every((key) => model[key] === null || kind(model[key]) === kind(saved[key]));
+export const alike = (model, saved) => Object.keys(model).every((key) => model[key] === null || kind(model[key]) === kind(saved[key]));
 
 /** Dá se s uloženým světem hrát? `model` je čerstvý začátek stejné lekce. Stejně se projde i svět schovaný pod dotazem a pod závěrečným úkolem. */
 export function isWhole(S, model) {
-  if (!fits(WORLD, S) || !alike(model, S) || !alike(model.course, S.course) || !alike(model.dns, S.dns)) return false;
-  // Cizí servery se během lekce nemění a každý resolver má svoji paměť.
-  if (model.dns.foreign && (!alike(model.dns.cache, S.dns.cache) || JSON.stringify(model.dns.foreign) !== JSON.stringify(S.dns.foreign))) return false;
+  if (!fits(WORLD, S) || !alike(model, S) || !alike(model.course, S.course)) return false;
+  const { whole } = topicOf(model); // co má svět navíc jen v tomhle tématu, zkontroluje téma
+  if (whole && !whole(S, model)) return false;
   const { hosts, mode, course: { windows, window, backup } } = S;
   const frames = [S.shell, ...windows.filter(Boolean).map(({ shell }) => shell)];
   const known = (name) => Object.hasOwn(hosts, name);

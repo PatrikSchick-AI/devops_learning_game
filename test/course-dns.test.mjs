@@ -178,7 +178,7 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   assert.deepEqual(met(planned), [true, false, true, true]);
   type(planned, "echo 'mail IN AAAA 2001:db8::11' >> nova.zone");
   assert.deepEqual(met(planned), [false, false, true, true], 'mail má v nové zóně i cizí adresu');
-  assert.match(planned.course.advice, /U `mail.krypta.example` je v novém souboru něco jiného než v dnešní zóně/);
+  assert.match(planned.course.advice, /Záznam AAAA u `mail.krypta.example` není v zóně tak.*Porovnej nový soubor/);
   // Opravené jméno, o kterém si resolver ještě pamatuje, že neexistuje.
   const monday = (await atTask('kdyz-jmeno-nefunguje')).box.S;
   if (monday.shell.at(-1).host === 'ns1') type(monday, 'exit');
@@ -340,7 +340,7 @@ test('úkol se zónou neprojde, když cestou zmizel nebo se změnil jiný zázna
     if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
     type(S, `ssh ns1 "${sed(harm)}"`, ...lines);
     assert.equal(S.course.finished, false, `${id}: ${harm[0]}`);
-    assert.ok(S.course.advice.includes(`U \`${name}\` je teď v zóně něco jiného než na začátku úkolu`), `${id}: ${S.course.advice}`);
+    assert.ok(S.course.advice.includes(`u \`${name}\` není v zóně tak jako na začátku úkolu`), `${id}: ${S.course.advice}`);
     const add = repair ? `echo '${repair}' | sudo tee -a ${FILE}` : sed(['/MX 5/d', 's/^@ A .*/@ A 203.0.113.11/', 's/^foto .*/foto A 203.0.113.12/']);
     type(S, `ssh ns1 "${add}; ${sed(['s/20270108../2027010820/'])}; ${RELOAD}"`);
     assert.ok(S.course.finished, `${id}: ${harm[0]}: ${S.course.advice}`);
@@ -376,14 +376,14 @@ test('serial se počítá dokola, takže moc velký skok záložní servery neve
   type(S, "ssh ns1 'sudo journalctl -u named | tail -n 2'");
   assert.match(termText(S), /zone serial \(4294967295\/2027010802\) has gone backwards/);
   type(S, `ssh ns1 '${RELOAD}'`);
-  assert.match(S.course.advice, /o tolik vyšší než 2027010802.*Napiš 2027010803/);
+  assert.match(S.course.advice, /o tolik vyšší než 2027010802.*serial 2027010803/);
   type(S, remote('s/4294967295/4000000000/'));
   assert.ok(S.course.finished);
   // Po nejvyšším možném čísle se začíná od jedničky.
   const top = (await atTask('ttl-a-cache')).box.S;
   if (top.shell.at(-1).host === 'ns1') type(top, 'exit');
   type(top, remote('s/2027010802/4000000000/'), remote('s/4000000000/4294967295/'), remote('s/203.0.113.25/203.0.113.26/'));
-  assert.match(top.course.advice, /Napiš 1 a načti/);
+  assert.match(top.course.advice, /serial 1 a načti/);
   type(top, remote('s/4294967295/1/'), 'sleep 3600');
   assert.ok(top.course.finished);
 });
@@ -452,7 +452,7 @@ test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', a
     ['nacteni', (text) => text, 'echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named', /named\.conf\.local` na ns1 není blok zóny krypta\.example .*„Od začátku“/],
     ['nacteni', (text) => text, 'echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named; echo chyba | sudo tee /etc/bind/named.conf.local; sudo rndc reload', /named\.conf\.local` na ns1 není blok zóny krypta\.example .*kterému by server rozuměl.*„Od začátku“/],
     ['nacteni', (text) => text, `sudo cp /etc/bind/named.conf.local zaloha; echo | sudo tee /etc/bind/named.conf.local; sudo systemctl restart named; sudo cp zaloha /etc/bind/named.conf.local`, /ještě nenačetl: `sudo rndc reload`/],
-    ['nacteni', (text) => text.replace('2027010802', '2027010801'), `named-checkzone krypta.example ${FILE}`, /Serial v souboru je 2027010801, ale server už měl 2027010801/],
+    ['nacteni', (text) => text.replace('2027010802', '2027010801'), `named-checkzone krypta.example ${FILE}`, /Serial v `.*` je 2027010801, ale server už měl 2027010801/],
     ['uprava', (text) => text, `sudo chmod 600 ${FILE}; sudo systemctl restart named`, /BIND nesmí číst/],
   ];
   for (const [step, change, line, advice] of cases) {
@@ -545,7 +545,7 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     // Resolver nedrží starou adresu, ale „neexistuje“.
     ['ttl-a-cache', [[move('s/^mail .*/mial A 203.0.113.26/', 's/2027010802/2027010803/'), 'sleep 3600', 'dig mail.krypta.example', move('s/^mial/mail/', 's/2027010803/2027010804/')], [true, false], /ještě 5 minut pamatuje, že neexistuje/], [['sleep 300'], 'hotovo']],
     // Zkrácené TTL celé zóny se má vrátit.
-    ['stehovani', [[move('s/3600/60/', 's/2027010804/2027010805/'), 'sleep 3600', move('s/^wiki .*/wiki 3600 A 203.0.113.12/', 's/2027010805/2027010806/')], [true, true, false], /U `krypta.example` je teď .*kratší TTL/], [[move('s/TTL 60/TTL 3600/', 's/2027010806/2027010807/')], 'hotovo']],
+    ['stehovani', [[move('s/TTL 3600/TTL 60/', 's/2027010804/2027010805/'), 'sleep 3600', move('s/^wiki .*/wiki 3600 A 203.0.113.12/', 's/2027010805/2027010806/')], [true, true, false], /u `krypta.example` není v zóně tak.*kratší TTL/], [[move('s/TTL 60/TTL 3600/', 's/2027010806/2027010807/')], 'hotovo']],
     // Den bez odpovědí hned po změně není stěhování bez výpadku.
     ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki 60 A 203.0.113.12/', 's/2027010805/2027010806/'), 'sudo systemctl stop named', 'sleep 86400', 'sudo systemctl start named'], [true, false, false], /ns1 potom neodpovídal/], [[move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010806/2027010807/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010807/2027010808/')], 'hotovo']],
     ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki 60 A 203.0.113.12/', 's/2027010805/2027010806/'), 'sleep 600', 'sudo systemctl stop named', 'sleep 30', 'sudo systemctl start named', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
@@ -553,7 +553,24 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     ['stehovani', [[move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/')], [true, false, true], /TTL nejvýš 300.*počkej celé původní TTL/], [[move('s/^wiki .*/wiki 300 A 203.0.113.11/', 's/2027010805/2027010806/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
     ['stehovani', [[move('s/^wiki .*/wiki 600 A 203.0.113.11/', 's/2027010804/2027010805/')], [false, false, false], /má TTL 600.*nejvýš na 300/]],
     // Zapomenutý serial u změny adresy stačí hned zvednout.
-    ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/')], [true, false, false], /Napiš 2027010806/], [[move('s/2027010805/2027010806/')], 'hotovo']],
+    ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/')], [true, false, false], /db.krypta.example` serial 2027010806/], [[move('s/2027010805/2027010806/')], 'hotovo']],
+    // Rozdělaná oprava uspěchané změny: na řadě je překlep nebo zapomenuté načtení, ne zase celý postup.
+    ['stehovani', [[move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/'), move('s/^wiki .*/wiki 60 A 203.0.113.11./', 's/2027010805/2027010806/')], [true, false, false], /je chyba.*bad dotted quad/], [[sed(['s/203.0.113.11.$/203.0.113.11/'])], [true, false, false], /ještě nenačetl/], [[RELOAD, 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
+    // Krátké TTL celé zóny je při přípravě v pořádku, vrátit se má až na konci.
+    ['stehovani', [[move('s/TTL 3600/TTL 60/', 's/2027010804/2027010805/')], [false, false, false], /Krátké TTL už platí.*60 minut/], [['sleep 3600'], [false, false, false], null], [[move('/^www/d', 's/2027010805/2027010806/')], [false, false, false], /Záznam CNAME u `www.krypta.example`/]],
+    // Klíč serveru má číst jen root, rada ho nesmí otevřít všem.
+    ['stehovani', [['cat /etc/ssh/ssh_host_ed25519_key'], [false, false, false], /^Soubor \/etc\/ssh\/ssh_host_ed25519_key smí číst jen root\. Ke čtení přes roota je `sudo` před příkazem\.$/]],
+    // V SOA se smí změnit jen serial.
+    ['ttl-a-cache', [[move('s/604800/1/', 's/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/'), 'sleep 3600'], [false, true], /V SOA se mění jen serial/], [[move('s/ 1 / 604800 /', 's/2027010803/2027010804/')], 'hotovo']],
+    // Soubor vrácený po načtení do staré podoby a nastavení, které by restart nepřežilo.
+    ['ttl-a-cache', [[`cp ${FILE} stara`, post, `sudo cp stara ${FILE}`, 'sleep 3600'], [false, true], /Serial v .* je 2027010802, ale server už měl 2027010803/], [[post.replace('2027010803/', '2027010804/')], 'hotovo']],
+    ['ttl-a-cache', [[post, `sudo chmod 600 ${FILE}`, 'sleep 3600'], [false, true], /BIND nesmí číst/], [[`sudo chmod 644 ${FILE}`], 'hotovo']],
+    ['ttl-a-cache', [[post, 'cp /etc/bind/named.conf.local stare; echo | sudo tee /etc/bind/named.conf.local', 'sleep 3600'], [false, true], /není blok zóny krypta.example/], [['sudo cp stare /etc/bind/named.conf.local'], 'hotovo']],
+    // Zítřejší zóna zůstala v souboru serveru, nebo se už zveřejnila a vrátila.
+    ['druhy-zaznamu', [[`printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' | sudo tee -a ${FILE}`, sed(['s/2027010801/2027010802/']), `cp ${FILE} nova.zone`], [false, true, true, true], /na ns1 změnil/]],
+    ['druhy-zaznamu', [[`cp ${FILE} stara; printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' | sudo tee -a ${FILE}`, move('s/2027010801/2027010802/'), `cp ${FILE} nova.zone; sudo cp stara ${FILE}`, RELOAD], [false, true, true, true], /na ns1 změnil/]],
+    // Rada k serialu řekne, ve kterém souboru.
+    ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info CNAME www/' ${LIGA}; ${RELIGA}`, `sudo sed -i 's/^info .*/info A 203.0.113.12/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /Zóna liga.example je načtená.*Napiš do `.*db.liga.example` serial 2027010805/]],
     // V nové zóně má být všechno z dnešní, i když si ji hráč mezitím změnil.
     ['druhy-zaznamu', [[move('/^www/d', 's/2027010801/2027010802/'), `cp ${FILE} nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone", "sed -i 's/2027010802/2027010803/' nova.zone"], [false, true, true, true], /zatím jen připravit.*Začít úkol znovu/]],
     ['druhy-zaznamu', [[`sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone && chmod 000 nova.zone"], [false, false, false, false], /chmod 644/], [['chmod 644 ~/nova.zone'], 'hotovo']],

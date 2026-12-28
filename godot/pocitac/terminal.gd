@@ -21,7 +21,7 @@ var _vyzva := RichTextLabel.new()
 var _vstup := TextEdit.new()
 var _rada := Vzhled.napis("", "Drobny")
 
-var _stav := {"radky": [], "historie": [], "rezim": null, "rada": "", "server": "", "vyzva": null, "otazka": null}
+var _stav := {"radky": [], "historie": [], "rezim": null, "rada": "", "server": "", "vyzva": null, "otazka": null, "tajne": false}
 var _vypsane: Array = []
 var _zpet := 0
 var _rozepsane := ""
@@ -70,9 +70,15 @@ func _ready() -> void:
 # ---------------------------------------------------------------- co volá plocha
 
 func nastav(stav: Dictionary) -> void:
+	# Rozepsané heslo se nesmí odkrýt, když dotaz zmizí jinak než odpovědí. Po odpovědi už může být rozepsaný další příkaz.
+	if _stav.tajne and not stav.tajne and not _vyrizuje: _nastav_vstup("")
 	_stav = stav
 	_vypis(stav.radky)
 	_napis_vyzvu()
+	# Heslo se píše naslepo, jako ve skutečném terminálu.
+	for barva in ["font_color", "font_selected_color"]:
+		if stav.tajne: _vstup.add_theme_color_override(barva, Color.TRANSPARENT)
+		else: _vstup.remove_theme_color_override(barva)
 	_srovnej()
 	_dolu()
 
@@ -183,7 +189,7 @@ func _srovnej() -> void:
 	_vyzva.position = Vector2(0, _log.size.y)
 	_vstup.position = Vector2(vyzva, _log.size.y) if vedle else Vector2(0, _log.size.y + _vyzva.size.y)
 	_rada.position = Vector2(0, _log.size.y + vstup + 4.0)
-	_vyzva.modulate.a = 1.0 if _stav.rezim != "app" else 0.6
+	_vyzva.modulate.a = 0.6 if _stav.rezim in ["app", "hold"] else 1.0
 
 
 func _text_rady() -> String:
@@ -249,7 +255,7 @@ func _dalsi_z_fronty() -> void:
 	if _vyrizuje or _fronta.is_empty(): return
 	_vyrizuje = true
 	var text: String = _fronta.pop_front()
-	posli.call({"co": "odpoved" if _stav.rezim == "hostkey" else "radek", "text": text}, func(o: Dictionary) -> void:
+	posli.call({"co": "odpoved" if _stav.otazka != null else "radek", "text": text}, func(o: Dictionary) -> void:
 		_vyrizuje = false
 		if o.get("odmitnuto", false) or not o.ok:
 			# Nepřečtený příkaz se vrátí do řádku, ať ho hráč nemusí psát znovu.

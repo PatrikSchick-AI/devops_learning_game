@@ -7,6 +7,7 @@ const Vzhled := preload("res://pocitac/vzhled.gd")
 const HLAVA := 40.0
 
 var obsah := MarginContainer.new()
+var hlava := Vzhled.radek(16)
 var titulek: Label
 ## Poznámka vpravo v titulku.
 var poznamka: Label
@@ -14,7 +15,6 @@ var poznamka: Label
 
 func _init(nazev: String, vpravo := "", okraj := 14) -> void:
 	add_child(Vzhled.sklo())
-	var hlava := Vzhled.radek(16)
 	hlava.set_anchors_preset(PRESET_TOP_WIDE)
 	hlava.offset_left = 16
 	hlava.offset_right = -16

@@ -1,8 +1,9 @@
 // Síť: ssh, scp, curl, ping, dig, ip, ss a zónový soubor DNS.
 import * as vfs from './fs.js';
 import { Exit, makeContext, runText } from './shell.js';
-import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, resolveName, siteOn, stamp } from './world.js';
+import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, noteSeen, resolveName, siteOn, stamp } from './world.js';
 import { hangup, noteLog, reboot } from './services.js';
+import { tunnels } from './openssh.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
@@ -134,6 +135,7 @@ export function leave(ctx) {
   }
   const frame = S.shell.pop();
   for (const proc of S.hosts[frame.host].procs) if (proc.sid === frame.sid && proc.via === 'ssh') proc.via = 'nohup';
+  if (S.course) S.facts[`left:${frame.host}`] = (S.course.count += 1);
   ctx.out(`logout\nConnection to ${S.hosts[frame.host].ip} closed.\n`);
   ctx.mode = { type: 'session' };
   return 0;
@@ -210,7 +212,9 @@ function reach(ctx, name) {
   const { S } = ctx;
   if (['localhost', '127.0.0.1'].includes(name)) return { host: ctx.H, local: true, ip: '127.0.0.1' };
   const numeric = /^\d+\.\d+\.\d+\.\d+$/.test(name);
-  const ip = numeric ? name : resolveName(S, name)?.ip ?? (ctx.host === 'notebook' ? sshConfig(S, name).hostname : hostByAddress(S, name)?.priv);
+  // V misích jsou zkratky serverů pro pohodlí i jména v síti. Kurz učí, že ~/.ssh/config zná jen SSH, takže tam curl ani ping neuspějí.
+  const alias = ctx.host !== 'notebook' ? hostByAddress(S, name)?.priv : S.course ? null : sshConfig(S, name).hostname;
+  const ip = numeric ? name : resolveName(S, name)?.ip ?? alias;
   if (!ip) return { fail: 'dns' };
   const host = hostByAddress(S, ip);
   if (!host || !host.up || (ip === host.priv && ctx.host === 'notebook')) return { fail: 'timeout', ip };
@@ -225,6 +229,8 @@ function gameAnswer(host, path) {
 }
 
 function answer(S, host, port, address, path) {
+  const web = host.web?.find((one) => one.port === port && ['0.0.0.0', address].includes(one.bind));
+  if (web) return { code: 200, text: 'OK', body: web.body };
   if (appOf(host)?.port === port && hears(host, address)) return gameAnswer(host, path);
   if (!host.nginx?.active) return null;
   const site = siteOn(host, port, address);
@@ -282,9 +288,13 @@ export function curl(ctx, args) {
   const target = reach(ctx, name);
   if (target.fail === 'dns') return complain(6, `Could not resolve host: ${name}`);
   if (target.fail) return complain(28, `Failed to connect to ${name} port ${port} after 5000 ms: Timeout was reached`);
-  const got = answer(S, target.host, port, target.ip, path);
+  // Tunel z kurzu: na notebooku je to místní port, odpovídá ale server na druhém konci.
+  const tunnel = S.course && target.local ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
+  const got = tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
+  if (!got && tunnel) return complain(52, 'Empty reply from server');
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
+    noteSeen(S, `refused:${ctx.host}:${target.host.name}:${port}`, `curl: (7) Failed to connect to ${name} port ${port}`);
     return complain(7, `Failed to connect to ${name} port ${port} after 1 ms: Couldn't connect to server (Connection refused)`);
   }
   if (scheme === 'https') return complain(35, 'OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number (tady se mluví http, ne https)');
@@ -306,6 +316,9 @@ export function curl(ctx, args) {
     }
   }
   if (given.format) ctx.out(given.format.replaceAll('%{http_code}', String(got.code)).replaceAll('\\n', '\n'));
+  // Stránka z tunelu se počítá, až když ji hráč dostal, na obrazovku nebo do souboru. S -o už na zahozeném výstupu nezáleží.
+  const kept = given.file === undefined ? ctx.muted !== true : given.file !== '/dev/null';
+  if (tunnel && got.code === 200 && kept && !flags.has('I')) S.facts[`tunnel:${tunnel.host}:${tunnel.toPort}`] = (S.course.count += 1);
   return 0;
 }
 
@@ -398,6 +411,11 @@ export function ss(ctx, args) {
   if (host.nginx?.active) {
     const open = listening(host);
     for (const place of new Set(open.length ? open.map(({ ip: at, port }) => `${at === '*' ? '0.0.0.0' : at}:${port}`) : ['0.0.0.0:80'])) rows.push(['LISTEN', place, '0.0.0.0:*', owner('nginx')]);
+  }
+  if (ctx.S.course) {
+    for (const { bind, port, name } of host.web ?? []) rows.push(['LISTEN', `${bind}:${port}`, '0.0.0.0:*', owner(name)]);
+    for (const { port } of tunnels(ctx.S).filter(({ client }) => client === ctx.host)) rows.push(['LISTEN', `127.0.0.1:${port}`, '0.0.0.0:*', owner('ssh')]);
+    noteSeen(ctx.S, `ss:${ctx.host}`, rows.map(([, local]) => local).join('\n'));
   }
   ctx.out('State   Local Address:Port      Peer Address:Port   Process\n');
   for (const [state, local, peer, process] of rows) ctx.out(`${state.padEnd(7)} ${local.padEnd(23)} ${peer.padEnd(19)} ${process}\n`);

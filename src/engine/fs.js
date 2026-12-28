@@ -300,6 +300,13 @@ export function copy(fs, from, to, user, keep = false) {
   for (const [node, target] of folders) Object.assign(fs[target], { m: node.m }, keep && user === 'root' ? { o: node.o } : {});
 }
 
+/** Volné jméno hned vedle, aby se nic nepřepsalo. `ends` jsou koncovky, které musí být volné zároveň, třeba u páru klíčů. */
+export function spare(fs, path, ends = ['']) {
+  let aside = `${path}_stary`;
+  for (let n = 2; ends.some((end) => fs[aside + end]); n += 1) aside = `${path}_stary${n}`;
+  return aside;
+}
+
 export function move(fs, from, to, user) {
   if (!fs[from]) throw new FsError('No such file or directory');
   if (to === from || to.startsWith(prefix(from))) throw new FsError('Invalid argument');

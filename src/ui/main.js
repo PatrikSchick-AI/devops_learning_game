@@ -6,12 +6,13 @@ import { drawMap, mapKey, shapeFor } from './map.js';
 import { createTerminal } from './terminal.js';
 import { createEditor } from './editor.js';
 import { briefing, missionPanel } from './mission.js';
+import { createCourse } from './course.js';
 import { achievement, advice, inventoryView, reportBody, reportsView, treeView } from './views.js';
 
 const SAVE = 'production-save';
 const CHECKPOINT = 'production-checkpoint';
 const UNREADABLE = 'production-save-zaloha';
-const TABS = [['provoz', 'Provoz'], ['strom', 'Strom'], ['inventar', 'Inventář'], ['reporty', 'Noční reporty']];
+const TABS = [['provoz', 'Provoz'], ['kurz', 'Kurz'], ['strom', 'Strom'], ['inventar', 'Inventář'], ['reporty', 'Noční reporty']];
 const PLAIN_TOAST = { step: 'Hotovo', mission: 'Mise splněná', star: 'Hvězda', skill: 'Nová dovednost' };
 
 const storage = {
@@ -94,6 +95,11 @@ const desk = h('div', { class: 'desk' },
 const briefingBox = h('div', { class: 'briefing-box' });
 const lobby = h('div', { class: 'lobby' }, briefingBox);
 
+const course = createCourse({
+  storage, newSeed,
+  onSaved(ok) { saved = ok; $('storage').hidden = ok; },
+});
+
 const sleep = () => act(() => game.goToSleep(S)?.events);
 const tools = {
   act,
@@ -146,12 +152,14 @@ function paint() {
   sleepy.title = sleepy.disabled ? 'Odemkne se po první misi' : 'Odsimuluje osm hodin provozu bez tebe';
   $('storage').hidden = saved;
   const main = $('main');
-  document.querySelector('.frame').classList.toggle('play', view === 'provoz' && S.stage !== 'intro');
+  const { classList } = document.querySelector('.frame');
+  classList.toggle('play', view === 'provoz' && S.stage !== 'intro');
+  classList.toggle('kurz', view === 'kurz');
   if (view === 'provoz') {
     if (S.stage === 'intro') {
       if (terminal.root.parentNode !== lobby) lobby.append(terminal.root);
       if (!lobby.isConnected) main.replaceChildren(lobby);
-      swap(briefingBox, briefing(S, { start: () => act(() => game.startMission(S)) }));
+      swap(briefingBox, briefing(S, { start: () => act(() => game.startMission(S)), learn: () => show('kurz') }));
       terminal.paint(S);
     } else {
       if (terminal.root.parentNode !== desk) missionBox.before(terminal.root);
@@ -172,7 +180,9 @@ function paint() {
       chatLog.scrollTop = chatLog.scrollHeight;
       terminal.paint(S);
     }
-  } else if (view === 'strom') swap(main, treeView(S, { selected, select: (id) => { selected = id; paint(); if (narrow.matches) document.querySelector('.skill-detail').scrollIntoView({ block: 'nearest' }); } }));
+  } else if (view === 'kurz') {
+    if (!course.root.isConnected) main.replaceChildren(course.root);
+  } else if (view === 'strom') swap(main, treeView(S, { selected, openCourse: () => show('kurz'), select: (id) => { selected = id; paint(); if (narrow.matches) document.querySelector('.skill-detail').scrollIntoView({ block: 'nearest' }); } }));
   else if (view === 'inventar') swap(main, inventoryView(S));
   else swap(main, reportsView(S));
 }
@@ -181,6 +191,7 @@ function show(id) {
   view = id;
   paint();
   $('tabs').querySelector('.on')?.focus({ preventScroll: true });
+  if (id === 'kurz') course.show();
   window.scrollTo({ top: 0 });
 }
 
@@ -231,6 +242,7 @@ $('again-no').addEventListener('click', () => $('again').close());
 // Hra otevřená ve dvou oknech: druhé okno převezme postup, místo aby ho starým stavem přepsalo.
 // Rozepsaný soubor v editoru zůstane, jen se přepojí na nový stav.
 window.addEventListener('storage', (event) => {
+  if (event.key === course.SAVE && event.newValue) course.adopt(event.newValue);
   const other = event.key === SAVE && game.restore(event.newValue ?? '');
   if (!other) return;
   const typing = terminal.focused();
@@ -239,9 +251,9 @@ window.addEventListener('storage', (event) => {
   paint();
   if (typing) terminal.focus();
 });
-window.addEventListener('beforeunload', (event) => { if (editor.unsaved()) event.preventDefault(); });
+window.addEventListener('beforeunload', (event) => { if (editor.unsaved() || course.editor.unsaved()) event.preventDefault(); });
 
-document.body.append(editor.root);
+document.body.append(editor.root, course.editor.root);
 new ResizeObserver(() => { if (mapBox.isConnected) paintMap(); }).observe(mapBox);
 paint();
 terminal.focus();

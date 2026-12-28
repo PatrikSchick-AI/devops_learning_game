@@ -5,6 +5,8 @@ extends Control
 signal prikaz(dotaz: Dictionary)
 signal vloz(text: String)
 signal spat
+## Hráč se chce nejdřív naučit SSH krok za krokem.
+signal kurz
 
 const Styl := preload("res://hud/styl.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
@@ -39,21 +41,8 @@ func nastav(mise: Dictionary, penize: float) -> void:
 	_prekresli()
 	var pred_krok: Dictionary = pred.get("ted") if pred.get("ted") else {}
 	var krok: Dictionary = mise.get("ted") if mise.get("ted") else {}
-	if pred.get("faze") != mise.faze or pred.get("id") != mise.get("id"): _posun_na(null)
-	elif pred_krok.get("id") != krok.get("id") or pred_krok.get("stupen") != krok.get("stupen"): _posun_na(_ukaz)
-
-
-func _posun_na(cil: Control) -> void:
-	# Texty se zalomí až v rozložení, do té doby výšky neplatí.
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if cil == null: _posuvnik.scroll_vertical = 0
-	elif is_instance_valid(cil) and cil.is_inside_tree():
-		var nahore := cil.global_position.y - _telo.global_position.y
-		# Vyšší část, než je okno, se ukáže od začátku.
-		if cil.size.y > _posuvnik.size.y: _posuvnik.scroll_vertical = int(nahore)
-		elif nahore < _posuvnik.scroll_vertical: _posuvnik.scroll_vertical = int(nahore)
-		else: _posuvnik.scroll_vertical = maxi(_posuvnik.scroll_vertical, int(nahore + cil.size.y - _posuvnik.size.y + 28.0))
+	if pred.get("faze") != mise.faze or pred.get("id") != mise.get("id"): Vzhled.posun_na(_posuvnik, _telo, null)
+	elif pred_krok.get("id") != krok.get("id") or pred_krok.get("stupen") != krok.get("stupen"): Vzhled.posun_na(_posuvnik, _telo, _ukaz)
 
 
 func _prekresli() -> void:
@@ -120,6 +109,10 @@ func _uvod() -> void:
 		karta.add_child(rady)
 		_pridej(karta)
 	_pridej(_hlavni_tlacitko("Začít" if prvni else "Jdu na to", {"co": "start"}, "Nebo napiš do terminálu `start`."))
+	if prvni:
+		var b := Vzhled.tlacitko("Nejdřív se naučit SSH", kurz.emit)
+		b.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		_pridej(b)
 	_pridej(Vzhled.napis("Za co jsou hvězdy", "Titulek"))
 	_pridej(Vzhled.seznam_hvezd(_mise.hvezdy))
 	if _penize != 300: _pridej(Vzhled.napis("Na účtu máš $%s." % Styl.cislo(_penize), "Tlumeny"))
@@ -146,53 +139,19 @@ func _kroky() -> void:
 		match krok.stav:
 			"ted": kroky.add_child(_krok_ted(i + 1, _mise.ted))
 			"hotovo": kroky.add_child(_krok_hotovy(krok))
-			_: kroky.add_child(_radek_kroku(str(i + 1), krok.nazev, Color(Styl.TLUMENY, 0.75)))
+			_: kroky.add_child(Vzhled.radek_kroku(str(i + 1), krok.nazev, Color(Styl.TLUMENY, 0.75)))
 	_pridej(kroky)
 
 
-static func _radek_kroku(znak: String, nazev: String, barva: Color, ikona := "") -> HBoxContainer:
-	var r := Vzhled.radek(12)
-	var vlevo: Control
-	if ikona:
-		vlevo = Control.new()
-		vlevo.custom_minimum_size.y = 24
-		vlevo.draw.connect(func() -> void: Styl.ikona(vlevo, ikona, vlevo.size * 0.5, 22, Styl.MATA))
-	else:
-		vlevo = Vzhled.napis(znak, "Znacka", false)
-		(vlevo as Label).add_theme_color_override("font_color", barva)
-		(vlevo as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vlevo.custom_minimum_size.x = 24
-	r.add_child(vlevo)
-	var l := Vzhled.napis(nazev)
-	l.size_flags_horizontal = SIZE_EXPAND_FILL
-	l.add_theme_color_override("font_color", barva)
-	r.add_child(l)
-	return r
-
-
 func _krok_hotovy(krok: Dictionary) -> Control:
-	var radek := _radek_kroku("", krok.nazev, Styl.TLUMENY, "square-check")
+	var radek := Vzhled.radek_kroku("", krok.nazev, Styl.TLUMENY, "square-check")
 	if not krok.naucil: return radek
-	return _sbalene("krok-" + krok.id, radek, Vzhled.bohaty(krok.naucil, Styl.TLUMENY))
-
-
-## Řádek, který po kliknutí ukáže, co je pod ním.
-func _sbalene(klic: String, hlava: Control, obsah: Control) -> Control:
-	var v := Vzhled.sloupec(4)
-	var odsazeni := MarginContainer.new()
-	odsazeni.add_theme_constant_override("margin_left", 8)
-	odsazeni.add_child(obsah)
-	odsazeni.visible = _otevrene.get(klic, false)
-	v.add_child(Vzhled.velke_tlacitko(hlava, func() -> void:
-		odsazeni.visible = not odsazeni.visible
-		_otevrene[klic] = odsazeni.visible, "Radek", Vector2(8, 5)))
-	v.add_child(odsazeni)
-	return v
+	return Vzhled.sbalene(_otevrene, "krok-" + krok.id, radek, Vzhled.bohaty(krok.naucil, Styl.TLUMENY))
 
 
 func _krok_ted(poradi: int, ted: Dictionary) -> Control:
 	var v := Vzhled.sloupec(12)
-	var hlava := _radek_kroku(str(poradi), ted.nazev, Styl.MATA)
+	var hlava := Vzhled.radek_kroku(str(poradi), ted.nazev, Styl.MATA)
 	(hlava.get_child(1) as Label).theme_type_variation = "Podnadpis"
 	(hlava.get_child(1) as Label).add_theme_color_override("font_color", Styl.TEXT)
 	v.add_child(hlava)
@@ -254,7 +213,7 @@ func _akce(klic: String, a: Dictionary) -> Control:
 	if a.soubor:
 		var popis := Vzhled.napis("Obsah souboru (v editoru ho vložíš tlačítkem)", "Drobny")
 		popis.add_theme_color_override("font_color", Vzhled.MODRA)
-		v.add_child(_sbalene("obsah-" + klic, popis, Vzhled.kod(a.obsah, Color("cdd6df"), 16)))
+		v.add_child(Vzhled.sbalene(_otevrene, "obsah-" + klic, popis, Vzhled.kod(a.obsah, Color("cdd6df"), 16)))
 	var k := Vzhled.v_karte("Karta", v)
 	if a.hotovo: k.modulate.a = 0.55
 	return k

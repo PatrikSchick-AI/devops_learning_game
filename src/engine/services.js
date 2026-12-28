@@ -1,7 +1,8 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
-import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, rehearsal, serves, stamp } from './world.js';
+import { sshService } from './sshd.js';
+import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, noteSeen, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
 const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
@@ -358,7 +359,7 @@ export function systemctl(ctx, args) {
     ctx.out('UNIT                 ACTIVE    ENABLED\n');
     const rows = Object.entries(host.units).filter(([, u]) => !u.gone || u.active).map(([name, u]) => [name, u.active ? 'active' : u.failed ? 'failed' : 'inactive', u.enabled]);
     if (host.nginx) rows.push(['nginx.service', host.nginx.active ? 'active' : 'inactive', host.nginx.enabled]);
-    rows.push(['ssh.service', 'active', true], ['logrotate.timer', 'active', true]);
+    rows.push(['ssh.service', host.sshd && !host.sshd.active ? 'failed' : 'active', true], ['logrotate.timer', 'active', true]);
     for (const [name, state, enabled] of rows) ctx.out(`${name.padEnd(20)} ${state.padEnd(9)} ${enabled ? 'enabled' : 'disabled'}\n`);
     if (!ctx.muted) for (const name of Object.keys(host.units)) sawUnit(ctx, name);
     return 0;
@@ -383,6 +384,7 @@ export function systemctl(ctx, args) {
 function unitService(ctx, verb, name, { flags, root, deny }) {
   const { S, H: host } = ctx;
   const source = unitFile(host, name);
+  if (host.sshd && ['ssh.service', 'sshd.service'].includes(name)) return sshService(ctx, verb, name, deny);
   if (['ssh.service', 'logrotate.timer'].includes(name)) {
     if (verb === 'status') ctx.out(`● ${name}\n     Active: active\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'active\n' : 'enabled\n');
@@ -499,11 +501,13 @@ export function journalctl(ctx, args) {
     } else if (flag.startsWith('--unit=')) unit = flag.slice(7).replace(/^([^.]+)$/, '$1.service');
     else if (['-p', '--since', '--until', '-b', '-o'].includes(flag) && value && !value.startsWith('-')) i += 1;
   }
-  const lines = ctx.H.journal.filter((line) => !unit || line.unit === unit).slice(-count);
+  if (ctx.H.sshd && ctx.user !== 'root') ctx.err('Hint: You are currently not seeing messages from other users and the system.\n      Users in groups \'adm\', \'systemd-journal\' can see all messages.\n      Pass -q to turn off this notice.\n');
+  const lines = (ctx.H.sshd && ctx.user !== 'root' ? [] : ctx.H.journal).filter((line) => !unit || line.unit === unit).slice(-count);
   if (!lines.length) ctx.out('-- No entries --\n');
+  noteSeen(ctx.S, `journal:${ctx.host}`, lines.map(({ text }) => text).join('\n'));
   for (const line of lines) {
     if (line.death) noteDeath(ctx.S, line.text);
-    ctx.out(`${stamp(line.t)} ${ctx.host} ${line.unit.replace('.service', '')}: ${line.text}\n`);
+    ctx.out(`${stamp(line.t)} ${ctx.host} ${line.from ?? line.unit.replace('.service', '')}: ${line.text}\n`);
   }
   return 0;
 }

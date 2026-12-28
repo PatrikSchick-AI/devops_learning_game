@@ -100,6 +100,8 @@ static func tema() -> Theme:
 	t.set_stylebox("panel", "Ted", ramecek(Color(Styl.MATA, 0.055), Color(Styl.MATA, 0.42), 12, Vector2(16, 14)))
 	t.set_type_variation("Hotovo", "PanelContainer")
 	t.set_stylebox("panel", "Hotovo", ramecek(Color(Styl.MATA, 0.10), Color.TRANSPARENT, 10, Vector2(14, 10)))
+	t.set_type_variation("Prikaz", "PanelContainer")
+	t.set_stylebox("panel", "Prikaz", ramecek(TMA, Color(Styl.MATA, 0.8), 9, Vector2(16, 11)))
 	t.set_type_variation("Rada", "PanelContainer")
 	t.set_stylebox("panel", "Rada", ramecek(Color(Styl.JANTAR, 0.12), Color.TRANSPARENT, 10, Vector2(14, 10)))
 
@@ -273,6 +275,64 @@ static func posuvnik(obsah: Control) -> ScrollContainer:
 	m.add_child(obsah)
 	s.add_child(m)
 	return s
+
+
+## Posune na daný prvek, bez něj na začátek.
+static func posun_na(posuvnik: ScrollContainer, telo: Control, cil: Control) -> void:
+	# Texty se zalomí až v rozložení, do té doby výšky neplatí.
+	await posuvnik.get_tree().process_frame
+	await posuvnik.get_tree().process_frame
+	if cil == null: posuvnik.scroll_vertical = 0
+	elif is_instance_valid(cil) and cil.is_inside_tree():
+		var nahore := cil.global_position.y - telo.global_position.y
+		# Vyšší část, než je okno, se ukáže od začátku.
+		if cil.size.y > posuvnik.size.y: posuvnik.scroll_vertical = int(nahore)
+		elif nahore < posuvnik.scroll_vertical: posuvnik.scroll_vertical = int(nahore)
+		else: posuvnik.scroll_vertical = maxi(posuvnik.scroll_vertical, int(nahore + cil.size.y - posuvnik.size.y + 28.0))
+
+
+static func radek_kroku(znak: String, nazev: String, barva: Color, ikona := "") -> HBoxContainer:
+	var r := radek(12)
+	var vlevo: Control
+	if ikona:
+		vlevo = Control.new()
+		vlevo.custom_minimum_size.y = 24
+		vlevo.draw.connect(func() -> void: Styl.ikona(vlevo, ikona, vlevo.size * 0.5, 22, Styl.MATA))
+	else:
+		vlevo = napis(znak, "Znacka", false)
+		(vlevo as Label).add_theme_color_override("font_color", barva)
+		(vlevo as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vlevo.custom_minimum_size.x = 24
+	r.add_child(vlevo)
+	var l := napis(nazev)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.add_theme_color_override("font_color", barva)
+	r.add_child(l)
+	return r
+
+
+## Řádek, který po kliknutí ukáže, co je pod ním.
+static func sbalene(otevrene: Dictionary[String, bool], klic: String, hlava: Control, obsah: Control) -> Control:
+	var v := sloupec(4)
+	var odsazeni := MarginContainer.new()
+	odsazeni.add_theme_constant_override("margin_left", 8)
+	odsazeni.add_child(obsah)
+	odsazeni.visible = otevrene.get(klic, false)
+	v.add_child(velke_tlacitko(hlava, func() -> void:
+		odsazeni.visible = not odsazeni.visible
+		otevrene[klic] = odsazeni.visible, "Radek", Vector2(8, 5)))
+	v.add_child(odsazeni)
+	return v
+
+
+## Odkaz na dokumentaci. Otevírá ho počítač v prohlížeči, na najetí ukáže celou adresu.
+static func odkaz(nazev: String, adresa: String, akce: Callable) -> Button:
+	var b := tlacitko(nazev, akce, "Radek")
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.tooltip_text = adresa
+	b.add_theme_color_override("font_color", MODRA)
+	return b
 
 
 ## Hvězdy ★ v písmech hry nejsou a obrys ikony se od získané špatně pozná, proto plný tvar.

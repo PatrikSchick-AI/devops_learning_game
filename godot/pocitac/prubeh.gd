@@ -32,6 +32,13 @@ func oznam(nadpis: String, text: String, spatne := false) -> void:
 	set_process(true)
 
 
+## Odpověď na to, co hráč právě udělal, nečeká, až se vystřídají starší oznámení.
+func oznam_hned(nadpis: String, text: String, spatne := false) -> void:
+	_fronta.push_front({"nadpis": nadpis, "text": text, "spatne": spatne})
+	_zbyva = 0.0
+	set_process(true)
+
+
 ## Co je právě vidět, prázdné mimo oznámení.
 func text() -> String:
 	return "%s: %s" % [_ted.nadpis, _ted.text] if _ted else ""
@@ -80,7 +87,7 @@ func _kresli_prubeh() -> void:
 		celkem = _mise.hvezd_celkem
 		vpravo = "%d z %d hvězd" % [hotovo, celkem]
 	else:
-		vlevo = "Boss" if _mise.cislo == "BOSS" else "Mise " + _mise.cislo
+		vlevo = _mise.popisek if _mise.has("popisek") else "Boss" if _mise.cislo == "BOSS" else "Mise " + _mise.cislo
 		vpravo = "čeká na start" if _mise.faze == "intro" else "hotová" if _mise.faze == "done" else "krok %d z %d" % [hotovo + 1, celkem]
 	Styl.napis(self, Vector2(18, 23), vlevo, Styl.tucne(), Vzhled.BEZNE, Styl.TEXT)
 	Styl.napis(self, Vector2(size.x - 18, 23), vpravo, Styl.pismo(), Vzhled.DROBNE, Styl.TLUMENY, 1)

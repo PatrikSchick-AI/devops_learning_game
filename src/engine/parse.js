@@ -9,6 +9,9 @@ const TO_FILE = ['>', '>>', '1>', '1>>', '2>', '2>>', '&>', '&>>', '<'];
 const TO_OUTPUT = ['2>&1', '1>&2', '>&2', '>&1'];
 const UNSUPPORTED = new Set(['while', 'until', 'case', 'select', 'function', '{', '[[', '((']);
 
+/** Slovo tak, jak se musí napsat, aby ho shell přečetl zpátky beze změny. */
+export const quoted = (word) => (/^[\p{L}\p{N}_.\/~-]+$/u.test(word) ? word : word.includes("'") ? `"${word.replace(/["$`\\]/g, '\\$&')}"` : `'${word}'`);
+
 function matchingParen(text, open) {
   let depth = 0;
   let quote = '';

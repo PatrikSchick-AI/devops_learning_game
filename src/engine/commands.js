@@ -1,11 +1,12 @@
 // Příkazy terminálu. Každý má krátkou českou nápovědu a funkci, která vrací návratový kód.
 import * as vfs from './fs.js';
 import { derive, environment, execute, executeFile, look, noEntry, recorded, runFile, runScript, Exit, Jump } from './shell.js';
-import { GB, PORT, START_CLOCK, appOf, diskPercent, diskUsed, stamp, traffic } from './world.js';
+import { GB, PORT, START_CLOCK, appOf, diskPercent, diskUsed, noteSeen, stamp, traffic } from './world.js';
 import { carry, erase, journalctl, logrotate, nginxCommand, noteLog, relocate, stopProcess, systemctl } from './services.js';
 import { curl, dig, ip, leave, ping, restartServer, scp, ss, ssh } from './net.js';
 import { git } from './git.js';
 import { ansible, ansiblePlaybook } from './ansible.js';
+import { COURSE_COMMANDS } from './openssh.js';
 import { PatternError, compile, matches, shots } from './regex.js';
 
 export const LATER = {
@@ -21,8 +22,16 @@ export const INSTEAD = {
   jobs: 'programy na pozadí tu ukáže ps aux, ukončí je kill.',
   awk: 'v simulátoru není. Řádky vybere grep, text nahradí sed.', cut: 'v simulátoru není. Řádky vybere grep, část řádku grep -o.',
   uniq: 'v simulátoru není, stejné řádky vynechá sort -u.', tr: 'v simulátoru není, text nahradí sed.', xargs: 'v simulátoru není, stejnou práci udělá smyčka for.',
+  'ssh-keygen': 'v misích klíč už máš. Jak vzniká a co všechno umí, projdeš krok za krokem v kurzu SSH na záložce Kurz.',
+  'ssh-copy-id': 'v misích server tvůj klíč už zná. Jak se na něj dostal, ukáže kurz SSH na záložce Kurz.',
+  'ssh-agent': 'v misích klíč heslo nemá, takže agent není potřeba. Projdeš ho v kurzu SSH na záložce Kurz.',
+  'ssh-add': 'v misích klíč heslo nemá, takže agent není potřeba. Projdeš ho v kurzu SSH na záložce Kurz.',
+  sshd: 'nastavení SSH serveru se učíš v kurzu SSH na záložce Kurz.',
   who: 'na serveru jsi jen ty.', last: 'na serveru jsi jen ty.', w: 'na serveru jsi jen ty.',
 };
+
+/** Skutečné nástroje, po kterých se dá v kurzu SSH rozumně sáhnout. Bez téhle zmínky by je rada vydávala za překlep. */
+export const NOT_IN_COURSE = new Set(['git', 'rsync', 'sftp', 'ssh-keyscan', 'ssh-import-id', 'source', '.', 'passwd', 'ufw', 'nc', 'ncat', 'telnet', 'nmap', 'openssl', 'gpg']);
 
 const MISSING = 'No such file or directory';
 const servers = (host) => host !== 'notebook';
@@ -159,14 +168,19 @@ function list(ctx, args) {
     if (targets.length > 1 && node.t === 'd') ctx.out(`${target}:\n`);
     let names = node.t === 'd' && !flags.has('d') ? vfs.children(ctx.fs, path) : [target];
     if (!flags.has('a') && !flags.has('A') && node.t === 'd') names = names.filter((n) => !n.startsWith('.'));
+    if (ctx.S.course && flags.has('a') && !flags.has('d') && node.t === 'd') names = ['.', '..', ...names]; // práva samotné složky jsou v kurzu to hlavní
     const row = (name) => {
-      const item = node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
+      const item = name === '.' && node.t === 'd' ? node : name === '..' ? ctx.fs[vfs.parent(path)] : node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
       if (item !== node && !vfs.can(node, ctx.user, 1)) return `?????????? ? ?      ?                        ${name}\n`;
       bigLog(ctx, item);
       const size = vfs.sizeOf(item);
-      return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' ? '/' : ''}\n`;
+      return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' && !/^\.\.?$/.test(name) ? '/' : ''}\n`;
     };
-    if (flags.has('l')) ctx.out(names.map(row).join(''));
+    const rows = flags.has('l') ? names.map(row) : names;
+    const inside = node.t === 'd' && !flags.has('d');
+    if (inside) noteSeen(ctx.S, `ls:${ctx.host}:${path}`, rows.join('\n'));
+    if (flags.has('l')) names.forEach((name, index) => noteSeen(ctx.S, `mode:${ctx.host}:${inside ? vfs.resolve(path, name) : path}`, rows[index]));
+    if (flags.has('l')) ctx.out(rows.join(''));
     else if (names.length) {
       const shown = names.map((name) => name + (node.t === 'd' && ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`]?.t === 'd' ? '/' : ''));
       ctx.out(ctx.tty && !flags.has('1') ? `${shown.join('  ')}\n` : names.map((n) => `${n}\n`).join(''));
@@ -276,6 +290,15 @@ function shellOptions(ctx, name, args, found, extra = '') {
   }
   return at;
 }
+
+/** Příkaz podle jména. V kurzu má přednost jeho vlastní sada a příkazy mise v něm nejsou. */
+export function commandOf(S, name) {
+  if (S.course && Object.hasOwn(COURSE_COMMANDS, name)) return COURSE_COMMANDS[name];
+  return Object.hasOwn(COMMANDS, name) && !(S.course ? MISSION_ONLY : COURSE_ONLY).includes(name) ? COMMANDS[name] : null;
+}
+const MISSION_ONLY = ['start', 'dalsi', 'vyber', 'spat', 'ansible', 'ansible-playbook', 'git', 'nginx', 'logrotate'];
+const COURSE_ONLY = ['okno'];
+export const commandNames = (S, host) => [...new Set([...Object.keys(COMMANDS), ...(S.course ? Object.keys(COURSE_COMMANDS) : [])])].filter((name) => commandOf(S, name) && (!commandOf(S, name).on || commandOf(S, name).on(host)));
 
 /** Příkazy hry, ne Linuxu. Provede je až game.js, sem jen patří do nápovědy a doplňování. */
 const gameVerb = (verb) => (ctx, args) => {
@@ -450,6 +473,15 @@ function substitution(text, extended) {
   };
 }
 
+/** `2d` a `/vzor/d`: řádek zmizí. */
+function deletion(text, extended) {
+  const [, number, from] = /^(?:([1-9]\d*)|\/((?:\\[^\n]|[^\\/\n])+)\/)d$/.exec(text ?? '') ?? [];
+  if (number) return (line, n) => (n === Number(number) ? null : line);
+  if (!from) return null;
+  const pattern = compile(from.replaceAll('\\/', '/'), { extended, tabs: true });
+  return (line) => (matches(pattern, line) ? null : line);
+}
+
 /** Příkaz, který hledá podle vzoru. Vzor, který simulátor neumí, ohlásí a nic nezmění. */
 const patterned = (name, code, run) => (ctx, args) => {
   try {
@@ -491,20 +523,29 @@ function sed(ctx, args) {
     } else files.push(args[i]);
   }
   if (!expressions.length) expressions.push(files.shift());
-  const work = expressions.map((text) => substitution(text, extended));
+  const work = expressions.map((text) => substitution(text, extended) ?? deletion(text, extended));
   if (expressions.some((text) => /^s([/|#,])\1/.test(text))) {
     ctx.err('sed: -e expression #1, char 0: no previous regular expression\n');
     return 1;
   }
   if (work.includes(null)) {
-    ctx.err("sed: simulátor umí jen nahrazení: sed -i 's/staré/nové/' soubor\n");
+    ctx.err("sed: simulátor umí jen nahrazení a mazání řádků: sed -i 's/staré/nové/' soubor nebo sed -i '/slovo/d' soubor\n");
     return 1;
   }
-  const change = (text) => text.split('\n').map((line, i, all) => (i === all.length - 1 && !line ? line : work.reduce((now, step) => step(now), line))).join('\n');
+  const change = (text, seen = 0) => text.split('\n').flatMap((line, i, all) => {
+    const last = i === all.length - 1;
+    if (last && !line) return [line];
+    const made = work.reduce((now, step) => (now === null ? null : step(now, seen + i + 1)), line);
+    return made !== null ? [made] : last ? [''] : [];
+  }).join('\n');
   if (inPlace === null) {
     const read = inputs(ctx, 'sed', files);
     // Soubor bez konce řádku se s dalším neslepí.
-    read.list.forEach(({ text }, i) => ctx.out(change(text) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : '')));
+    let seen = 0; // bez -i jsou všechny soubory jeden dlouhý text
+    read.list.forEach(({ text }, i) => {
+      ctx.out(change(text, seen) + (text && !text.endsWith('\n') && read.list.slice(i + 1).some((next) => next.text) ? '\n' : ''));
+      seen += text.replace(/\n$/, '').split('\n').length;
+    });
     return read.code && 2;
   }
   return wholly(ctx.fs, () => (files.length ? 2 : 1) * each(ctx, 'sed', files, (file) => {
@@ -519,16 +560,17 @@ function sed(ctx, args) {
 }
 
 function help(ctx, args) {
-  if (args[0] && Object.hasOwn(COMMANDS, args[0])) {
-    ctx.out(`${args[0]} – ${COMMANDS[args[0]].help}\n`);
+  const known = args[0] && commandOf(ctx.S, args[0]);
+  if (known) {
+    ctx.out(`${args[0]} – ${known.help}\n`);
     return 0;
   }
   if (args[0]) {
     ctx.err(`K příkazu ${args[0]} tu nápověda není.\n`);
     return 1;
   }
-  const names = Object.keys(COMMANDS).filter((n) => COMMANDS[n].help && (!COMMANDS[n].on || COMMANDS[n].on(ctx.host))).sort();
-  const rows = (game) => names.filter((n) => Boolean(COMMANDS[n].game) === game).map((n) => `  ${n.padEnd(17)}${COMMANDS[n].help}\n`).join('');
+  const names = commandNames(ctx.S, ctx.host).filter((n) => commandOf(ctx.S, n).help).sort();
+  const rows = (game) => names.filter((n) => Boolean(commandOf(ctx.S, n).game) === game).map((n) => `  ${n.padEnd(17)}${commandOf(ctx.S, n).help}\n`).join('');
   ctx.out(`Tady na ${ctx.host} máš tyhle příkazy (podrobnosti: help příkaz):\n${rows(false)}\nA tyhle ovládají hru, ve skutečném Linuxu nejsou:\n${rows(true)}`);
   return 0;
 }
@@ -632,6 +674,7 @@ export const COMMANDS = {
   dalsi: { game: true, help: 'po dokončené misi otevře další', run: gameVerb('dalsi') },
   vyber: { game: true, help: 'ukáže možnosti, když je z čeho vybírat; vyber 2 vezme druhou', run: gameVerb('vyber') },
   spat: { game: true, help: 'půjdeš spát a hra poběží osm hodin bez tebe', run: gameVerb('spat') },
+  okno: { game: true, help: 'přepne na druhé okno terminálu: okno 2', run: (ctx) => { ctx.err('okno: napiš okno 1, nebo okno 2\n'); return 1; } },
   help: { help: 'tahle nápověda', run: help },
   man: { help: 'nápověda k jednomu příkazu', run: help },
   clear: { help: 'smaže obrazovku (taky Ctrl+L)', run: (ctx) => { ctx.mode = { type: 'clear' }; } },

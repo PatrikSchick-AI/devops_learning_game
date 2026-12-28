@@ -7,7 +7,7 @@ import { topicOf } from './topics.js';
 import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, noteSeen, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
-const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
+const RESTARTS = { always: ['crash', 'term'], 'on-success': ['term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
 
 // ---------------------------------------------------------------- server hry
 

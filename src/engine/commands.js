@@ -244,7 +244,7 @@ function removeFiles(ctx, args) {
 /** `složka/.` je její obsah, ne ona sama. */
 const CONTENTS = /(?:^|\/)\.\.?\/*$/;
 /** Kam cp nebo mv položku dá: do existující složky pod jejím jménem, jinak rovnou na cíl. */
-const landing = (ctx, word, target) => (look(ctx, target).node?.t === 'd' && !CONTENTS.test(word) ? `${target.replace(/\/+$/, '')}/${vfs.base(ctx.path(word))}` : target);
+export const landing = (ctx, word, target) => (look(ctx, target).node?.t === 'd' && !CONTENTS.test(word) ? `${target.replace(/\/+$/, '')}/${vfs.base(ctx.path(word))}` : target);
 
 /** Proč cp nebo mv položku nepřenesly, slovy coreutils. */
 function transferError(ctx, name, word, to, message) {

@@ -82,10 +82,10 @@ const GAME = {
   [`${MAPS}/archiv/2025/duchove.ini`]: ['rychlost = 3\n', 0o644, time(2, 11)], [`${MAPS}/archiv/2025/bazina.map`]: ['######\n#~~~~#\n######\n', 0o644, time(2, 11)], [`${MAPS}/archiv/2026/drak.map`]: ['######\n#..D.#\n######\n', 0o644, time(2, 11)],
 };
 
-/** Zapíše soubor i se složkami nad ním. Co by mu stálo v cestě, odloží vedle: složku na jeho místě, nebo soubor místo složky nad ním. */
+/** Zapíše soubor i se složkami nad ním. Co by mu stálo v cestě, odloží vedle: složku nebo jiný text na jeho místě, nebo soubor místo složky nad ním. */
 function put(S, path, [text, mode = 0o644, at = time(5, 10)], user = 'deploy') {
   const { fs } = S.hosts[NAME];
-  for (const key of Object.keys(fs)) if (key === path ? fs[key].t === 'd' : fs[key]?.t === 'f' && path.startsWith(`${key}/`)) putAside(S.hosts[NAME], key);
+  for (const key of Object.keys(fs)) if (key === path ? fs[key].t === 'd' || ![text, ''].includes(fs[key].c) : fs[key]?.t === 'f' && path.startsWith(`${key}/`)) putAside(S.hosts[NAME], key);
   for (let up = vfs.parent(path), missing = []; ; up = vfs.parent(up)) {
     if (!fs[up]) missing.push(up);
     else {
@@ -177,9 +177,10 @@ function lost(S, need) {
 }
 /** Cesta tak, aby ji shell vzal jako jedno slovo. */
 const quoted = (path) => (/[^\w./~-]/.test(path) ? `'${path.replaceAll("'", "'\\''")}'` : path);
+/** Totéž zkráceně. V uvozovkách by vlnovka neplatila, tam zůstane celá cesta. */
+const short = (path) => quoted(path).replace(/^\/home\/deploy(?=\/)/, '~');
 /** Příkaz, který uklidí věc z cesty a nic přitom nepřepíše ani nesmaže. */
 function setAside(S, path, sudo = '') {
-  const short = (one) => quoted(one).replace(/^\/home\/deploy(?=\/)/, '~');
   return `\`${sudo}mv ${short(path)} ${short(vfs.spare(vps(S).fs, path))}\``;
 }
 /** Jak dostat zpátky všechna práva ke složce, která má být hráčova. */
@@ -531,7 +532,7 @@ const l3 = {
       check: (S) => portIn(S, `${SPARE}/config.ini`) === '8081', seen: (S) => listed(S, SPARE, 'config.ini'), shows: ['config.ini'], done: 'máš zálohu složky',
       result: 'Kdyby `pokus-zaloha` už existovala, kopie by skončila uvnitř ní jako `pokus-zaloha/pokus`. Na to se chytne každý, takže se po kopírování vždycky podívej.',
       link: ['cp(1): -r', coreutils('cp-invocation', 'cp-invocation')],
-      advice: (S) => (portIn(S, `${SPARE}/pokus/config.ini`) ? 'Záloha už existovala, takže se kopie uložila dovnitř ní. Smaž ji přes `rm -r ~/pokus-zaloha` a zkopíruj složku znovu.' : null),
+      advice: (S) => (portIn(S, `${SPARE}/pokus/config.ini`) ? `Záloha už existovala, takže se kopie uložila dovnitř ní. Co v ní bylo předtím, si nech stranou: ${setAside(S, SPARE)}, a zkopíruj složku znovu.` : null),
     },
     {
       id: 'mv', title: 'Přejmenuj soubor', on: NAME,
@@ -540,7 +541,7 @@ const l3 = {
       check: (S) => portIn(S, `${TRIAL}/test.ini`) === '8081' && !nodeAt(S, `${TRIAL}/config.ini`), seen: (S) => listed(S, TRIAL, 'test.ini'), shows: ['test.ini'], done: 'soubor se jmenuje test.ini',
       result: 'Na rozdíl od `cp` je soubor pořád jeden. Pozor, když cíl existuje, `mv` ho přepíše. Zeptá se jen u souboru, do kterého nesmíš psát.',
       link: ['mv(1)', ubuntu('mv', 1, 'description')],
-      advice: (S) => (nodeAt(S, `${TRIAL}/test.ini`) && nodeAt(S, `${TRIAL}/config.ini`) ? 'Soubory jsou teď dva, nejspíš jsi kopíroval. Pusť `mv` z kroku, `test.ini` se přepíše.' : null),
+      advice: (S) => (nodeAt(S, `${TRIAL}/test.ini`) && nodeAt(S, `${TRIAL}/config.ini`) ? (textOf(S, `${TRIAL}/test.ini`) === textOf(S, `${TRIAL}/config.ini`) ? 'Soubory jsou teď dva a stejné, nejspíš jsi kopíroval. Pusť `mv` z kroku, `test.ini` se přepíše.' : `\`~/pokus/test.ini\` už existuje, je v něm něco jiného a \`mv\` by ho přepsal. Ukliď ho stranou: ${setAside(S, `${TRIAL}/test.ini`)}, a potom přejmenuj \`config.ini\`.`) : null),
     },
     {
       id: 'rm', title: 'Smaž soubor', on: NAME,
@@ -595,11 +596,13 @@ const l3 = {
         if (!there && !saved(S)) return `Složka \`stahovani\` je pryč a v \`~/zaloha\` není všechno, co v ní bylo. ${back()}`;
         if (nodeAt(S, `${HOME}/mapy`)?.t === 'f') {
           const map = Object.keys(LOADED).find((name) => LOADED[name] === textOf(S, `${HOME}/mapy`) && !nodeAt(S, `${LOADS}/${name}`));
-          return `\`~/mapy\` je soubor, ne složka: cíl neexistoval, takže se na něj mapa přejmenovala. Vrať jí jméno: ${map && there ? `\`mv ~/mapy ~/stahovani/${map}\`` : setAside(S, `${HOME}/mapy`)}, a složku nejdřív založ přes \`mkdir ~/mapy\`.`;
+          return `\`~/mapy\` je soubor, ne složka: cíl neexistoval, takže se na něj mapa přejmenovala. Vrať jí jméno: ${map && there ? `\`mv ~/mapy ${short(`${LOADS}/${map}`)}\`` : setAside(S, `${HOME}/mapy`)}, a složku nejdřív založ přes \`mkdir ~/mapy\`.`;
         }
-        const foreign = there ? null : ['drak.map', 'labyrint.map'].map((name) => [name, nodeAt(S, `${HOME}/mapy/${name}`)]).find(([name, node]) => node && node.c !== LOADED[name]);
+        const maps = ['drak.map', 'labyrint.map'].map((name) => [name, nodeAt(S, `${HOME}/mapy/${name}`)]);
+        const foreign = maps.find(([name, node]) => node && node.c !== LOADED[name]);
         if (foreign) return `\`~/mapy/${foreign[0]}\` není ta mapa, která byla ve \`stahovani\`. Ukliď ji stranou: ${setAside(S, `${HOME}/mapy/${foreign[0]}`)}.`;
-        if (!there && !holds(S, `${HOME}/mapy`, ['drak.map', 'labyrint.map'])) return `Mapy v \`~/mapy\` nejsou, ale v záloze zůstaly. Zkopíruj je odtud: \`mkdir -p ~/mapy\` a \`cp ${quoted(spare)}/*.map ~/mapy/\`.`;
+        const absent = maps.filter(([, node]) => !node).map(([name]) => short(`${spare}/${name}`));
+        if (!there && absent.length) return `Mapy v \`~/mapy\` nejsou, ale v záloze zůstaly. Zkopíruj je odtud: \`mkdir -p ~/mapy\` a \`cp ${absent.join(' ')} ~/mapy/\`.`;
         if (nodeAt(S, `${HOME}/zaloha`)?.t === 'f') return `Do \`~/zaloha\` nic neuložíš: je to soubor, ne složka. Přejmenuj ho: ${setAside(S, `${HOME}/zaloha`)}.`;
         if (left && !saved(S)) return `V \`stahovani\` už není \`${left}\` tak, jak byl, a v \`~/zaloha\` chybí taky. Zálohuje se před přesunem. Jestli ho máš jinde, vrať ho zpátky. ${back()}`;
         return null;
@@ -744,10 +747,13 @@ const l4 = {
 const ART = `${APP}/grafika`;
 /** Účet bez vlastní domovské složky: buď žádná není, nebo tu byla dřív a patří někomu jinému. */
 function homeless(S, name) {
-  const [path, node] = [`/home/${name}`, nodeAt(S, `/home/${name}`)];
+  const path = userOf(vps(S).fs, name).home;
+  const node = nodeAt(S, path);
+  if (node?.t === 'd' && node.o === name) return null;
+  if (path !== `/home/${name}`) return `Podle \`${PASSWD}\` má \`${name}\` domov v \`${path || '(nic)'}\`, jenže to není jeho složka. Vrať mu na ten řádek \`/home/${name}\`: \`sudo nano ${PASSWD}\`.`;
   if (node?.t === 'f') return `\`${path}\` je soubor, domov musí být složka. Ukliď ho stranou a založ ji: ${setAside(S, path, 'sudo ')} a \`sudo mkdir ${path}\`.`;
-  if (!node) return `Účet \`${name}\` nemá domovskou složku, tu zakládá jen \`-m\`. Doplníš ji ručně: \`sudo mkdir ${path}\` a \`sudo chown ${name}:${name} ${path}\`.`;
-  return node.o === name ? null : `Domovská složka \`${path}\` patří účtu \`${node.o}\`. Předej ji: \`sudo chown ${name}:${name} ${path}\`.`;
+  if (!node) return `Účet \`${name}\` nemá domovskou složku, tu zakládá jen \`-m\`. Doplníš ji ručně: \`sudo mkdir ${path}\` a \`sudo chown ${name}: ${path}\`.`;
+  return `Domovská složka \`${path}\` patří účtu \`${node.o}\`. Předej ji: \`sudo chown ${name}: ${path}\`.`;
 }
 const l5 = {
   id: 'uzivatele', title: 'Uživatelé, skupiny a sudo', about: 'Založit kolegyni účet, dát jí přístup přes skupinu a používat správce, jen když je potřeba.',
@@ -872,10 +878,10 @@ const SCORE = 'mira 3\nbubak 2\nfinále: mira\n';
 const [HUNGRY, SCORER, STUBBORN] = [`${APP}/preklad-map`, '/srv/turnaj/pocitadlo', `${APP}/odesilac`];
 /** Zámky programů z lekce. Co si ve složce hry nazve `.lock` sám hráč, je jeho a kurz na to nesahá. */
 const locks = (S) => [THUMBS, COPIER, HUNGRY, STUBBORN].map(LOCK).filter((path) => nodeAt(S, path));
-/** Jak dostat opuštěný zámek pryč. Složka se stejným jménem zámek není, ta se jen uklidí stranou. */
+/** Jak dostat opuštěný zámek pryč. Zámek je prázdný soubor. Složka nebo soubor s textem je hráčova věc, ta se jen uklidí stranou. */
 function unlock(S, path) {
   const sudo = vfs.can(nodeAt(S, APP), 'deploy', 2, vps(S).fs) ? '' : 'sudo ';
-  if (nodeAt(S, path).t === 'd') return `Na místě zámku je teď složka. Ukliď ji stranou: ${setAside(S, path, sudo)}.`;
+  if (nodeAt(S, path).c !== '') return `Na místě zámku je teď ${nodeAt(S, path).t === 'd' ? 'složka' : 'soubor, do kterého někdo psal'}. Nemaž to, ukliď to stranou: ${setAside(S, path, sudo)}.`;
   return `Smaž ho: \`${sudo}rm ${vfs.can(nodeAt(S, path), 'deploy', 2, vps(S).fs) ? '' : '-f '}${path}\`.`;
 }
 /** Program, který si při startu založil zámek. */
@@ -1119,7 +1125,7 @@ const l7 = {
         ['pkill turnaj-server', 'Starý proces drží port 9000, musí pryč jako první.'], [`sudo nano ${CUP_UNIT}`, `Obsah:\n${unitText('Turnajový server', { user: 'turnaj', folder: CUP, exec: CUP_APP })}`],
         ['sudo systemctl daemon-reload', 'U nové služby není nutný, po každé další změně ano.'], ['sudo systemctl enable --now turnaj', 'Zapnout a rovnou spustit.'], ['systemctl status turnaj', 'Má být active (running).'],
       ],
-      result: 'Vlastní účet, zavřené nastavení a start spolu se serverem. Takhle má na serveru běžet všechno, co má běžet pořád. Po pádu službu zvedne `Restart=on-failure`, bez něj by zůstala ležet.',
+      result: 'Vlastní účet, zavřené nastavení a start spolu se serverem. Takhle má na serveru běžet všechno, co má běžet pořád. Jestli ji systemd zvedne i po pádu, říká `Restart=`: s `on-failure` nebo `always` ano, bez něj by zůstala ležet.',
       link: ['systemd.service(5): příklady', ubuntu('systemd.service', 5, 'examples')],
       advice(S, output) {
         const unit = unitOf(S, 'turnaj');

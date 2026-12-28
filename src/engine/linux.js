@@ -2,10 +2,10 @@
 // Co lekce nepotřebují, to příkazy odmítnou a nic nezmění.
 import * as vfs from './fs.js';
 import { GROUP, PASSWD, groupOf, groups, groupsOf, umask, userOf, users } from './accounts.js';
-import { COMMANDS, each, patterned, reading, signalOf, strict } from './commands.js';
+import { COMMANDS, each, landing, patterned, reading, signalOf, strict } from './commands.js';
 import { each as every, fits, nullable, optional } from './course-save.js';
 import { compile, matches } from './regex.js';
-import { journal, loadUnit, stopProcess, systemctl as control, unitFile } from './services.js';
+import { journal, loadUnit, parseUnit, stopProcess, systemctl as control, unitFile } from './services.js';
 import { derive, execute, look, noEntry } from './shell.js';
 import { noteSeen, stamp } from './world.js';
 
@@ -225,7 +225,9 @@ function memberships(ctx, args) {
 
 /** Nástroje na účty mění soubory v /etc, takže je smí pustit jen root. */
 const locked = (ctx, name, file) => (ctx.user === 'root' ? [PASSWD, GROUP].some((path) => ctx.fs[path]?.t !== 'f') && refuse(ctx, `${name}: cannot open ${file}`) : refuse(ctx, `${name}: Permission denied.\n${name}: cannot lock ${file}; try again later.`));
-const append = (fs, path, line) => { if (fs[path]?.t === 'f') Object.assign(fs[path], { c: `${fs[path].c.replace(/(?<=[^\n])$/, '\n')}${line}\n`, mine: true }); };
+/** Zápis nástroje na účty. Čas změny doplní tick, jako u každého jiného zápisu. */
+const rewrite = (fs, path, text) => { if (fs[path]?.t === 'f' && fs[path].c !== text) Object.assign(fs[path], { c: text, mine: true, at: null }); };
+const append = (fs, path, line) => rewrite(fs, path, `${fs[path]?.c?.replace(/(?<=[^\n])$/, '\n')}${line}\n`);
 /** Volné číslo: lidé dostávají další po nejvyšším, systémové účty od 999 dolů. */
 function freeId(rows, key, system) {
   const taken = rows.map((row) => row[key]);
@@ -237,15 +239,14 @@ function freeId(rows, key, system) {
 const NAME = /^(?!\d+$)[\w][\w.-]{0,31}$/;
 /** Zapíše členství do /etc/group. `wanted(jméno skupiny, je členem)` řekne, jestli v ní uživatel má být. */
 function setMembers(fs, user, wanted) {
-  fs[GROUP].c = fs[GROUP].c.split('\n').map((line) => {
+  rewrite(fs, GROUP, fs[GROUP].c.split('\n').map((line) => {
     const row = line.split(':');
     if (row.length !== 4) return line;
     const members = row[3].split(',').filter(Boolean);
     const has = members.includes(user);
     if (wanted(row[0], has) === has) return line;
     return [...row.slice(0, 3), (has ? members.filter((one) => one !== user) : [...members, user]).join(',')].join(':');
-  }).join('\n');
-  fs[GROUP].mine = true;
+  }).join('\n'));
 }
 /** První skupina, která na stroji není, i s uvozovkami do hlášky. Prázdné jméno taky není skupina. */
 function missingGroup(fs, names) {
@@ -276,6 +277,7 @@ function useradd(ctx, args) {
   const { flags, values, words: [name, ...more] } = found;
   const { fs } = ctx;
   const extra = [...values.G ? values.G.split(',') : [], ...(values.g === undefined ? [] : [values.g])];
+  if (badShell(values.s)) return refuse(ctx, `useradd: invalid shell '${values.s}'`, 3);
   if (!name || more.length) return refuse(ctx, 'Usage: useradd [options] LOGIN', 2);
   if (!NAME.test(name)) return refuse(ctx, `useradd: invalid user name '${name}': use --badname to ignore`, 3);
   if (userOf(fs, name)) return refuse(ctx, `useradd: user '${name}' already exists`, 9);
@@ -289,6 +291,8 @@ function useradd(ctx, args) {
   return 0;
 }
 const SHELLS = ['/bin/sh', '/usr/bin/sh', '/bin/bash', '/usr/bin/bash', '/usr/sbin/nologin', '/sbin/nologin', '/bin/false', '/usr/bin/false'];
+/** Shell je úplná cesta nebo nic. Dvojtečka a konec řádku by v /etc/passwd rozbily celý účet. */
+const badShell = (shell) => shell !== undefined && !/^(\/[^:\n]*)?$/.test(shell);
 function checkShell(ctx, name, shell) {
   if (shell && !SHELLS.includes(shell)) ctx.err(`${name}: Warning: missing or non-executable shell '${shell}'\n`);
 }
@@ -314,18 +318,19 @@ function usermod(ctx, args) {
   if (!found) return 1;
   const { flags, values, words: [name, ...more] } = found;
   const { fs } = ctx;
+  if (badShell(values.s)) return refuse(ctx, `usermod: invalid shell '${values.s}'`, 3);
   if (flags.has('a') && !values.G) return refuse(ctx, 'usermod: -a flag is only allowed with the -G flag', 2);
-  if (!name || more.length || (values.G === undefined && !values.s)) return refuse(ctx, 'Usage: usermod [options] LOGIN', 2);
+  if (!name || more.length || (values.G === undefined && values.s === undefined)) return refuse(ctx, 'Usage: usermod [options] LOGIN', 2);
   const wanted = values.G?.split(',').filter(Boolean) ?? [];
   if (!userOf(fs, name)) return refuse(ctx, `usermod: user '${name}' does not exist`, 6);
   if (missingGroup(fs, wanted)) return refuse(ctx, `usermod: group ${missingGroup(fs, wanted)} does not exist`, 6);
   if (locked(ctx, 'usermod', PASSWD) || (values.G !== undefined && busy(ctx, name))) return 1;
   if (values.G !== undefined) setMembers(fs, name, (group, has) => wanted.includes(group) || (has && flags.has('a')));
   checkShell(ctx, 'usermod', values.s);
-  if (values.s) fs[PASSWD].c = fs[PASSWD].c.split('\n').map((line) => {
+  if (values.s !== undefined) rewrite(fs, PASSWD, fs[PASSWD].c.split('\n').map((line) => {
     const row = line.split(':');
     return row.length === 7 && row[0] === name ? [...row.slice(0, 6), values.s].join(':') : line;
-  }).join('\n');
+  }).join('\n'));
   return 0;
 }
 
@@ -472,6 +477,15 @@ function attempt(work) {
     if (!(error instanceof vfs.FsError)) throw error;
   }
 }
+/** Co program stihne, když ho někdo slušně požádá o konec. Zámek je prázdný soubor, takže soubor s textem je hráčův a zůstane. Kam program ukládá, tam cizí text nejdřív odloží vedle. */
+function tidy({ fs }, { lock, saves: [path, text] = [], user }) {
+  if (fs[lock]?.c === '') attempt(() => vfs.remove(fs, lock, user));
+  if (!path) return;
+  attempt(() => {
+    if (fs[path]?.c && fs[path].c !== text) vfs.move(fs, path, vfs.spare(fs, path), user);
+    vfs.write(fs, path, text, user);
+  });
+}
 const REFUSED = 'odmítnuto';
 /**
  * Pošle procesu signál. Vrací text chyby, REFUSED, když to simulátor odmítl a už to řekl, nebo null. TERM je prosba: program po sobě stihne uklidit, nebo ji ignoruje.
@@ -486,8 +500,7 @@ function send(ctx, { user, cmd, proc }, signal) {
       proc.asked = true;
       return null;
     }
-    if (host.fs[proc.lock]?.t === 'f') attempt(() => vfs.remove(host.fs, proc.lock, proc.user));
-    if (proc.saves) attempt(() => vfs.write(host.fs, ...proc.saves, proc.user));
+    tidy(host, proc);
   }
   const unit = host.units[proc.svc];
   if (unit) Object.assign(unit.main ?? {}, { ended: S.clock, how: `code=killed, signal=${signal.slice(3)}` });
@@ -607,11 +620,19 @@ const since = (t, clock) => { const d = new Date(t * 1000); return `since ${DAYS
 const running = ({ pid, cmd }, name) => `   Main PID: ${pid} (${nameOf(cmd)})\n      Tasks: 1 (limit: 2315)\n     Memory: 3.8M (peak: 3.8M)\n        CPU: 8ms\n     CGroup: /system.slice/${name}\n             └─${pid} ${cmd}\n`;
 const CHANGED = (name) => `Warning: The unit file, source configuration file or drop-ins of ${name} changed on disk. Run 'systemctl daemon-reload' to reload units.\n`;
 
+/** Naběhne služba po startu serveru? Řekne to její soubor na disku: bez [Install] ji zapnout nejde, je `static`. */
+function keptOf({ S, H: host }, name) {
+  const system = SYSTEM.find(({ unit }) => `${unit}.service` === name);
+  if (system) return system.kept ?? 'enabled';
+  if (!unitFile(host, name)) return null;
+  return loadUnit(S, host, name).enabled ? 'enabled' : parseUnit(unitFile(host, name).c).wanted.length ? 'disabled' : 'static';
+}
+
 function status(ctx, name) {
   const { S, H: host } = ctx;
   const system = SYSTEM.find(({ unit }) => `${unit}.service` === name);
   if (system) {
-    ctx.out(`● ${name} - ${system.about}\n     Loaded: loaded (/usr/lib/systemd/system/${name}; ${system.kept ?? 'enabled'}; preset: enabled)\n     Active: active (running) ${since(host.booted, S.clock)}\n${system.unit === 'ssh' ? 'TriggeredBy: ● ssh.socket\n' : ''}${running(system, name)}`);
+    ctx.out(`● ${name} - ${system.about}\n     Loaded: loaded (/usr/lib/systemd/system/${name}; ${keptOf(ctx, name)}; preset: enabled)\n     Active: active (running) ${since(host.booted, S.clock)}\n${system.unit === 'ssh' ? 'TriggeredBy: ● ssh.socket\n' : ''}${running(system, name)}`);
     return 0;
   }
   const source = unitFile(host, name);
@@ -621,7 +642,7 @@ function status(ctx, name) {
   if (source && unit.raw !== null && unit.raw !== source.c) ctx.err(CHANGED(name));
   const proc = host.procs.find(({ svc }) => svc === name);
   const path = `${UNITS}/${name}`;
-  const kept = unit.enabled ? 'enabled' : def.wanted.length ? 'disabled' : 'static';
+  const kept = keptOf(ctx, name);
   const loaded = !source ? `not-found (Reason: Unit ${name} not found.)` : def.problem ? `bad-setting (Reason: Unit ${name} has a bad unit file setting.)` : `loaded (${path}; ${kept}${kept === 'static' ? '' : '; preset: enabled'})`;
   const state = active ? `active (running) ${since(unit.since, S.clock)}` : `${failed ? `failed (Result: ${main?.how?.startsWith('code=killed') ? 'signal' : 'exit-code'})` : 'inactive (dead)'}${main?.ended ? ` ${since(main.ended, S.clock)}` : ''}`;
   ctx.out(`${active ? '●' : failed ? '×' : '○'} ${name}${def.description ? ` - ${def.description}` : ''}\n     Loaded: ${loaded}\n     Active: ${state}\n`);
@@ -679,11 +700,11 @@ function systemctl(ctx, args) {
   if (UNUSED.includes(verb)) return refuse(ctx, `simulátor: systemctl ${verb} tu není, nic se nezměnilo`);
   if (verb === 'is-enabled' && names.length) {
     const codes = names.map((name) => {
-      const kept = SYSTEM.find(({ unit }) => `${unit}.service` === name)?.kept;
-      if (kept) ctx.out(`${kept}\n`);
-      return kept ? 1 : control(ctx, [verb, name]);
+      const kept = keptOf(ctx, name);
+      ctx.out(`${kept ?? 'not-found'}\n`);
+      return { enabled: 0, static: 0, disabled: 1 }[kept] ?? 4;
     });
-    return codes.includes(0) ? 0 : codes.includes(5) ? 4 : 1; // stačí jedna zapnutá
+    return codes.includes(0) ? 0 : Math.max(...codes); // stačí jedna zapnutá
   }
   const starts = ['start', 'restart'].includes(verb) || (verb === 'enable' && args.includes('--now'));
   const root = ctx.user === 'root';
@@ -767,12 +788,10 @@ function man(ctx, args) {
 
 /** Skutečné rm a mv se u souboru, do kterého nesmíš psát, zeptají. Dotaz simulátor neumí, tak to aspoň neudělá potichu. */
 const asking = (name) => (ctx, args) => {
-  const words = args.filter((arg) => !arg.startsWith('-'));
-  const { node } = name === 'mv' ? look(ctx, words.at(-1) ?? '') : {};
-  const into = node?.t === 'd' ? words.slice(0, -1).map((word) => inside(ctx.path(words.at(-1)), vfs.base(ctx.path(word)))) : words.slice(-1).map((word) => ctx.path(word));
-  const paths = name === 'mv' ? into : words.flatMap((word) => (look(ctx, word).node ? vfs.subtree(ctx.fs, ctx.path(word)) : []));
+  const { flags, words } = strict(ctx, name, args, OPTIONS[name]);
+  const paths = name === 'mv' ? words.slice(0, -1).map((word) => ctx.path(landing(ctx, word, words.at(-1)))) : words.filter((word) => look(ctx, word).node).flatMap((word) => (/[rR]/.test([...flags].join('')) ? vfs.subtree(ctx.fs, ctx.path(word)) : [ctx.path(word)]));
   const guarded = paths.find((path) => ctx.fs[path]?.t === 'f' && !vfs.can(ctx.fs[path], ctx.user, 2, ctx.fs));
-  if (!guarded || args.some((arg) => /^(-[a-zA-Z]*f|--force)/.test(arg))) return COMMANDS[name].run(ctx, args);
+  if (!guarded || flags.has('f')) return COMMANDS[name].run(ctx, args);
   return refuse(ctx, `simulátor: do ${guarded} nesmíš psát, takže by se tu skutečné ${name} zeptalo, jestli to myslíš vážně. Dotaz simulátor neumí a nic se nestalo. Bez ptaní to udělá ${name} -f`);
 };
 
@@ -835,7 +854,7 @@ export const commands = {
 /** Sedí v uloženém světě, co téma přidalo: procesy, služby, skupiny a časy? Žádný čas nesmí být v budoucnu, výpis by na něm spadl. */
 export function whole({ clock, hosts, shell, course }) {
   const moment = (value) => Number.isInteger(value) && value >= 0 && value <= clock;
-  const process = { pid: 'number', user: 'string', cmd: 'string', cwd: optional('string'), started: moment, svc: nullable('string'), cpu: optional('number'), port: optional('number'), lock: optional('string'), saves: optional(['string']), deaf: optional('boolean'), asked: optional('boolean') };
+  const process = { pid: 'number', user: 'string', cmd: 'string', cwd: optional('string'), started: moment, svc: nullable('string'), cpu: optional('number'), port: optional('number'), lock: optional('string'), saves: optional((pair) => fits(['string'], pair) && pair.length === 2 && pair[0].startsWith('/')), deaf: optional('boolean'), asked: optional('boolean') };
   const service = {
     def: { exec: 'string', user: 'string', cwd: 'string', restart: 'string', wanted: ['string'], description: 'string', problem: nullable('string') },
     raw: nullable('string'), enabled: 'boolean', active: 'boolean', failed: 'boolean', since: optional(moment), targets: optional(['string']),
@@ -844,5 +863,5 @@ export function whole({ clock, hosts, shell, course }) {
   const frames = [shell, ...course.windows.filter(Boolean).map((window) => window.shell)].flat();
   return clock < 1e11 && fits([{ at: optional(moment) }], frames) && Object.values(hosts).every(({ fs, procs, units, booted, journal: entries }) => fits(optional(moment), booted) && fits([{ t: moment }], entries)
     && fits([process], procs) && fits(every(service), units) && fits(every({ g: optional('string'), at: optional(nullable(moment)) }), fs)
-    && procs.every(({ svc }) => svc === null || Object.hasOwn(units, svc)) && Object.values(units).every(({ active, since: from }) => !active || from !== undefined));
+    && procs.every(({ svc }) => svc === null || Object.hasOwn(units, svc)) && Object.values(units).every(({ def, active, since: from }) => (!active || from !== undefined) && (def.problem !== null || /[^-@:+!\s"']/.test(def.exec))));
 }

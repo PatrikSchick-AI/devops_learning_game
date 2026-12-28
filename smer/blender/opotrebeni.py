@@ -240,7 +240,7 @@ def rozsir(edge, mask):
 # ---------------------------------------------------------------- opakovatelná kresba
 
 def kresba(side=1024):
-    """Čtverec, který na sebe na všech stranách navazuje. Skvrny a zrno mají průměr přesně v polovině, takže z dálky zmizí a nezesvětlí ani neztmaví. Otisky a škrábance jsou většinou nula."""
+    """Čtverec, který na sebe na všech stranách navazuje. Skvrny a zrno mají průměr přesně v polovině, takže z dálky zmizí a nezesvětlí ani neztmaví. Otisky a škrábance jsou řídké, průměr mají nízko."""
     g = np.random.default_rng(370); f = np.fft.fftfreq(side) * side; r = np.hypot(*np.meshgrid(f, f)); r[0, 0] = 1
     def rada(low, high, slope):
         s = np.fft.fft2(g.standard_normal((side, side))) * r ** -slope * (r >= low) * np.exp(-(r / high) ** 2); return np.fft.ifft2(s).real

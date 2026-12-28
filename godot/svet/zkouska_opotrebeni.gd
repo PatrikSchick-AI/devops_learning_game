@@ -25,9 +25,12 @@ func _initialize() -> void:
 				var maska: Texture2D = m.get_shader_parameter("maska") if m else null
 				if not maska or maska.resource_path != "res://podklady/opotrebeni_%s.png" % atlas: bez_masky.append("%s (%s)" % [p.nazev, cast])
 			if p.has("t_arm"): continue
-			var lesk := maxf(_cislo(m, "skvrny_lesku"), _cislo(m, "otisky")) if m and m.get_shader_parameter("kresba") else 0.0
+			# Sklo a obrazovka mají vlastní shader, lesk jim mění jen zašlost a otisky.
+			var meni: Array = ["spina", "otisky"] if m and m.shader.resource_path.get_file() in ["sklenice.gdshader", "monitor.gdshader"] else ["skvrny_lesku", "otisky", "skrabance"]
+			var cisla: Array = meni.map(func(co: String) -> float: return _cislo(m, co))
+			var lesk: float = cisla.max() if m and m.get_shader_parameter("kresba") else 0.0
 			if lesk == 0.0 and not duvod: stejne.append("%s (%s)" % [p.nazev, cast])
-			if soupis and not jedna_drsnost.has(klic): print("POVRCH %s | %s | %s" % [p.nazev, cast, duvod if duvod else "skvrny lesku %.2f, otisky %.2f, škrábance %.2f" % [_cislo(m, "skvrny_lesku"), _cislo(m, "otisky"), _cislo(m, "skrabance")]])
+			if soupis and not jedna_drsnost.has(klic): print("POVRCH %s | %s | %s" % [p.nazev, cast, duvod if duvod else ", ".join(range(meni.size()).map(func(k: int) -> String: return "%s %.2f" % [meni[k], cisla[k]]))])
 			jedna_drsnost[klic] = true
 	var mimo: Array = byt.popis.povrchy.keys().filter(func(k: String) -> bool: return not videno.has(k))
 	over("zkouška vidí všechny povrchy bytu, i ty s jednou drsností", mimo.is_empty() and not jedna_drsnost.is_empty(), mimo)
@@ -43,5 +46,5 @@ func _initialize() -> void:
 
 
 func _cislo(m: ShaderMaterial, co: String) -> float:
-	var v: Variant = m.get_shader_parameter(co)
+	var v: Variant = m.get_shader_parameter(co) if m else null
 	return v if v != null else 0.0

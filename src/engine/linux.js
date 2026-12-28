@@ -705,13 +705,14 @@ function systemctl(ctx, args) {
   if (verb === 'status' && names.length) return names.reduce((code, name) => status(ctx, name) || code, 0);
   if ([undefined, 'status', 'list-units', 'list-unit-files'].includes(verb)) return refuse(ctx, 'simulátor: seznam služeb tu není, stav jedné ukáže systemctl status jméno');
   if (UNUSED.includes(verb)) return refuse(ctx, `simulátor: systemctl ${verb} tu není, nic se nezměnilo`);
-  if (verb === 'is-enabled' && names.length) {
+  if (['is-enabled', 'is-active'].includes(verb) && names.length) {
     const codes = names.map((name) => {
+      if (verb === 'is-active') return control(ctx, [verb, name]);
       const kept = keptOf(ctx, name);
       ctx.out(`${kept ?? 'not-found'}\n`);
       return kept ? Number(kept === 'disabled') : 4;
     });
-    return codes.includes(0) ? 0 : Math.max(...codes); // stačí jedna zapnutá
+    return verb === 'is-active' || codes.includes(0) ? Math.min(...codes) : Math.max(...codes); // stačí jedna zapnutá nebo běžící
   }
   const starts = ['start', 'restart'].includes(verb) || (verb === 'enable' && args.includes('--now'));
   const root = ctx.user === 'root';

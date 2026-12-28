@@ -165,11 +165,11 @@ export function relocate(host, from, to, user) {
   carry(host, from, to, true);
 }
 
-/** Repozitáře ve složce jdou s ní. Při přesunu i otevřené logy a složka, ve které hra běží. */
-export function carry(host, from, to, moving) {
+/** Repozitáře ve složce jdou s ní, kromě těch, jejichž `.git` se nezkopíroval (`skipped`). Při přesunu i otevřené logy a složka, ve které hra běží. */
+export function carry(host, from, to, moving, skipped = []) {
   const place = (path) => (path === from || path?.startsWith(`${from}/`) ? to + path.slice(from.length) : null);
   for (const repo of Object.keys(host.git)) {
-    if (!place(repo)) continue;
+    if (!place(repo) || skipped.some((path) => `${repo}/.git/`.startsWith(`${path}/`))) continue;
     host.git[place(repo)] = structuredClone(host.git[repo]);
     if (moving) delete host.git[repo];
   }

@@ -290,7 +290,7 @@ const copyMove = (name) => (ctx, args) => {
     vfs.subtree(ctx.fs, from).forEach((path) => noteLog(ctx.S, ctx.H, path));
     if (name === 'mv') return relocate(ctx.H, from, to, ctx.user);
     const skipped = vfs.copy(ctx.fs, from, to, ctx.user, flags.has('a') || flags.has('p'));
-    if (node.t === 'd') carry(ctx.H, from, to, false);
+    if (node.t === 'd') carry(ctx.H, from, to, false, skipped);
     for (const path of skipped) ctx.err(`cp: cannot ${ctx.fs[path].t === 'd' ? 'access' : 'open'} '${word.replace(/\/+$/, '')}${path.slice(from.length)}'${ctx.fs[path].t === 'd' ? '' : ' for reading'}: Permission denied\n`);
     return skipped.length;
   };

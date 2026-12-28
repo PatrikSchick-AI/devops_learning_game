@@ -230,6 +230,7 @@ test('soubor služby: co systemd bere, co odmítne a co simulátor přizná, že
   assert.match(type(S, 'systemctl status holy'), /holy\.service; static\)/);
   says(S, 'systemctl is-enabled holy; echo $?', 'static\n0\n');
   says(S, 'systemctl is-enabled logrotate.timer; echo $?; systemctl is-enabled undefined; echo $?', 'enabled\n0\nnot-found\n4\n');
+  says(S, 'systemctl is-active logrotate.timer neni; echo $?; systemctl is-active neni logrotate.timer; echo $?; systemctl is-active neni krypta; echo $?', 'active\ninactive\n0\ninactive\nactive\n0\ninactive\ninactive\n3\n');
   says(S, 'systemctl is-active logrotate.timer undefined; systemctl status logrotate.timer', 'active\ninactive\n● logrotate.timer\n     Active: active\n');
   says(S, 'sudo mv /etc/systemd/system/holy.service /tmp/; systemctl is-enabled holy; echo $?; systemctl is-active neni; echo $?', 'not-found\n4\ninactive\n4\n');
   const unit = (rows) => { save(S, '/etc/systemd/system/z.service', `[Service]\nUser=deploy\nWorkingDirectory=/srv/krypta\n${rows}\n`); return type(S, 'sudo systemctl daemon-reload', 'sudo systemctl restart z'); };
@@ -364,6 +365,10 @@ test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor o
     moved.go(`cd /srv; find ${from} -name duchove.ini > ~/kde.txt; cd`);
     assert.equal(goals(moved.S)[1], right, from);
   }
+  for (const end of ['/', '/.', '/..']) {
+    moved.go(`echo /srv/krypta/stare/duchove.ini${end} > ~/kde.txt`);
+    assert.equal(goals(moved.S)[1], false, end);
+  }
   // Dvě kopie, dvě cesty: patří tam jedna a rada řekne, jak ji vybrat.
   const twice = await task('cteni');
   twice.go('cp /srv/krypta/mapy/archiv/2025/duchove.ini /srv/krypta/', 'find /srv -name duchove.ini > ~/kde.txt');
@@ -387,6 +392,11 @@ test('záloha platí v kterékoli podsložce a cesta k souboru tam, kde soubor o
     assert.ok(vps(elsewhere.S).fs['/etc/passwd'].c.includes(`:${home}:`), home);
     assert.equal(goals(elsewhere.S)[0], right, home);
   }
+  elsewhere.go("sudo sed -i 's,/srv/chybi/../petr,/srv/petr,' /etc/passwd", 'sudo chown deploy /srv', 'chmod 700 /srv');
+  assert.equal(goals(elsewhere.S)[0], false);
+  assert.match(elsewhere.S.course.advice, /do své domovské složky nedostane.*`sudo chmod a\+x \/srv`/);
+  elsewhere.go('sudo chmod a+x /srv');
+  assert.equal(goals(elsewhere.S)[0], true);
   const mine = await task('procesy');
   mine.go('mkdir /srv/krypta/stare.lock', 'pkill preklad-map', 'pkill pocitadlo', 'pkill -KILL odesilac', 'rm /srv/krypta/odesilac.lock');
   assert.ok(mine.S.course.finished, mine.S.course.advice);
@@ -554,8 +564,8 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
   // Úklid po Kubovi: co se nezkopíruje, co už v záloze leží a mapa s vlastními právy.
   for (const [line, check, left] of [
     ['echo poklad > stahovani/moje.map; chmod 200 stahovani/moje.map', 'sudo cat stahovani_stary/moje.map', 'poklad\n'],
-    ['mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani_stary/drak.map', 'poklad\n'],
-    ['cp -r stahovani zaloha; mkdir zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map', 'poklad\n'],
+    ['mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map_stary', 'poklad\n'],
+    ['cp -r stahovani zaloha; mkdir zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map_stary', 'poklad\n'],
     ['mkdir mapy; cp stahovani/drak.map mapy/; chmod 600 mapy/drak.map', "stat -c '%a' mapy/drak.map_stary", '600\n'],
   ]) {
     const tidy = await atTask('soubory');
@@ -573,6 +583,30 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
     follow(own.screen);
     says(own.box.S, `cat ${aside}`, 'poklad\n'.repeat(aside.split(' ').length));
   }
+  // Postup přečtený jednou na začátku a dodržený do konce, i když některý příkaz cestou selže.
+  for (const [id, line, text] of [
+    ['cteni', 'echo poklad > chyby.txt; touch kde.txt; chmod 555 ~', 'poklad\n'], ['soubory', 'mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map; chmod 555 zaloha', 'poklad\n'],
+    ['soubory', 'chmod 200 stahovani/config.ini', 'port = 7777\n'], ['soubory', 'mkdir zaloha; chmod 555 zaloha', 'port = 7777\n'], ['soubory', 'mv stahovani stare; echo x > stahovani; echo poklad > zaloha', 'poklad\n'],
+  ]) {
+    const { box: blind, screen } = await atTask(id);
+    screen.type(line);
+    screen.help();
+    for (const { code } of screen.view().step.help) screen.type(code);
+    assert.ok(Object.values(vps(blind.S).fs).some(({ c }) => c === text), `${id}: ${line}`);
+  }
+  // Ochrana platí i pro krok, do kterého hráč se souborem teprve vstoupí, a svět při tom jen čte.
+  for (const [id, line, place] of [['cteni', 'echo poklad > varovani.txt', 'varovani.txt_stary'], ['soubory', 'mkdir pokus; echo poklad > pokus/test.ini; echo poklad2 > pokus/config.ini', 'pokus/test.ini_stary']]) {
+    const before = start(id);
+    type(before.S, line);
+    await createPlayer(screenOf(before)).lesson();
+    says(before.S, `cat ${place}`, 'poklad\n');
+  }
+  const still = await atTask('soubory');
+  still.screen.type('echo poklad > mapy');
+  still.screen.help();
+  const world = course.serialize(still.box.S);
+  assert.match(still.screen.view().step.help[2].code, /^mv ~\/mapy ~\/mapy_stary && mkdir ~\/mapy$/);
+  assert.equal(course.serialize(still.box.S), world);
   const shut = at('cteni', 'presmeruj');
   type(shut.S, 'echo poklad > varovani.txt');
   assert.match(shut.S.course.advice, /něco jiného než řádky z logu.*`mv ~\/varovani\.txt ~\/varovani\.txt_stary`/);

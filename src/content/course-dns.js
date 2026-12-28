@@ -90,7 +90,7 @@ const missingFile = (path) => (S) => ns1(S).fs[path]?.t !== 'f' || !vfs.readable
 
 /** Na co příkaz neměl právo nebo čemu nerozuměl. Tohle hráč potřebuje vědět dřív, než co je v zóně. První shoda platí. */
 const TOOLS = [
-  [/simulátor: (dig překládá.+|v kurzu jsou jen jména.+)/, (match) => `${match[1][0].toUpperCase()}${match[1].slice(1)}. Drž se jmen z kroku.`],
+  [/simulátor: (\S+ je adresa.+|v kurzu jsou jen jména.+)/, (match) => `${match[1][0].toUpperCase()}${match[1].slice(1)}. Drž se jmen z kroku.`],
   [/rndc: error: open:/, 'BIND smí ovládat jen root. Dej před `rndc` slovo `sudo`.'],
   [/rndc: 'reload' failed: not found/, 'Takovou doménu ns1 nemá. Zkontroluj, jestli v ní není překlep.'],
   [/couldn't get address for '(.+?)'/, (match) => `Server \`${match[1]}\` nejde najít. Zkontroluj jméno za zavináčem.`],
@@ -171,7 +171,7 @@ const l1 = {
     {
       id: 'jen-adresa', title: 'Nech si vypsat jen adresu', on: 'notebook',
       why: 'Na rychlou kontrolu nebo do skriptu celý výpis nepotřebuješ. S `+short` zbude jen to podstatné.',
-      command: `dig +short ${PLAY}`, parts: [['+short', 'vypiš jen data z odpovědi; volby digu začínají plusem']],
+      command: `dig +short ${PLAY}`, parts: [['+short', 'vypiš jen data z odpovědi; volby začínající plusem mění, co `dig` ukáže a jak se ptá']],
       check: (S) => saw(S, RESOLVER, PLAY, 'A', IP['vps-01']), shows: [(S, output) => output.trim() === IP['vps-01']], done: 'vypsala se samotná adresa',
       result: 'Jediný řádek. Kdyby jméno neexistovalo, nevypíše se nic a chybu ti `+short` neřekne. Až bude něco divné, vrať se k celému výpisu.',
       link: ['dig(1): +short', bind('manpages', 'cmdoption-dig-arg-short')],
@@ -190,7 +190,7 @@ const l1 = {
       command: 'cat /etc/hosts', parts: [['/etc/hosts', 'seznam adres a jmen, který platí jen na tomhle počítači']],
       check: (S) => read(S, 'notebook', '/etc/hosts', 'localhost'), shows: ['127.0.0.1 localhost'], done: 'víš, co v /etc/hosts je',
       result: 'Na řádku je adresa a za ní jména, která na ni vedou. Zatím tu je jen `localhost` a jméno notebooku.',
-      link: ['hosts(5): tvar souboru', ubuntu('hosts', 5, 'description')],
+      link: ['nsswitch.conf(5): pořadí hledání', ubuntu('nsswitch.conf', 5, 'description')],
     },
     {
       id: 'zaznam', title: 'Pošli jméno jinam, jen u sebe', on: 'notebook',
@@ -231,12 +231,12 @@ const l1 = {
         { text: `V souboru ~/posta.txt je adresa, na kterou vede mail.${KRYPTA}.`, check: (S) => text(S, 'notebook', POST).split(/\s+/).includes(served(S, `mail.${KRYPTA}`)?.data) },
       ],
       help: [['sudo nano /etc/hosts', `Zkušební řádek uprav na jméno ${TEST}. V souboru má být:\n127.0.0.1 localhost\n127.0.1.1 notebook\n${IP['vps-02']} ${TEST}\n`], [`dig +short mail.${KRYPTA} > ~/posta.txt`, 'Samotnou adresu rovnou zapiš do souboru.'], [`getent hosts ${PLAY} ${TEST}`, 'Kontrola: první jméno z DNS, druhé ze souboru.']],
-      result: 'Teď rozlišíš, co ví DNS a co jen tvůj počítač. `/etc/hosts` je dobrý na zkoušku, `dig` ukáže odpověď DNS a `getent` to, co dostanou programy.',
+      result: 'Teď rozlišíš, co ví DNS a co jen tvůj počítač. Co dostanou programy, ukáže `getent`. Co říká samotné DNS, ukáže `dig` se zavináčem. Bez něj se ptá tvého počítače a ten čte i `/etc/hosts`.',
       link: ['nsswitch.conf(5): pořadí hledání', ubuntu('nsswitch.conf', 5, 'description')],
       advice: (S) => (onNotebook(S, TEST) === IP['vps-02'] && hostsRows(S.hosts.notebook, PLAY).length ? `V \`/etc/hosts\` je pořád řádek se jménem \`${PLAY}\` a ten má přednost před DNS.` : null),
     },
   ],
-  summary: ['`dig` se ptá DNS a ukáže celou odpověď, `+short` jen data.', 'Programy se dívají nejdřív do `/etc/hosts`, potom do DNS. Stejně hledá `getent hosts`.', 'Zápis v `/etc/hosts` platí jen na jednom počítači. Po zkoušce ho smaž.'],
+  summary: ['`dig` ukáže celou odpověď, `+short` jen data. Se zavináčem se ptá přímo serveru, který napíšeš.', 'Programy se dívají nejdřív do `/etc/hosts`, potom do DNS. Stejně hledá `getent hosts`.', 'Zápis v `/etc/hosts` platí jen na jednom počítači. Po zkoušce ho smaž.'],
 };
 /** Kam jméno vede na notebooku. Ptá se kopie, aby resolver o dotazu kurzu nevěděl. */
 const onNotebook = (S, name) => addressOf({ S: { ...S, dns: structuredClone(S.dns) }, H: S.hosts.notebook }, name);
@@ -252,7 +252,7 @@ const l2 = {
   setup: `Kolega tvrdí, že v DNS změnil adresu a tobě se pořád ukazuje stará. Než se začnete hádat, zjisti, kdo ti vlastně odpovídá. Doménu \`${KRYPTA}\` máš na vlastním serveru ns1.`,
   world(seed) {
     const S = world(seed, { foreign: { [ARENA]: { ns: `dns.${ARENA}`, ip: ARENA_NS, text: `$TTL 3600\n@ IN SOA dns admin 2027010814 3600 900 604800 300\n@ IN NS dns\ndns IN A ${ARENA_NS}\nwww IN A ${ARENA_WEB}\n` } } });
-    S.dns.cache[RESOLVER][`www.${ARENA} A`] = { until: S.clock + 80000, rows: [{ name: `www.${ARENA}`, ttl: 86400, type: 'A', data: '192.0.2.79' }] };
+    S.dns.cache[RESOLVER][`www.${ARENA} A`] = { until: S.clock + 6900, rows: [{ name: `www.${ARENA}`, ttl: 7200, type: 'A', data: '192.0.2.79' }] };
     return S;
   },
   steps: [
@@ -261,12 +261,12 @@ const l2 = {
       why: 'Adresu serveru, kterému počítač posílá dotazy do DNS, najdeš v `/etc/resolv.conf` za slovem `nameserver`.',
       command: 'cat /etc/resolv.conf', parts: [['/etc/resolv.conf', 'nastavení, koho se programy ptají na jména']],
       check: (S) => read(S, 'notebook', '/etc/resolv.conf', 'nameserver 127.0.0.53'), shows: ['nameserver 127.0.0.53'], done: 'víš, že se notebook ptá na 127.0.0.53',
-      result: '`127.0.0.53` je tvůj vlastní počítač. Na Ubuntu tam poslouchá služba `systemd-resolved`. Sama jména nehledá, jen dotaz předá dál, takže jsi zatím neviděl toho, kdo opravdu odpovídá.',
+      result: '`127.0.0.53` je tvůj vlastní počítač. Na Ubuntu tam poslouchá služba `systemd-resolved`. Podívá se do `/etc/hosts` a do svojí paměti, a co tam nenajde, na to se zeptá dál. Koho, to z tohohle souboru nepoznáš.',
       link: ['systemd-resolved(8): /etc/resolv.conf', ubuntu('systemd-resolved.service', 8, 'etc-resolv-conf')],
     },
     {
       id: 'resolver', title: 'Najdi skutečný resolver', on: 'notebook',
-      why: 'Komu `systemd-resolved` dotazy předává, řekne příkaz `resolvectl`. Obvykle je to server operátora, který ti přidělil router.',
+      why: 'Komu `systemd-resolved` dotazy předává, řekne příkaz `resolvectl`. Adresu mu přidělí síť, ke které se připojíš.',
       command: 'resolvectl dns', parts: [['resolvectl', 'ovládá systemd-resolved'], ['dns', 'vypíše servery pro každé síťové rozhraní']],
       check: (S) => (S.facts['resolvectl:notebook'] ?? '').includes(RESOLVER), shows: [RESOLVER], done: 'znáš adresu resolveru svého operátora',
       result: `\`${RESOLVER}\` je resolver tvého operátora. Dostane jméno, obejde za tebe servery, které o něm něco vědí, a výsledek si na chvíli zapamatuje. Vlastní data o \`${KRYPTA}\` nemá.`,
@@ -294,7 +294,7 @@ const l2 = {
       why: 'Teď stejný dotaz obyčejnou cestou, bez zavináče. Zase se dívej na `flags`.',
       command: `dig ${PLAY}`, parts: [[`dig ${PLAY}`, 'bez zavináče odpovídá resolver']],
       check: (S) => saw(S, RESOLVER, PLAY, 'A', 'flags: qr rd ra', IP['vps-01']), shows: ['flags: qr rd ra;'], done: 'máš i odpověď od resolveru a vidíš rozdíl v příznacích',
-      result: '`aa` zmizelo. Odpověď je z druhé ruky a resolver ji klidně mohl vytáhnout z paměti. `ra` (recursion available) naopak říká, že tenhle server jména hledat umí. Když se obě odpovědi liší, platí ta s `aa`.',
+      result: '`aa` zmizelo. Odpověď je z druhé ruky a resolver ji klidně mohl vytáhnout z paměti. `ra` (recursion available) naopak říká, že tenhle server jména hledat umí. Když se obě odpovědi liší, platí ta s `aa`. Tady se shodují, takže resolver nic starého nedrží: kolega adresu na ns1 nezměnil.',
       link: ['BIND 9: rekurzivní dotaz', bind('chapter1', 'recursive-query')],
       advice: (S) => (told(S, RESOLVER, PLAY) ? 'Příznaky jsou v hlavičce výpisu. Pusť `dig` bez voleb s plusem.' : null),
     },
@@ -304,7 +304,7 @@ const l2 = {
       command: `dig @a.nic.example NS ${KRYPTA}`, parts: [['@a.nic.example', 'server, který spravuje example']],
       check: (S) => saw(S, PARENT, KRYPTA, 'NS', 'ANSWER: 0', `ns1.${KRYPTA}.`), shows: ['ANSWER: 0', 'AUTHORITY SECTION', 'ADDITIONAL SECTION'], done: 'server o patro výš tě poslal za ns1',
       result: `\`ANSWER: 0\` a chybějící \`aa\`: odpověď nemá, ale v \`AUTHORITY SECTION\` tě posílá za \`ns1.${KRYPTA}\`. V \`ADDITIONAL SECTION\` je i jeho adresa, takzvaný glue záznam. Bez ní by ses točil v kruhu, protože ns1 leží uvnitř domény, kterou hledáš. Resolver takhle sejde od kořene DNS až k odpovědi.`,
-      link: ['BIND 9: autorita a delegace', bind('chapter1', 'authority-and-delegation')],
+      link: ['RFC 9499: delegace a glue záznamy', rfc(9499, '7')],
       advice: (S) => wrongServer(S, PARENT, KRYPTA, 'NS'),
     },
     {
@@ -370,7 +370,7 @@ const l3 = {
       command: `dig MX ${KRYPTA}`, parts: [['MX', 'servery, které pro doménu přijímají poštu']],
       check: (S) => saw(S, RESOLVER, KRYPTA, 'MX', `10 mail.${KRYPTA}.`), shows: [`10 mail.${KRYPTA}.`], done: 'víš, který server bere poštu',
       result: 'Číslo 10 je pořadí: když je serverů víc, zkouší se nejdřív ten s nejnižším. Za ním je jméno. Adresa tam být nesmí a přezdívka taky ne.',
-      link: ['RFC 1035: záznam MX', rfc(1035, '3.3.9')],
+      link: ['RFC 5321: jak se hledá server pro poštu', rfc(5321, '5.1')],
     },
     {
       id: 'txt', title: 'Přečti si textový záznam', on: 'notebook',
@@ -378,7 +378,7 @@ const l3 = {
       command: `dig +short TXT ${KRYPTA}`, parts: [['TXT', 'textové záznamy u jména']],
       check: (S) => saw(S, RESOLVER, KRYPTA, 'TXT', 'v=spf1'), shows: ['"v=spf1 mx -all"'], done: 'máš na obrazovce text u domény',
       result: 'Tohle je SPF: seznam toho, kdo smí jménem domény posílat poštu. `mx` jsou servery ze záznamu MX, `-all` znamená, že nikdo jiný.',
-      link: ['RFC 7208: záznam SPF', rfc(7208, '3')],
+      link: ['RFC 7208: co znamená mx a all', rfc(7208, '5')],
     },
     { ...login(), why: 'Všechny tyhle záznamy leží v jediném souboru na autoritativním serveru. Jdi se na něj podívat.', result: 'Jsi na serveru, který za doménu odpovídá. Běží na něm program BIND, jeho služba se jmenuje `named`.' },
     {
@@ -387,7 +387,7 @@ const l3 = {
       command: `cat ${FILE}`, parts: [[FILE, `soubor se zónou ${KRYPTA}, cestu k němu má BIND v named.conf.local`]],
       check: (S) => read(S, 'ns1', FILE, '$TTL', 'SOA', 'CNAME'), shows: ['$TTL 3600', 'SOA', 'minimum'], done: 'máš před sebou celou zónu',
       result: '`$TTL` je platnost pro záznamy, které nemají vlastní. V závorce za `SOA` je pět čísel. První je serial, číslo verze: po každé změně ho zvedni, podle něj záložní servery poznají, že si mají zónu stáhnout znovu. A hlavně tečky: jméno bez tečky na konci se doplní o doménu, takže `play` je `play.krypta.example.`',
-      link: ['RFC 1035: zápis zónového souboru', rfc(1035, '5.1')],
+      link: ['BIND 9: zápis zónového souboru', bind('chapter3', 'zone-file')],
     },
     {
       id: 'hola-domena', title: 'Zkus přezdívku na holé doméně', on: 'ns1',
@@ -513,7 +513,7 @@ const l4 = {
     },
     {
       id: 'vyprseni', title: 'Počkej, až kopie vyprší', on: 'notebook',
-      why: 'Uspíšit to nejde, cizí cache nevymažeš. Nejdéle za jedno celé TTL ale starou odpověď nemá nikdo.',
+      why: 'Některé veřejné resolvery mají na vymazání stránku, všechny ale takhle neobejdeš. Počkej jedno celé TTL, déle si odpověď z cache nikdo brát nemá.',
       command: `sleep 3600\ndig +short ${PLAY}`, parts: [['sleep 3600', 'počká hodinu, tedy celé původní TTL']],
       check: (S) => saw(S, RESOLVER, PLAY, 'A', IP['vps-02']), shows: [(S, output) => output.trim() === IP['vps-02']], done: 'i tvůj resolver dává novou adresu',
       result: 'Kopie vypršela, resolver se zeptal znovu a dostal novou adresu. Na nejhorší případ se čeká celé TTL, které záznam měl před změnou.',
@@ -539,7 +539,7 @@ const l4 = {
       },
     },
   ],
-  summary: ['TTL říká, kolik vteřin smí odpověď zůstat v cache. Resolver ho odpočítává, autorita ukazuje vždycky celé.', 'Změna: uprav zónu, zvedni serial, `named-checkzone`, `rndc reload` a ověř ji přes `dig @ns1`.', 'Starou odpověď může mít někdo ještě celé původní TTL. Cizí cache vymazat nejde.'],
+  summary: ['TTL říká, kolik vteřin smí odpověď zůstat v cache. Resolver ho odpočítává, autorita ukazuje vždycky celé.', 'Změna: uprav zónu, zvedni serial, `named-checkzone`, `rndc reload` a ověř ji přes `dig @ns1`.', 'Starou odpověď může mít někdo ještě celé původní TTL. Všechny cizí cache nevymažeš, takže s tím počítej předem.'],
 };
 
 // ---------------------------------------------------------------- lekce 5
@@ -572,7 +572,7 @@ const l5 = {
       command: `curl http://${NOW}`, parts: [[NOW, 'adresa vps-02']],
       check: (S) => web(S, NOW).includes('vps-02'), shows: ['Tady vps-02.'], done: 'vps-02 odpovídá',
       result: 'Nový server je připravený. Teď jde jen o to, aby na něj všichni přešli ve stejnou chvíli.',
-      link: ['RFC 1912: běžné chyby v DNS', rfc(1912, '2')],
+      link: ['curl(1): adresa v URL', ubuntu('curl', 1, 'url')],
     },
     {
       id: 'kolik', title: 'Zjisti, jak dlouho by to trvalo', on: 'notebook',
@@ -617,8 +617,8 @@ const l5 = {
       why: 'Vrať se na notebook, počkej tu minutu a jdi stejnou cestou jako na začátku.',
       command: `exit\nsleep 60\ncurl http://${PLAY}`, parts: [['sleep 60', 'nové, krátké TTL'], ['curl', 'ověřuje celou cestu: jméno, adresu i server']],
       check: (S) => web(S, PLAY).includes('vps-02'), shows: ['Tady vps-02.'], done: `na ${PLAY} se ozývá vps-02`,
-      result: 'Stejné jméno, jiný server a žádný výpadek. vps-01 vypni, až na něj podle logů opravdu nikdo nechodí. Některé programy si adresu pamatují déle, než smí.',
-      link: ['RFC 1034: k čemu DNS je', rfc(1034, '2.4')],
+      result: 'Stejné jméno, jiný server a žádný výpadek. vps-01 vypni, až na něj podle logů opravdu nikdo nechodí. Když se resolver nedovolá autoritativnímu serveru, smí dál dávat i prošlou odpověď.',
+      link: ['RFC 8767: odpověď po vypršení TTL', rfc(8767, '4')],
       advice: (S) => (here(S) === 'notebook' && resolved(S, PLAY)?.data === OLD ? `Resolver má starou adresu ještě ${minutes(resolved(S, PLAY).ttl)}.` : null),
     },
     {
@@ -667,7 +667,7 @@ const FIXED = { stats: ['CNAME', 'play'], api: ['A', NOW] };
 const LIGA_TASK = LIGA_ZONE(3, NOW, { info: ['CNAME', 'www'], 'info ': ['A', NOW] });
 const l6 = {
   id: 'kdyz-jmeno-nefunguje', title: 'Když jméno nefunguje', about: 'NXDOMAIN, prázdná odpověď, SERVFAIL, chybějící tečka a zapamatované „neexistuje“.',
-  setup: `Hlásí se ti lidi, že jim nefungují fotky, fórum a web ligy. Všechno běží na ns1, kromě \`${KRYPTA}\` má na starosti i doménu \`${LIGA}\`. „Nefunguje“ může v DNS znamenat čtyři různé věci a každá se opravuje jinak.`,
+  setup: `Hlásí se ti lidi, že jim nefungují fotky, fórum a web ligy. Všechno běží na ns1, kromě \`${KRYPTA}\` má na starosti i doménu \`${LIGA}\`. „Nefunguje“ může v DNS znamenat, že jméno není, že nemá správný záznam, že vede jinam, nebo že server neumí odpovědět. Každé se opravuje jinak.`,
   world: (seed) => world(seed, { zones: { [KRYPTA]: zoneText(1, { forum: ['CNAME', PLAY] }), [LIGA]: LIGA_BAD } }),
   steps: [
     {
@@ -684,7 +684,7 @@ const l6 = {
       why: 'Další stížnost: přes IPv6 se nedá hrát. Zeptej se na typ AAAA u jména, které určitě existuje.',
       command: `dig AAAA ${PLAY}`, parts: [['AAAA', 'adresa IPv6']],
       check: (S) => saw(S, RESOLVER, PLAY, 'AAAA', 'status: NOERROR', 'ANSWER: 0'), shows: ['status: NOERROR', 'ANSWER: 0'], done: 'víš, jak vypadá prázdná odpověď',
-      result: '`NOERROR`, ale `ANSWER: 0`. Jméno existuje, jen u sebe nemá záznam tohohle typu. Říká se tomu NODATA, i když tohle slovo ve výpisu nenajdeš. Na `status` tady nestačí koukat, musíš i na počet odpovědí.',
+      result: '`NOERROR`, ale `ANSWER: 0`. Jméno existuje, jen u sebe nemá záznam tohohle typu. Říká se tomu NODATA, i když tohle slovo ve výpisu nenajdeš. Na `status` tady nestačí koukat, musíš i na počet odpovědí. Adresa IPv6 z lekce o záznamech tu není, každá lekce má vlastní zónu.',
       link: ['RFC 2308: jméno bez záznamu', rfc(2308, '2.2')],
       advice: (S) => (/\+short/.test(S.history.at(-1) ?? '') ? 'S `+short` nevidíš nic, ani proč. Pusť `dig` bez něj.' : null),
     },
@@ -722,7 +722,7 @@ const l6 = {
       why: 'Jak dlouho si resolver „neexistuje“ nechá, určuje SOA: vezme se menší z jeho TTL a posledního čísla v závorce. Tady to je 300 vteřin.',
       command: `sleep 300\ndig +short ${FOTO}`, parts: [['sleep 300', 'pět minut, tolik platí záporná odpověď']],
       check: (S) => saw(S, RESOLVER, FOTO, 'A', NOW), shows: [(S, output) => output.trim() === NOW], done: 'resolver už fotky zná',
-      result: 'Záporná odpověď vypršela a nová adresa je vidět. Smazaný a znovu založený záznam se chová stejně.',
+      result: 'Záporná odpověď vypršela a nová adresa je vidět. Fórum si ještě počká: u něj si resolver pamatuje samotnou chybnou přezdívku a ta má TTL hodinu.',
       link: ['RFC 2308: platnost záporné odpovědi', rfc(2308, '3')],
     },
     {
@@ -782,7 +782,7 @@ const l6 = {
       },
     },
   ],
-  summary: ['`NXDOMAIN`: jméno neexistuje. `NOERROR` s `ANSWER: 0`: jméno je, záznam toho typu ne. `SERVFAIL`: zónu nikdo neumí dát.', 'Doména dvakrát za sebou v odpovědi znamená chybějící tečku v zóně.', 'I „neexistuje“ se pamatuje, tak dlouho, jak říká SOA. Na nové jméno se ptej, až když je zveřejněné.'],
+  summary: ['`NXDOMAIN`: jméno neexistuje. `NOERROR` s `ANSWER: 0`: jméno je, záznam toho typu ne. `SERVFAIL`: resolver se odpovědi nedobral, hledej chybu u serveru domény.', 'Doména dvakrát za sebou v odpovědi znamená chybějící tečku v zóně.', 'I „neexistuje“ se pamatuje, tak dlouho, jak říká SOA. Na nové jméno se ptej, až když je zveřejněné.'],
 };
 
 // ---------------------------------------------------------------- téma

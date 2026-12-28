@@ -147,15 +147,14 @@ function reload(S, host, zone) {
 export function rndc(ctx, args) {
   const { S, H: host } = ctx;
   const [order, zone, ...rest] = args;
-  if (!['reload', 'status', 'flush'].includes(order) || rest.length || (zone && order !== 'reload')) {
-    ctx.err('simulátor: rndc umí jen reload, reload DOMÉNA, status a flush, nic se nezměnilo\n');
+  if (!['reload', 'flush'].includes(order) || rest.length || (zone && order !== 'reload')) {
+    ctx.err('simulátor: rndc umí jen reload, reload DOMÉNA a flush, nic se nezměnilo\n');
     return 1;
   }
   const { named } = host;
   const said = ctx.user !== 'root' ? { err: 'rndc: error: open: /etc/bind/rndc.key: permission denied\nrndc: could not load rndc configuration\n' }
     : !named.active ? { err: 'rndc: connect failed: 127.0.0.1#953: connection refused\n' }
-      : order === 'reload' ? reload(S, host, zone)
-        : { out: order === 'flush' ? '' : `version: BIND ${VERSION} (Extended Support Version) <id:>\nnumber of zones: ${Object.keys(named.zones).length}\nserver is up and running\n` };
+      : order === 'reload' ? reload(S, host, zone) : { out: '' };
   if (said.err) ctx.err(said.err);
   else ctx.out(said.out);
   return said.err ? 1 : 0;
@@ -169,7 +168,7 @@ export function checkzone(ctx, args) {
   }
   const [zone, file] = args;
   if (!file) {
-    ctx.err('usage: named-checkzone zonename filename\n');
+    ctx.err('simulátor: named-checkzone chce doménu a za ní soubor\n');
     return 1;
   }
   const name = zone.toLowerCase().replace(/\.$/, '');
@@ -341,17 +340,16 @@ export function hostsRows(host, name) {
   return rows.map(([ip, ...names]) => ({ ip, names })).filter(({ ip, names }) => /^[\d.]+$|:/.test(ip) && names.some((one) => one.toLowerCase() === name));
 }
 const clean = (name) => name.toLowerCase().replace(/\.$/, '');
-/** Adresa jména tak, jak ji dostane každý program: nejdřív /etc/hosts, potom DNS. Vrací { ip, names }, nebo null. */
+/** Adresy jména tak, jak je dostane každý program: nejdřív /etc/hosts, potom DNS. Vrací [{ ip, names }]. */
 function lookup(ctx, text, type) {
   const name = clean(text);
   const rows = hostsRows(ctx.H, name);
-  if (rows.length) return rows.find(({ ip }) => ip.includes(':') === (type === 'AAAA')) ?? null;
+  if (rows.length) return rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA'));
   const server = serverOf(ctx.H);
   const { answer = [] } = nameTrouble(name) ? {} : (server === STUB ? recursive(ctx.S, RESOLVER, name, type) : ask(ctx, server, name, type));
-  const row = answer.find((one) => one.type === type);
-  return row ? { ip: row.data, names: [row.name] } : null;
+  return answer.filter((one) => one.type === type).map((row) => ({ ip: row.data, names: [row.name] }));
 }
-export const addressOf = (ctx, name) => lookup(ctx, name, 'A')?.ip ?? null;
+export const addressOf = (ctx, name) => lookup(ctx, name, 'A')[0]?.ip ?? null;
 /** Server z /etc/resolv.conf, kterého se počítač ptá. */
 const serverOf = (host) => /^\s*nameserver\s+(\S+)/m.exec(vfs.textAt(host.fs, RESOLV) ?? '')?.[1] ?? '127.0.0.1';
 
@@ -360,7 +358,14 @@ function ask(ctx, server, name, type) {
   const { S, H } = ctx;
   const stub = server === STUB;
   const rows = stub ? hostsRows(H, name) : [];
-  if (rows.length && ['A', 'AAAA'].includes(type)) return { status: 'NOERROR', from: 'hosts', flags: 'qr aa rd ra ad', answer: rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA')).map(({ ip }) => record(name, 0, type, ip)), authority: [], extra: [], stub, ms: 0 };
+  const local = { authority: [], extra: [], stub, ms: 0 };
+  if (rows.length && ['A', 'AAAA'].includes(type)) {
+    const main = clean(rows[0].names[0]); // první jméno na řádku je hlavní, ostatní jsou jeho přezdívky
+    const alias = main === name ? [] : [record(name, 0, 'CNAME', `${main}.`)];
+    return { ...local, status: 'NOERROR', from: 'hosts', flags: 'qr aa rd ra ad', answer: [...alias, ...rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA')).map(({ ip }) => record(main, 0, type, ip))] };
+  }
+  // Adresu jména bez tečky systemd-resolved v DNS nehledá.
+  if (stub && !name.includes('.') && ['A', 'AAAA'].includes(type)) return { ...local, ...SERVFAIL, from: 'stub', flags: 'qr aa rd ra' };
   const ip = stub ? RESOLVER : ['127.0.0.1', H.priv].includes(server) ? H.ip : server;
   if (Object.hasOwn(S.dns.cache, ip)) {
     const reply = recursive(S, ip, name, type);
@@ -376,7 +381,7 @@ function ask(ctx, server, name, type) {
 
 const PARTS = ['cmd', 'comments', 'question', 'answer', 'authority', 'additional', 'stats'];
 /** Další volby skutečného digu. Jejich jméno není překlep, jen je simulátor neumí. */
-const REAL = 'aaflag aaonly adflag badcookie besteffort bufsize cdflag class cookie crypto defname dns64prefix dnssec domain edns ednsflags ednsnegotiation expandaaaa expire fail header-only https identify idn keepalive keepopen mapped multiline ndots nsid nssearch onesoa opcode padding qid raflag rdflag recurse norecurse retry rrcomments search showsearch split subnet tcflag tcp timeout time tls topdown trace tries ttlid ttlunits unknownformat vc yaml zflag'.split(' ');
+const REAL = 'aaflag aaonly adflag badcookie besteffort bufsize cdflag class coflag cookie crypto defname dns64prefix dnssec domain edns ednsflags ednsnegotiation expandaaaa expire fail header-only http-plain http-plain-get http-plain-post https https-get https-post identify idnin idnout ignore keepalive keepopen mapped multiline ndots nsid nssearch onesoa opcode padding qid qr raflag rdflag recurse norecurse retry rrcomments search showbadcookie showsearch split subnet tcflag tcp timeout time tls tls-ca tls-certfile tls-hostname tls-keyfile topdown trace tries ttlid ttlunits unknownformat vc yaml zflag'.split(' ');
 const USAGE = 'Usage:  dig [@global-server] [domain] [q-type] [q-class] {q-opt}\n            {global-d-opt} host [@local-server] {local-d-opt}\n            [ host [@local-server] {local-d-opt} [...]]\n\nUse "dig -h" (or "dig -h | more") for complete list of options\n';
 const WHY = { '+trace': '. V simulaci není kořen celého DNS, serveru o patro výš se zeptej sám přes @', '-x': ', překlad adresy na jméno kurz nepotřebuje' };
 
@@ -384,13 +389,16 @@ const WHY = { '+trace': '. V simulaci není kořen celého DNS, serveru o patro 
 function digArgs(args) {
   const show = Object.fromEntries(PARTS.map((part) => [part, true]));
   const asks = [];
-  let [server, kind, short] = [null, null, false];
+  let [server, kind, short, first] = [null, null, false, false]; // `first`: zavináč stojí před jménem
   const refuse = (what) => ({ error: `simulátor: dig neumí ${what}${WHY[what] ?? ''}\n` });
   const typed = (word) => { if (asks.length) asks.at(-1).type = word; else kind = word; };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     const word = arg.toUpperCase();
-    if (arg.startsWith('@')) server = arg.slice(1);
+    if (arg.startsWith('@')) {
+      if (server) return refuse('víc serverů v jednom příkazu');
+      [server, first] = [arg.slice(1), !asks.length];
+    }
     else if (arg.startsWith('+')) {
       const [, no, option] = /^\+(no)?(.*)$/.exec(arg.toLowerCase());
       if (option === 'all') for (const part of PARTS) show[part] = !no;
@@ -410,7 +418,7 @@ function digArgs(args) {
     else if (word !== 'IN') asks.push({ name: arg, type: null });
   }
   if (!asks.length) return { error: 'simulátor: napiš digu i jméno, na které se má zeptat\n' };
-  return { show, short, server, asks: asks.map(({ name, type }) => ({ name, type: type ?? kind ?? 'A' })) };
+  return { show, short, server, first, asks: asks.map(({ name, type }) => ({ name, type: type ?? kind ?? 'A' })) };
 }
 
 /** Zarovná text tabulátory jako dig. Když je předchozí sloupec delší, zbude jediná mezera. */
@@ -488,7 +496,7 @@ function digText(ctx, reply, { name, type, target }, show) {
 
 export function dig(ctx, args) {
   const { S, H } = ctx;
-  const { error, show, short, server, asks } = digArgs(args);
+  const { error, show, short, server, first, asks } = digArgs(args);
   if (error) {
     ctx.err(error);
     return 1;
@@ -503,17 +511,17 @@ export function dig(ctx, args) {
   let head = !short && show.cmd;
   for (const { name: typed, type } of asks) {
     const name = clean(typed);
-    const trouble = nameTrouble(name);
+    const trouble = typed === '.' ? null : nameTrouble(name);
     if (trouble) {
       ctx.err(`dig: '${typed}' is not a legal name (${trouble})\n`);
       return 10;
     }
     if (!within(name, 'example') && !hostsRows(H, name).length) {
-      ctx.err(`simulátor: ${/^[\d.]+$/.test(name) ? 'dig překládá jména na adresy, ne naopak' : `v kurzu jsou jen jména, která končí na .example, na ${typed} se není koho zeptat`}\n`);
+      ctx.err(`simulátor: ${/^[\d.]*\d$/.test(name) ? `${typed} je adresa a dig tu hledá jen jména, opačný směr (dig -x) kurz nepotřebuje` : `v kurzu jsou jen jména, která končí na .example, na ${typed} se není koho zeptat`}\n`);
       return 1;
     }
     const reply = ask(ctx, ip, name, type);
-    const title = head ? `\n; <<>> DiG ${VERSION} <<>> ${args.join(' ')}\n${server ? '; (1 server found)\n' : ''};; global options: +cmd\n` : '';
+    const title = head ? `\n; <<>> DiG ${VERSION} <<>> ${args.join(' ')}\n${first ? '; (1 server found)\n' : ''};; global options: +cmd\n` : '';
     if (reply.fail) {
       ctx.out(`${`;; communications error to ${ip}#53: ${reply.fail}\n`.repeat(3)}${title};; no servers could be reached\n`);
       code = 9;
@@ -538,13 +546,14 @@ export function getent(ctx, args) {
     return 1;
   }
   let code = 0;
+  const local = [{ ip: '::1', names: ['localhost'] }]; // getent hosts se ptá nejdřív na IPv6 a localhost ji má vždycky
   for (const name of names) {
     const byAddress = /^[\d.]+$/.test(name) && database === 'hosts' ? (vfs.textAt(ctx.H.fs, HOSTS) ?? '').split('\n').map((line) => line.replace(/#.*/, '').trim().split(/\s+/)).find(([ip]) => ip === name) : null;
-    const found = byAddress ? { ip: name, names: byAddress.slice(1) } : /^[\d.]+$/.test(name) ? null : (database === 'hosts' && lookup(ctx, name, 'AAAA')) || lookup(ctx, name, 'A');
-    if (!found) code = 2;
+    const longer = database !== 'hosts' ? [] : clean(name) === 'localhost' ? local : lookup(ctx, name, 'AAAA');
+    const found = byAddress ? [{ ip: name, names: byAddress.slice(1) }] : /^[\d.]+$/.test(name) ? [] : longer.length ? longer : lookup(ctx, name, 'A');
+    if (!found.length) code = 2;
     else {
-      const cell = found.ip.padEnd(15);
-      const text = database === 'hosts' ? `${cell} ${found.names.join(' ')}\n` : ['STREAM', 'DGRAM ', 'RAW   '].map((kind, i) => `${cell} ${kind} ${i ? '' : found.names[0]}\n`).join('');
+      const text = found.map(({ ip, names: all }, at) => (database === 'hosts' ? `${ip.padEnd(15)} ${all.join(' ')}\n` : ['STREAM', 'DGRAM ', 'RAW   '].map((kind, i) => `${ip.padEnd(15)} ${kind} ${at || i ? '' : all[0]}\n`).join(''))).join('');
       noteSeen(ctx.S, `getent:${ctx.S.course?.step}:${ctx.host}:${clean(name)}`, text);
       ctx.out(text);
     }

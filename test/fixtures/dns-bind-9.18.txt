@@ -1,10 +1,96 @@
+# jmeno-a-adresa
+$ echo '203.0.113.12 nova.krypta.example test.krypta.example' | sudo tee -a /etc/hosts
+203.0.113.12 nova.krypta.example test.krypta.example
+$ printf '203.0.113.21 dva.krypta.example\n203.0.113.22 dva.krypta.example\n' | sudo tee -a /etc/hosts
+203.0.113.21 dva.krypta.example
+203.0.113.22 dva.krypta.example
+$ dig test.krypta.example
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> test.krypta.example
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 7814
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;test.krypta.example.		IN	A
+
+;; ANSWER SECTION:
+test.krypta.example.	0	IN	CNAME	nova.krypta.example.
+nova.krypta.example.	0	IN	A	203.0.113.12
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Mon Dec 28 11:46:14 UTC 2026
+;; MSG SIZE  rcvd: 83
+
+$ dig +short @198.51.100.53 test.krypta.example
+$ getent hosts test.krypta.example
+203.0.113.12    nova.krypta.example test.krypta.example
+$ getent hosts dva.krypta.example
+203.0.113.21    dva.krypta.example
+203.0.113.22    dva.krypta.example
+$ getent ahosts dva.krypta.example
+203.0.113.21    STREAM dva.krypta.example
+203.0.113.21    DGRAM  
+203.0.113.21    RAW    
+203.0.113.22    STREAM 
+203.0.113.22    DGRAM  
+203.0.113.22    RAW    
+$ getent hosts localhost
+::1             localhost
+$ dig play.krypta.example @ns1.krypta.example
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> play.krypta.example @ns1.krypta.example
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 50269
+;; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+;; WARNING: recursion requested but not available
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: df80651757cbe17d010000006b324c062a44f1d19bfee591 (good)
+;; QUESTION SECTION:
+;play.krypta.example.		IN	A
+
+;; ANSWER SECTION:
+play.krypta.example.	3600	IN	A	203.0.113.11
+
+;; Query time: 0 msec
+;; SERVER: 203.0.113.53#53(ns1.krypta.example) (UDP)
+;; WHEN: Mon Dec 28 11:46:14 UTC 2026
+;; MSG SIZE  rcvd: 92
+
+$ dig example
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> example
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 24317
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;example.			IN	A
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Mon Dec 28 11:46:15 UTC 2026
+;; MSG SIZE  rcvd: 36
+
+$ dig +short NS example
+a.nic.example.
 # kdo-odpovida
 $ dig play.krypta.example
 
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> play.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 63712
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 16380
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -17,7 +103,7 @@ play.krypta.example.	3600	IN	A	203.0.113.11
 
 ;; Query time: 0 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:21 UTC 2026
 ;; MSG SIZE  rcvd: 64
 
 $ dig NS krypta.example
@@ -25,7 +111,7 @@ $ dig NS krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> NS krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 64649
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 15612
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 2
 
 ;; OPT PSEUDOSECTION:
@@ -41,7 +127,7 @@ ns1.krypta.example.	86400	IN	A	203.0.113.53
 
 ;; Query time: 0 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:21 UTC 2026
 ;; MSG SIZE  rcvd: 77
 
 $ dig @ns1.krypta.example play.krypta.example
@@ -50,13 +136,13 @@ $ dig @ns1.krypta.example play.krypta.example
 ; (1 server found)
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 14646
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 18264
 ;; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
 ;; WARNING: recursion requested but not available
 
 ;; OPT PSEUDOSECTION:
 ; EDNS: version: 0, flags:; udp: 1232
-; COOKIE: 677f183d827e5424010000006b324604d7cdd67aa0408e37 (good)
+; COOKIE: 91640ef18a47040c010000006b324c0d78d8fc032bbf7f79 (good)
 ;; QUESTION SECTION:
 ;play.krypta.example.		IN	A
 
@@ -65,7 +151,7 @@ play.krypta.example.	3600	IN	A	203.0.113.11
 
 ;; Query time: 0 msec
 ;; SERVER: 203.0.113.53#53(ns1.krypta.example) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:21 UTC 2026
 ;; MSG SIZE  rcvd: 92
 
 $ dig @a.nic.example NS krypta.example
@@ -74,13 +160,13 @@ $ dig @a.nic.example NS krypta.example
 ; (1 server found)
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 61220
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 26454
 ;; flags: qr rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 2
 ;; WARNING: recursion requested but not available
 
 ;; OPT PSEUDOSECTION:
 ; EDNS: version: 0, flags:; udp: 1232
-; COOKIE: 25fc77e252043022010000006b3246040726dd60a516ff5d (good)
+; COOKIE: 36ede4eba461fb4f010000006b324c0d915b372cb2c1cb32 (good)
 ;; QUESTION SECTION:
 ;krypta.example.			IN	NS
 
@@ -92,7 +178,7 @@ ns1.krypta.example.	86400	IN	A	203.0.113.53
 
 ;; Query time: 0 msec
 ;; SERVER: 192.0.2.2#53(a.nic.example) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:21 UTC 2026
 ;; MSG SIZE  rcvd: 105
 
 $ dig @ns1.krypta.example www.arena.example
@@ -101,19 +187,19 @@ $ dig @ns1.krypta.example www.arena.example
 ; (1 server found)
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 26460
+;; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 34725
 ;; flags: qr rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
 ;; WARNING: recursion requested but not available
 
 ;; OPT PSEUDOSECTION:
 ; EDNS: version: 0, flags:; udp: 1232
-; COOKIE: fad02557eb5d271a010000006b324604caea95e3ed77ddbb (good)
+; COOKIE: f3a1750352e59c56010000006b324c0eea333f9516928653 (good)
 ;; QUESTION SECTION:
 ;www.arena.example.		IN	A
 
 ;; Query time: 0 msec
 ;; SERVER: 203.0.113.53#53(ns1.krypta.example) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:22 UTC 2026
 ;; MSG SIZE  rcvd: 74
 
 $ dig @dns.arena.example www.arena.example
@@ -122,13 +208,13 @@ $ dig @dns.arena.example www.arena.example
 ; (1 server found)
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 15555
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 16745
 ;; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
 ;; WARNING: recursion requested but not available
 
 ;; OPT PSEUDOSECTION:
 ; EDNS: version: 0, flags:; udp: 1232
-; COOKIE: 3bfa409aa49c3019010000006b324604be2349424ec4e599 (good)
+; COOKIE: 7be0e75177fe160c010000006b324c0ead5f34f2e40a374b (good)
 ;; QUESTION SECTION:
 ;www.arena.example.		IN	A
 
@@ -137,7 +223,7 @@ www.arena.example.	3600	IN	A	192.0.2.80
 
 ;; Query time: 0 msec
 ;; SERVER: 192.0.2.77#53(dns.arena.example) (UDP)
-;; WHEN: Mon Dec 28 11:20:36 UTC 2026
+;; WHEN: Mon Dec 28 11:46:22 UTC 2026
 ;; MSG SIZE  rcvd: 90
 
 $ getent hosts play.krypta.example
@@ -148,7 +234,7 @@ $ dig AAAA play.krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> AAAA play.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 35349
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 44687
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -159,9 +245,9 @@ $ dig AAAA play.krypta.example
 ;; ANSWER SECTION:
 play.krypta.example.	3600	IN	AAAA	2001:db8::11
 
-;; Query time: 0 msec
+;; Query time: 2 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:40 UTC 2026
+;; WHEN: Mon Dec 28 11:46:28 UTC 2026
 ;; MSG SIZE  rcvd: 76
 
 $ dig www.krypta.example
@@ -169,7 +255,7 @@ $ dig www.krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> www.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 9308
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 33126
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -181,9 +267,9 @@ $ dig www.krypta.example
 www.krypta.example.	3600	IN	CNAME	play.krypta.example.
 play.krypta.example.	3600	IN	A	203.0.113.11
 
-;; Query time: 0 msec
+;; Query time: 1 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:40 UTC 2026
+;; WHEN: Mon Dec 28 11:46:28 UTC 2026
 ;; MSG SIZE  rcvd: 82
 
 $ dig MX krypta.example
@@ -191,7 +277,7 @@ $ dig MX krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> MX krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 33773
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 29182
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 2
 
 ;; OPT PSEUDOSECTION:
@@ -207,7 +293,7 @@ mail.krypta.example.	3600	IN	A	203.0.113.25
 
 ;; Query time: 0 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:40 UTC 2026
+;; WHEN: Mon Dec 28 11:46:28 UTC 2026
 ;; MSG SIZE  rcvd: 80
 
 $ dig +short TXT krypta.example
@@ -221,7 +307,7 @@ $ dig foto.krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> foto.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 12261
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 59559
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -232,9 +318,9 @@ $ dig foto.krypta.example
 ;; AUTHORITY SECTION:
 krypta.example.		300	IN	SOA	ns1.krypta.example. admin.krypta.example. 2027010801 3600 900 604800 300
 
-;; Query time: 0 msec
+;; Query time: 2 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:43 UTC 2026
+;; WHEN: Mon Dec 28 11:46:35 UTC 2026
 ;; MSG SIZE  rcvd: 94
 
 $ dig AAAA play.krypta.example
@@ -242,7 +328,7 @@ $ dig AAAA play.krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> AAAA play.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 5113
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 56209
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -255,7 +341,7 @@ krypta.example.		300	IN	SOA	ns1.krypta.example. admin.krypta.example. 2027010801
 
 ;; Query time: 0 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:43 UTC 2026
+;; WHEN: Mon Dec 28 11:46:35 UTC 2026
 ;; MSG SIZE  rcvd: 94
 
 $ dig forum.krypta.example
@@ -263,7 +349,7 @@ $ dig forum.krypta.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> forum.krypta.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 27196
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 37634
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 1, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -277,9 +363,9 @@ forum.krypta.example.	3600	IN	CNAME	play.krypta.example.krypta.example.
 ;; AUTHORITY SECTION:
 krypta.example.		300	IN	SOA	ns1.krypta.example. admin.krypta.example. 2027010801 3600 900 604800 300
 
-;; Query time: 0 msec
+;; Query time: 4 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:43 UTC 2026
+;; WHEN: Mon Dec 28 11:46:36 UTC 2026
 ;; MSG SIZE  rcvd: 129
 
 $ dig www.liga.example
@@ -287,7 +373,7 @@ $ dig www.liga.example
 ; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> www.liga.example
 ;; global options: +cmd
 ;; Got answer:
-;; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 12175
+;; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 20822
 ;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
 
 ;; OPT PSEUDOSECTION:
@@ -295,9 +381,9 @@ $ dig www.liga.example
 ;; QUESTION SECTION:
 ;www.liga.example.		IN	A
 
-;; Query time: 0 msec
+;; Query time: 1 msec
 ;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
-;; WHEN: Mon Dec 28 11:20:43 UTC 2026
+;; WHEN: Mon Dec 28 11:46:36 UTC 2026
 ;; MSG SIZE  rcvd: 45
 
 $ dig +noall +answer @ns1.krypta.example play.krypta.example

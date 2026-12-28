@@ -49,7 +49,13 @@ test('dig, getent, rndc a named-checkzone vypíšou nad zónami z lekcí totéž
       compared += 1;
     }
   }
-  assert.equal(compared, 21);
+  assert.equal(compared, 32);
+});
+
+test('co simulátor neumí, to řekne a nevymýšlí si výpis', () => {
+  const { S } = start('kdo-odpovida');
+  for (const line of ['dig .', 'dig +qr play.krypta.example', 'dig +tls-ca play.krypta.example', 'dig @198.51.100.53 @203.0.113.53 play.krypta.example', 'dig 203.0.113.11', "ssh ns1 'sudo rndc status'", "ssh ns1 'named-checkzone krypta.example'"]) assert.match(output(S, line), /^simulátor: /, line);
+  assert.match(output(S, 'dig +shrot play.krypta.example'), /^Invalid option: \+shrot/);
 });
 
 test('chyby v zóně hlásí stejná slova a stejný řádek jako named-checkzone', () => {
@@ -119,7 +125,7 @@ test('rada pojmenuje, co je v zóně špatně, a ukáže na příkaz z kroku', a
     ['uprava', (text) => text.replace('play    IN  A     203.0.113.11', 'play    IN  A     203.0.113.12'), null, null],
     ['nacteni', (text) => text.replace('203.0.113.12', '203.0.113.312'), RELOAD, /near '203\.0\.113\.312'.*Číslo za jménem souboru je řádek/],
     ['nacteni', (text) => text.replace('2027010802', '2027010801'), RELOAD, /serial zůstal stejný/],
-    ['nacteni', (text) => text, 'sudo rndc status', /server ho ještě nenačetl: `sudo rndc reload krypta\.example`/],
+    ['nacteni', (text) => text, 'cat ~/.ssh/authorized_keys', /server ho ještě nenačetl: `sudo rndc reload krypta\.example`/],
     ['nacteni', (text) => text, 'rndc reload krypta.example', /`sudo`/],
     ['nacteni', (text) => text, 'sudo rndc reload krypa.example', /Takovou doménu ns1 nemá/],
     ['nacteni', (text) => text, 'sudo systemctl stop named', /`sudo systemctl start named`/],

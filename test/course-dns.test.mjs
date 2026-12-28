@@ -49,12 +49,12 @@ test('dig, getent, rndc a named-checkzone vypíšou nad zónami z lekcí totéž
       compared += 1;
     }
   }
-  assert.equal(compared, 32);
+  assert.equal(compared, 34);
 });
 
 test('co simulátor neumí, to řekne a nevymýšlí si výpis', () => {
   const { S } = start('kdo-odpovida');
-  for (const line of ['dig .', 'dig +qr play.krypta.example', 'dig +tls-ca play.krypta.example', 'dig @198.51.100.53 @203.0.113.53 play.krypta.example', 'dig 203.0.113.11', "ssh ns1 'sudo rndc status'", "ssh ns1 'named-checkzone krypta.example'"]) assert.match(output(S, line), /^simulátor: /, line);
+  for (const line of ['dig .', 'dig +qr play.krypta.example', 'dig +tls-ca play.krypta.example', 'dig @198.51.100.53 @203.0.113.53 play.krypta.example', 'dig play.krypta.example @ns1.krypta.example mail.krypta.example', 'dig +noednsopt play.krypta.example', 'dig 203.0.113.11', "ssh ns1 'sudo rndc status'", "ssh ns1 'named-checkzone krypta.example'"]) assert.match(output(S, line), /^simulátor: /, line);
   assert.match(output(S, 'dig +shrot play.krypta.example'), /^Invalid option: \+shrot/);
 });
 

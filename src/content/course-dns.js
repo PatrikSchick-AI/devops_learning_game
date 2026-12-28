@@ -572,7 +572,7 @@ const l5 = {
       command: `curl http://${NOW}`, parts: [[NOW, 'adresa vps-02']],
       check: (S) => web(S, NOW).includes('vps-02'), shows: ['Tady vps-02.'], done: 'vps-02 odpovídá',
       result: 'Nový server je připravený. Teď jde jen o to, aby na něj všichni přešli ve stejnou chvíli.',
-      link: ['curl(1): adresa v URL', ubuntu('curl', 1, 'url')],
+      link: ['RFC 3986: místo jména může být adresa', rfc(3986, '3.2.2')],
     },
     {
       id: 'kolik', title: 'Zjisti, jak dlouho by to trvalo', on: 'notebook',

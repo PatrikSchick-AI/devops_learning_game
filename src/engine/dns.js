@@ -364,8 +364,9 @@ function ask(ctx, server, name, type) {
   const local = { authority: [], extra: [], stub, ms: 0 };
   if (rows.length && ['A', 'AAAA'].includes(type)) {
     const main = clean(rows[0].names[0]); // první jméno na řádku je hlavní, ostatní jsou jeho přezdívky
-    const alias = main === name ? [] : [record(name, 0, 'CNAME', `${main}.`)];
-    return { ...local, status: 'NOERROR', from: 'hosts', flags: 'qr aa rd ra ad', answer: [...alias, ...rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA')).map(({ ip }) => record(main, 0, type, ip))] };
+    const found = rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA')).map(({ ip }) => record(main, 0, type, ip));
+    const alias = main === name || !found.length ? [] : [record(name, 0, 'CNAME', `${main}.`)];
+    return { ...local, status: 'NOERROR', from: 'hosts', flags: 'qr aa rd ra ad', answer: [...alias, ...found] };
   }
   // Adresu jména bez tečky systemd-resolved v DNS nehledá.
   if (stub && !name.includes('.') && ['A', 'AAAA'].includes(type)) return { ...local, ...SERVFAIL, from: 'stub', flags: 'qr aa rd ra' };
@@ -384,23 +385,22 @@ function ask(ctx, server, name, type) {
 
 const PARTS = ['cmd', 'comments', 'question', 'answer', 'authority', 'additional', 'stats'];
 /** Další volby skutečného digu. Jejich jméno není překlep, jen je simulátor neumí. */
-const REAL = 'aaflag aaonly adflag badcookie besteffort bufsize cdflag class coflag cookie crypto defname dns64prefix dnssec domain edns ednsflags ednsnegotiation expandaaaa expire fail header-only http-plain http-plain-get http-plain-post https https-get https-post identify idnin idnout ignore keepalive keepopen mapped multiline ndots nsid nssearch onesoa opcode padding qid qr raflag rdflag recurse norecurse retry rrcomments search showbadcookie showsearch split subnet tcflag tcp timeout time tls tls-ca tls-certfile tls-hostname tls-keyfile topdown trace tries ttlid ttlunits unknownformat vc yaml zflag'.split(' ');
+const REAL = 'aaflag aaonly adflag badcookie besteffort bufsize cdflag class coflag cookie crypto defname dns64prefix dnssec domain edns ednsflags ednsnegotiation ednsopt expandaaaa expire fail header-only http-plain http-plain-get http-plain-post https https-get https-post identify idnin idnout ignore keepalive keepopen mapped multiline ndots nsid nssearch onesoa opcode padding qid qr raflag rdflag recurse norecurse retry rrcomments search showbadcookie showsearch split subnet tcflag tcp timeout time tls tls-ca tls-certfile tls-hostname tls-keyfile topdown trace tries ttlid ttlunits unknownformat vc yaml zflag'.split(' ');
 const USAGE = 'Usage:  dig [@global-server] [domain] [q-type] [q-class] {q-opt}\n            {global-d-opt} host [@local-server] {local-d-opt}\n            [ host [@local-server] {local-d-opt} [...]]\n\nUse "dig -h" (or "dig -h | more") for complete list of options\n';
 const WHY = { '+trace': '. V simulaci není kořen celého DNS, serveru o patro výš se zeptej sám přes @', '-x': ', překlad adresy na jméno kurz nepotřebuje' };
 
 /** Rozebere parametry na dotazy, server a to, co se má ukázat. */
 function digArgs(args) {
   const show = Object.fromEntries(PARTS.map((part) => [part, true]));
-  const asks = [];
-  let [server, kind, short, first] = [null, null, false, false]; // `first`: zavináč stojí před jménem
+  const names = [];
+  let [server, type, short, first] = [null, 'A', false, false]; // `first`: zavináč stojí před jménem
   const refuse = (what) => ({ error: `simulátor: dig neumí ${what}${WHY[what] ?? ''}\n` });
-  const typed = (word) => { if (asks.length) asks.at(-1).type = word; else kind = word; };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     const word = arg.toUpperCase();
     if (arg.startsWith('@')) {
-      if (server) return refuse('víc serverů v jednom příkazu');
-      [server, first] = [arg.slice(1), !asks.length];
+      if (server) return { error: 'simulátor: dig se tu ptá jen jednoho serveru, napiš každý dotaz zvlášť\n' };
+      [server, first] = [arg.slice(1), !names.length];
     }
     else if (arg.startsWith('+')) {
       const [, no, option] = /^\+(no)?(.*)$/.exec(arg.toLowerCase());
@@ -412,16 +412,17 @@ function digArgs(args) {
     } else if (arg === '-t' || arg === '-q') {
       const value = args[(i += 1)];
       if (!value) return { error: `Invalid option: ${arg}\n${USAGE}` };
-      if (arg === '-q') asks.push({ name: value, type: null });
-      else if ([...TYPES, ...OTHER_TYPES].includes(value.toUpperCase())) typed(value.toUpperCase());
+      if (arg === '-q') names.push(value);
+      else if ([...TYPES, ...OTHER_TYPES].includes(value.toUpperCase())) type = value.toUpperCase();
       else return refuse(`typ ${value}`);
     } else if (arg.startsWith('-')) return refuse(arg.slice(0, 2));
-    else if ([...TYPES, ...OTHER_TYPES].includes(word)) typed(word);
+    else if ([...TYPES, ...OTHER_TYPES].includes(word)) type = word;
     else if (['ANY', 'AXFR', 'CH', 'HS'].includes(word) || /^(TYPE|CLASS)\d+$|^IXFR=/.test(word)) return refuse(arg);
-    else if (word !== 'IN') asks.push({ name: arg, type: null });
+    else if (word !== 'IN') names.push(arg);
   }
-  if (!asks.length) return { error: 'simulátor: napiš digu i jméno, na které se má zeptat\n' };
-  return { show, short, server, first, asks: asks.map(({ name, type }) => ({ name, type: type ?? kind ?? 'A' })) };
+  // Skutečný dig u víc jmen bere server i volby pro každé zvlášť. Lekce to nepotřebují.
+  if (names.length !== 1) return { error: `simulátor: ${names.length ? 'dig se tu ptá jen na jedno jméno, napiš každý dotaz zvlášť' : 'napiš digu i jméno, na které se má zeptat'}\n` };
+  return { show, short, server, first, typed: names[0], type };
 }
 
 /** Zarovná text tabulátory jako dig. Když je předchozí sloupec delší, zbude jediná mezera. */
@@ -499,7 +500,7 @@ function digText(ctx, reply, { name, type, target }, show) {
 
 export function dig(ctx, args) {
   const { S, H } = ctx;
-  const { error, show, short, server, first, asks } = digArgs(args);
+  const { error, show, short, server, first, typed, type } = digArgs(args);
   if (error) {
     ctx.err(error);
     return 1;
@@ -510,32 +511,26 @@ export function dig(ctx, args) {
     ctx.err(`dig: couldn't get address for '${word}': not found\n`);
     return 1;
   }
-  let code = 0;
-  let head = !short && show.cmd;
-  for (const { name: typed, type } of asks) {
-    const name = clean(typed);
-    const trouble = typed === '.' ? null : nameTrouble(name);
-    if (trouble) {
-      ctx.err(`dig: '${typed}' is not a legal name (${trouble})\n`);
-      return 10;
-    }
-    if (!within(name, 'example') && !hostsRows(H, name).length) {
-      ctx.err(`simulátor: ${/^[\d.]*\d$/.test(name) ? `${typed} je adresa a dig tu hledá jen jména, opačný směr (dig -x) kurz nepotřebuje` : `v kurzu jsou jen jména, která končí na .example, na ${typed} se není koho zeptat`}\n`);
-      return 1;
-    }
-    const reply = ask(ctx, ip, name, type);
-    const title = head ? `\n; <<>> DiG ${VERSION} <<>> ${args.join(' ')}\n${first ? '; (1 server found)\n' : ''};; global options: +cmd\n` : '';
-    if (reply.fail) {
-      ctx.out(`${`;; communications error to ${ip}#53: ${reply.fail}\n`.repeat(3)}${title};; no servers could be reached\n`);
-      code = 9;
-    } else {
-      const { text, noted } = short ? { text: reply.answer.map(({ data }) => `${data}\n`).join('') } : digText(ctx, reply, { name, type, target: { ip, word } }, show);
-      noteSeen(S, seenKey(S, reply.from, name, type), noted ?? text);
-      ctx.out(title + text);
-    }
-    head = false;
+  const name = clean(typed);
+  const trouble = typed === '.' ? null : nameTrouble(name);
+  if (trouble) {
+    ctx.err(`dig: '${typed}' is not a legal name (${trouble})\n`);
+    return 10;
   }
-  return code;
+  if (!within(name, 'example') && !hostsRows(H, name).length) {
+    ctx.err(`simulátor: ${/^[\d.]*\d$/.test(name) ? `${typed} je adresa a dig tu hledá jen jména, opačný směr (dig -x) kurz nepotřebuje` : `v kurzu jsou jen jména, která končí na .example, na ${typed} se není koho zeptat`}\n`);
+    return 1;
+  }
+  const reply = ask(ctx, ip, name, type);
+  const title = !short && show.cmd ? `\n; <<>> DiG ${VERSION} <<>> ${args.join(' ')}\n${first ? '; (1 server found)\n' : ''};; global options: +cmd\n` : '';
+  if (reply.fail) {
+    ctx.out(`${`;; communications error to ${ip}#53: ${reply.fail}\n`.repeat(3)}${title};; no servers could be reached\n`);
+    return 9;
+  }
+  const { text, noted } = short ? { text: reply.answer.map(({ data }) => `${data}\n`).join('') } : digText(ctx, reply, { name, type, target: { ip, word } }, show);
+  noteSeen(S, seenKey(S, reply.from, name, type), noted ?? text);
+  ctx.out(title + text);
+  return 0;
 }
 /** Pod čím si kurz pamatuje, co hráč viděl: krok lekce, kdo odpověděl, jméno a typ. */
 export const seenKey = (S, from, name, type) => `dig:${S.course?.step}:${from}:${name}:${type}`;

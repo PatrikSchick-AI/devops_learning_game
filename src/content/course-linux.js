@@ -1033,7 +1033,7 @@ const checked = (lesson) => ({ ...lesson, steps: lesson.steps.map((step) => (ste
 const advice = (S, { state, command }) => (state?.(S) && !S.mode && S.shell.at(-1).last === 0 ? `Tohle máš. Ještě si ověř, jak to dopadlo: \`${command.split('\n').at(-1)}\`.` : null);
 const LATER = 'v lekcích není potřeba';
 export const LINUX_COURSE = {
-  id: 'linux', name: 'Linux', title: 'Linux od prvního příkazu po vlastní službu', skill: 'linux', errors: ERRORS,
+  id: 'linux', name: 'Linux', title: 'Linux na serveru', skill: 'linux', errors: ERRORS,
   about: 'Vyznat se na serveru: najít a upravit soubor, rozumět právům, ukončit proces a rozjet službu.',
   overview: 'Server je simulovaný a jen tvůj. Ve hře na něm nic nerozbiješ, každá lekce začíná s čistým.', pretend: 'Server je jen jako, na skutečné soubory hra nesahá.',
   lessons: [l1, l2, l3, l4, l5, l6, l7].map(checked), advice, services, whole, commands, program,

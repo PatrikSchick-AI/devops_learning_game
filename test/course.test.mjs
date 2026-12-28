@@ -1285,8 +1285,9 @@ test('rada k souborům na notebooku má přesné příkazy ve správném pořad�
     // Kde už něco leží, tam se nevrací nic.
     [...ssh, ['mkdir pryc', 'mv .ssh/id_ed25519 .ssh/id_ed25519.pub pryc', 'echo MOJE > .ssh/id_ed25519.pub'], [back('~/pryc/id_ed25519')]],
     // Config se pozná podle obsahu, ne podle jména.
-    [...ssh, ['echo "Host moje" > config', 'mv .ssh/config nastaveni', 'echo MOJE > .ssh/config'], ['mv ~/.ssh/config ~/.ssh/config_stary', 'mv ~/nastaveni ~/.ssh/config']],
-    ['zmeneny-klic', 'stary', 'ssh-keygen -l -F 203.0.113.11', ['mv .ssh/known_hosts .'], ['mv ~/known_hosts ~/.ssh/known_hosts']],
+    [...ssh, ['echo "Host moje" > config', 'mv .ssh/config nastaveni', 'echo MOJE > .ssh/config'], ['mv ~/.ssh/config ~/.ssh/config_stary', 'cp ~/nastaveni ~/.ssh/config']],
+    [...ssh, ["printf 'Host vps-01\\n  HostName 203.0.113.11\\n' > aaa", "echo 'HostName 203.0.113.11' > .ssh/aaa", 'mkdir zaloha', 'mv .ssh/config zaloha/config', 'chmod 000 zaloha'], ['chmod 700 ~/zaloha', 'cp ~/zaloha/config ~/.ssh/config']],
+    ['zmeneny-klic', 'stary', 'ssh-keygen -l -F 203.0.113.11', ['mv .ssh/known_hosts .'], ['cp ~/known_hosts ~/.ssh/known_hosts']],
     // Jména, která se musí napsat v uvozovkách.
     [...ssh, ['mkdir "moje klice"', 'mv .ssh/id_ed25519 "moje klice"'], [back("~/'moje klice/id_ed25519'")]],
     [...ssh, [`mkdir "it's x"`, `mv .ssh/id_ed25519 "it's x"`], [back('~/"it\'s x/id_ed25519"')]],
@@ -1345,6 +1346,7 @@ test('rada k souborům na notebooku má přesné příkazy ve správném pořad�
   const named = type(await atStep('zabezpeceni', 'zapis'), `sudo touch ${drop}README`);
   assert.equal(named.course.advice, null);
   assert.equal(type(named, `echo 'PasswordAuthentication no' | sudo tee ${drop}.10-moje.conf.swp`).course.advice, null);
+  assert.equal(type(named, `sudo cp ${drop}50-cloud-init.conf ${drop}zaloha`).course.advice, null, 'co hesla povoluje, to se do platnosti neuvádí');
   assert.deepEqual(orders(type(named, `echo 'PasswordAuthentication no' | sudo tee "${drop}10 moje.conf.txt"`)), [`sudo mv '${drop}10 moje.conf.txt' '${drop}10 moje.conf'`]);
   // Otevřený tunel ani editor se příkazem z rady neovládá, nejdřív se musí zavřít.
   const tunnel = await atStep('kopie-a-tunely', 'tunel');
@@ -1352,6 +1354,11 @@ test('rada k souborům na notebooku má přesné příkazy ve správném pořad�
   if (tunnel.mode.type === 'ask') type(tunnel, 'modra-ponozka');
   assert.equal(tunnel.mode.type, 'hold');
   assert.match(tunnel.course.advice, /^Spojení ukonči přes Ctrl\+C\. .*`chmod 600 ~\/\.ssh\/known_hosts`/);
+  const editor = type(await atStep('klic-na-server', 'nahraj'), 'rm .ssh/known_hosts', 'chmod 500 .ssh', 'ssh deploy@203.0.113.11', 'yes', 'vlak-mlha-42', 'nano poznamka');
+  assert.equal(editor.mode.type, 'editor');
+  assert.match(editor.course.advice, /^Editor zavři přes Ctrl\+X\. .*`chmod 700 ~\/\.ssh`/);
+  const loose = type(await atStep('klic-na-server', 'klicem'), 'chmod 644 .ssh/id_ed25519', 'ssh deploy@203.0.113.11');
+  assert.match(loose.course.advice, /^Dotaz zruš přes Ctrl\+C\. .*`chmod 600 ~\/\.ssh\/id_ed25519`/);
   // Cizí klíč, který tu ležel už před úkolem, kurz za nový nevydává.
   const older = await atStep('vlastni-klice', 'odvod');
   type(older, 'ssh-keygen -t ed25519 -N x -f stary');
@@ -1391,6 +1398,35 @@ test('rada pomůže i tomu, kdo ji plní doslova a po jednom příkazu', async (
   if (task.mode) course.interrupt(task);
   assert.equal(now(task), 'sam');
   assert.deepEqual(orders(type(task, 'ls')), ['mv ~/id_ed25519 ~/.ssh/id_ed25519']);
+});
+
+test('ztracený klíč kurz nezamění za jiný, který si hráč vyrobil', async () => {
+  const third = 'ssh-keygen -q -t ed25519 -N x -f ~/.ssh/id_vps02';
+  // V úkolu je nový klíč ten třetí, ne ztracený id_github.
+  for (const [mess, expected] of [
+    [['mv .ssh/id_github .ssh/github', 'mv .ssh/id_github.pub .ssh/github.pub'], ['mv ~/.ssh/github ~/.ssh/id_github']],
+    [['rm .ssh/id_github .ssh/id_github.pub'], null],
+  ]) {
+    const S = type(await atStep('vic-klicu', 'sam'), third, ...mess, 'ssh -T git@github.com');
+    if (S.mode) course.interrupt(S);
+    if (expected) assert.deepEqual(orders(S), expected);
+    else assert.match(S.course.advice, /už není .*„Začít úkol znovu“/);
+    assert.doesNotMatch(S.course.advice, /id_vps02/);
+  }
+  // Původní klíč se pozná podle toho, jaký byl na začátku úkolu.
+  const first = type(await atStep('vlastni-klice', 'sam'), 'ssh-keygen -q -t ed25519 -N x -f .ssh/id_github', 'mv .ssh/id_ed25519 .ssh/muj', 'mv .ssh/id_ed25519.pub .ssh/muj.pub', 'ssh-keygen -lf /home/dev/.ssh/id_ed25519');
+  assert.deepEqual(orders(first), ['mv ~/.ssh/muj ~/.ssh/id_ed25519']);
+  // V krocích po přidání na GitHub rozhoduje, který klíč GitHub zná.
+  for (const step of ['volba-i', 'dukaz', 'spravny']) {
+    const home = step === 'spravny' ? ['exit'] : []; // krok začíná na serveru
+    const command = commandOf('vic-klicu', step).split('\n').at(-1);
+    const lost = type(await atStep('vic-klicu', step), ...home, third, 'rm .ssh/id_github .ssh/id_github.pub', command);
+    if (lost.mode) course.interrupt(lost);
+    assert.match(lost.course.advice, /už není .*„Od začátku“/, step);
+    const moved = type(await atStep('vic-klicu', step), ...home, third, 'mv .ssh/id_github muj', 'rm .ssh/id_github.pub', command);
+    if (moved.mode) course.interrupt(moved);
+    assert.deepEqual(orders(moved), ['mv ~/muj ~/.ssh/id_github'], step);
+  }
 });
 
 test('vyzkoušení rady hru nezmění a pozná příkaz, který by něco zničil nebo neprošel', async () => {

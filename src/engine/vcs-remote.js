@@ -4,14 +4,15 @@ import { connect } from './openssh.js';
 import * as vfs from './fs.js';
 import { findRepo, parseArgs } from './git.js';
 import { bases, carryObjects, changed, compare, contains, filesAt, namesOf, reach, short, textOf, tip } from './vcs.js';
-import { LOCAL, cannot, checkout, create, fail, follow, merge, plural, setting, survey, upstreamOf, writeConfig } from './vcs-work.js';
+import { GitError, LOCAL, cannot, checkout, create, fail, follow, merge, plural, setting, survey, upstreamOf, writeConfig } from './vcs-work.js';
 import { noteSeen } from './world.js';
 
 const LOST = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
 /** Repozitář na serveru, na který míří adresa `git@server:projekt/jméno.git`. Přihlášení je skutečné, klíčem z ~/.ssh. */
 function reachUrl(ctx, url) {
+  if (/^\w+:\/\//.test(url)) fail('simulátor: umí jen adresu pro SSH ve tvaru git@server:projekt/jméno.git. Nic se nezměnilo\n');
   const [, user, name, path] = /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url) ?? [];
-  if (!name) fail(/^\w+:\/\//.test(url) ? 'simulátor: umí jen adresu pro SSH ve tvaru git@server:projekt/jméno.git. Nic se nezměnilo\n' : `fatal: '${url}' does not appear to be a git repository\n${LOST}`);
+  if (!name) fail(`fatal: '${url}' does not appear to be a git repository\n${LOST}`);
   const link = connect(ctx, { target: `${user ?? ctx.user}@${name}`, options: {}, identities: [] });
   if (!link) fail(LOST);
   const server = link.host.git[`/${path.replace(/^\//, '').replace(/(\.git)?\/*$/, '.git')}`];
@@ -175,7 +176,14 @@ const PULL = { create: { known: [], valued: ['-t', '--title', '-b', '--body', '-
 const indent = (text) => text.split('\n').map((line) => (line ? `  ${line}` : '')).join('\n');
 
 /** Pull requesty na serveru z terminálu. Repozitář si gh najde podle adresy origin. */
-export function gh(ctx, [area, verb, ...rest]) {
+export function gh(ctx, args) {
+  try { return pullRequest(ctx, args); } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    ctx.err(`failed to run git: ${error.message}\n`);
+    return 1;
+  }
+}
+function pullRequest(ctx, [area, verb, ...rest]) {
   const refuse = (text) => { ctx.err(`${text}\n`); return 1; };
   if (area !== 'pr' || !Object.hasOwn(PULL, verb ?? '')) return refuse('simulátor: gh v tomhle tématu umí jen gh pr create a gh pr view, nic se nezměnilo');
   const { bad, empty, flags, values, words } = parseArgs(verb, rest, PULL);

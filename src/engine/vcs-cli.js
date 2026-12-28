@@ -465,7 +465,7 @@ const VERBS = {
       }
     } else if (kinds[0] === '--hard') {
       clean(at, target);
-      ctx.out(`HEAD is now at ${short(id)} ${subject(repo.objects[id].msg)}\n`);
+      if (id) ctx.out(`HEAD is now at ${short(id)} ${subject(repo.objects[id].msg)}\n`);
     } else if (kinds[0] === '--soft') {
       if (repo.doing?.kind === 'merge' || namesOf(repo.unmerged).length) fail('fatal: Cannot do a soft reset in the middle of a merge.\n');
     } else Object.assign(repo, { index: structuredClone(target), unmerged: {}, doing: null });
@@ -670,6 +670,8 @@ function init(ctx, { values, words, flags }) {
   return 0;
 }
 
+/** Nastavení, na kterých v simulátoru záleží nebo mění jen vzhled a editor. Jiné by potichu nic nedělalo. */
+const HEEDED = /^(user\.(name|email)|init\.defaultbranch|pull\.(rebase|ff)|core\.(editor|pager)|(color|remote|branch)\..+)$/;
 function config(ctx, { flags, words }) {
   const path = findRepo(ctx.H, ctx.cwd);
   const [everywhere, here] = [flags.has('--global'), flags.has('--local')];
@@ -688,6 +690,7 @@ function config(ctx, { flags, words }) {
     return found ? 0 : 1;
   }
   if (!everywhere && !path) fail('fatal: not in a git directory\n');
+  if (!HEEDED.test(plain)) cannot(`nastavení ${key}`);
   return writeConfig(ctx, everywhere ? GLOBAL(ctx) : LOCAL(path), key, flags.has('--unset') ? null : value) ? 0 : 5;
 }
 
@@ -718,7 +721,7 @@ const OPTIONS = {
 };
 const INSTEAD = {
   checkout: 'checkout dělá dvě různé věci. Kurz učí novější příkazy: na jinou větev vede git switch, soubor vrací git restore',
-  stash: 'stash kurz nepotřebuje. Rozdělanou práci ulož commitem do vlastní větve', rebase: 'rebase kurz neučí, větve spojuje git merge', 'cherry-pick': 'cherry-pick kurz nepotřebuje',
+  stash: 'stash kurz neučí a žádný krok ani úkol ho nepotřebuje', rebase: 'rebase kurz neučí, větve spojuje git merge', 'cherry-pick': 'cherry-pick kurz nepotřebuje',
   tag: 'značky kurz nepotřebuje', blame: 'blame kurz nepotřebuje, kdo co změnil, ukáže git log a git show', mv: 'soubor přesuň obyčejným mv a pak dej git add na staré i nové jméno',
   clean: 'clean maže soubory, které nikde jinde nejsou. Kurz ho nepotřebuje', bisect: 'bisect kurz nepotřebuje', worktree: 'worktree kurz nepotřebuje', submodule: 'submoduly kurz neučí', grep: 'text v souborech najde obyčejný grep', gc: 'úklid kurz nepotřebuje', 'cat-file': 'obsah commitu ukáže git show', 'ls-files': 'co Git sleduje, ukáže git status a git show --stat', describe: 'značky kurz nepotřebuje', shortlog: 'historii ukáže git log', 'check-ignore': 'co Git ignoruje, poznáš podle toho, že to git status nevypíše',
 };

@@ -66,15 +66,19 @@ export function identity(ctx, path) {
 
 // ---------------------------------------------------------------- pracovní složka
 
-/** Pravidla ze všech .gitignore, přepsaná tak, jako by byla v kořeni repozitáře. */
+/** Místní pravidla, která se nikam neposílají. Mají přednost až po .gitignore. */
+const EXCLUDE = (path) => `${path}/.git/info/exclude`;
+const rulesIn = (text) => text.split('\n').map((rule) => rule.trimEnd()).filter((rule) => rule && !rule.startsWith('#'));
+/** Pravidla z .git/info/exclude a ze všech .gitignore, přepsaná tak, jako by byla v kořeni repozitáře. */
 function ignoreRules(fs, path) {
-  return vfs.subtree(fs, path).filter((key) => vfs.base(key) === '.gitignore' && fs[key].t === 'f').sort((a, b) => a.length - b.length).flatMap((key) => {
+  const shared = vfs.subtree(fs, path).filter((key) => vfs.base(key) === '.gitignore' && fs[key].t === 'f').sort((a, b) => a.length - b.length).flatMap((key) => {
     const folder = vfs.parent(key).slice(path.length + 1);
-    return fs[key].c.split('\n').map((rule) => rule.trimEnd()).filter((rule) => rule && !rule.startsWith('#')).map((rule) => {
+    return rulesIn(fs[key].c).map((rule) => {
       const [, not, text] = /^(!?)(.*)$/.exec(rule);
       return !folder ? rule : `${not}/${folder}/${text.replace(/\/$/, '').includes('/') ? '' : '**/'}${text.replace(/^\//, '')}`;
     });
   });
+  return [...rulesIn(vfs.textAt(fs, EXCLUDE(path)) ?? ''), ...shared];
 }
 
 /** Co leží ve složce a jak se to liší od připravených změn a od posledního commitu. */
@@ -284,6 +288,8 @@ export function pause(ctx, repo, { files, unmerged }, doing, said) {
 export function lay(host, path, user, head = 'main') {
   host.fs[`${path}/.git`] = vfs.dir(user);
   host.fs[LOCAL(path)] = vfs.file('[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n', user);
+  host.fs[vfs.parent(EXCLUDE(path))] = vfs.dir(user);
+  host.fs[EXCLUDE(path)] = vfs.file("# git ls-files --others --exclude-from=.git/info/exclude\n# Lines that start with '#' are comments.\n", user);
   host.git[path] = newRepo(head);
   return host.git[path];
 }

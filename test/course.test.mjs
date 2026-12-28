@@ -1227,6 +1227,43 @@ test('co si hráč v ~/.ssh rozbije, na to dostane příkaz, který pomůže', a
   }
 });
 
+test('rada nic nepřepíše, nesmaže ani neodnese, co k ní nepatří', async () => {
+  // Lekce, krok a co hráč zpřehází. Pak plní rady doslova, dokud krok neprojde.
+  const plays = [
+    ['vic-klicu', 'zkratka', 'echo MOJE > config', 'mv .ssh/id_ed25519 .'],
+    ['vic-klicu', 'zkratka', 'mv .ssh/id_ed25519 .', 'echo MOJE > .ssh/id_ed25519', 'echo MOJE2 > .ssh/id_ed25519_stary'],
+    ['vic-klicu', 'zkratka', 'mv .ssh/* .', 'rm -rf .ssh', 'echo MOJE > dopis'],
+    ['vic-klicu', 'zkratka', 'mkdir pryc', 'echo MOJE > pryc/dopis', 'mv .ssh/* pryc', 'rm -rf .ssh'],
+    ['vic-klicu', 'zkratka', 'mv .ssh "moje klice"', 'echo MOJE > "moje klice/dopis"'],
+    ['agent', 'pridej', 'mkdir pryc', 'mv .ssh/id_ed25519 pryc', 'mkdir .ssh/id_ed25519', 'echo MOJE > .ssh/id_ed25519/data', 'mkdir .ssh/id_ed25519_stary'],
+    ['klic-na-server', 'nahraj', 'echo MOJE > .ssh/id_ed25519.pub', 'echo MOJE2 > .ssh/id_ed25519.pub_stary'],
+    ['klic-na-server', 'nahraj', 'echo MOJE > .ssh/id_ed25519.pub', 'chmod 400 .ssh/id_ed25519.pub', 'chmod 500 .ssh'],
+    ['vic-klicu', 'druhy', 'mkdir .ssh/id_github.pub', 'echo MOJE > .ssh/id_github.pub/data'],
+  ];
+  const files = (S) => Object.entries(S.hosts.notebook.fs).filter(([path, node]) => node.t === 'f' && path.startsWith('/home') && !path.includes('known_hosts'));
+  for (const [lesson, step, ...mess] of plays) {
+    const S = type(await atStep(lesson, step), ...mess);
+    const secret = () => { for (let n = 0; S.mode?.type === 'ask' && n < 6; n += 1) course.answer(S, /yes\/no/.test(S.mode.prompt) ? 'yes' : /Overwrite/.test(S.mode.prompt) ? 'n' : lesson === 'vic-klicu' && step === 'druhy' ? 'zelena-rukavice' : /passphrase/.test(S.mode.prompt) ? 'modra-ponozka' : 'vlak-mlha-42'); };
+    const before = files(S);
+    assert.ok(before.some(([, node]) => node.c === 'MOJE\n'), `${mess}`);
+    for (let round = 0; round < 5 && now(S) === step; round += 1) {
+      type(S, commandOf(lesson, step));
+      if (/password: $/.test(S.mode?.prompt ?? '') && step === 'zkratka') course.interrupt(S);
+      secret();
+      if (now(S) !== step) break;
+      assert.ok(orders(S).length, `${mess}: ${S.course.advice}`);
+      assert.doesNotMatch(S.course.advice, /`rm |\*/);
+      for (const order of orders(S)) { type(S, order); secret(); }
+    }
+    assert.notEqual(now(S), step, `${mess}: ${S.course.advice}`);
+    const after = files(S);
+    for (const [path, node] of before) {
+      assert.ok(after.some(([, one]) => one.c === node.c), `${mess}: zmizel obsah ${path}`);
+      if (/dopis|poznamky/.test(path) || (path === '/home/dev/config' && node.c === 'MOJE\n')) assert.ok(after.some(([one]) => one === path), `${mess}: odneslo ${path}`);
+    }
+  }
+});
+
 test('poškozený tunel, záloha úkolu ani svět pod dotazem hru neshodí', async () => {
   const tunnel = type(course.startLesson('kopie-a-tunely', { seed: 7 }), 'okno 2', 'ssh -N -L 8080:localhost:3000 vps-01', 'okno 1');
   const held = type(course.startLesson('kopie-a-tunely', { seed: 7 }), 'ssh -N -L 8080:localhost:3000 vps-01');
@@ -1309,7 +1346,7 @@ test('klíč bez správné veřejné poloviny není pár', async () => {
   type(S, 'echo MOJE > .ssh/id_github.pub', 'chmod 400 .ssh/id_github.pub', 'ssh-keygen -C dev@github -N x -f .ssh/id_github', 'ssh-keygen -lf .ssh/id_github');
   assert.deepEqual(done(S), [false, true, true, true]);
   // Kdo radu udělá doslova, má hotovo.
-  assert.deepEqual(orders(S), ['rm -f ~/.ssh/id_github.pub', 'ssh-keygen -y -f ~/.ssh/id_github > ~/.ssh/id_github.pub']);
+  assert.deepEqual(orders(S), ['mv ~/.ssh/id_github.pub ~/.ssh/id_github.pub_stary', 'ssh-keygen -y -f ~/.ssh/id_github > ~/.ssh/id_github.pub']);
   assert.equal(now(type(S, ...orders(S), 'x')), 'hotovo');
 });
 
@@ -1372,8 +1409,9 @@ test('ssh-keygen nepřepíše veřejný soubor, do kterého se nesmí psát, a k
   assert.deepEqual([file.c, file.m.toString(8)], ['MOJE\n', '400']);
   assert.match(termText(S), /identification has been saved in .*\nUnable to save public key to \/home\/dev\/\.ssh\/id_ed25519\.pub: Permission denied\n$/);
   assert.equal(now(S), 'vyrob');
-  assert.match(S.course.advice, /rm -f/);
-  assert.equal(now(type(S, 'rm -f .ssh/id_ed25519.pub', 'ssh-keygen -t ed25519', '', 'y', 'x', 'x')), 'prava');
+  assert.match(S.course.advice, /`mv \/home\/dev\/.ssh\/id_ed25519.pub \/home\/dev\/.ssh\/id_ed25519.pub_stary`/);
+  assert.equal(now(type(S, ...orders(S), 'ssh-keygen -t ed25519', '', 'y', 'x', 'x')), 'prava');
+  assert.equal(S.hosts.notebook.fs['/home/dev/.ssh/id_ed25519.pub_stary'].c, 'MOJE\n');
   // Do known_hosts, kam se nesmí psát, ssh server nezapíše a kurz řekne, jak to spravit.
   const known = type(await atStep('prvni-prihlaseni', 'zavolej'), 'touch .ssh/known_hosts', 'mkdir -p .ssh', 'touch .ssh/known_hosts', 'chmod 400 .ssh/known_hosts', 'ssh deploy@203.0.113.11', 'yes');
   assert.match(termText(known), /Failed to add the host to the list of known hosts \(\/home\/dev\/\.ssh\/known_hosts\)\./);

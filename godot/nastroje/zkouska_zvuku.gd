@@ -25,6 +25,7 @@ func zkouska() -> void:
 	await _terminal_po_zaklepani()
 	await _otevre_hned()
 	await _usne_po_zaklepani()
+	await _kuryr_pri_cinnosti()
 	await _davka()
 	var chybi := Zvuk.DEJE.keys().filter(func(j: StringName) -> bool: return j not in slyset)
 	over("zazněly všechny zvuky", chybi.is_empty(), chybi)
@@ -200,7 +201,9 @@ func _terminal() -> void:
 	over("M je v terminálu písmeno, zvuk nevypne", not zvuk.nastaveni.vypnuto)
 	await klavesa(KEY_BACKSPACE)
 	await klavesa(KEY_ENTER)
+	hra._naplanuj({"cas": hra.cas + 5.0, "co": "donaska"})
 	over("mise je dohraná", await dohraj_misi(), most.stav.mise.faze)
+	over("kurýr je slyšet i od terminálu", kolikrat(&"zvonek", od) == 1 and rezie.rezim == R.POCITAC, zaznelo.slice(-6))
 	await ozve_se("splněný krok", &"krok_splnen", od, 4.0)
 	await ozve_se("splněná mise", &"mise_splnena", od, 6.0)
 	await od_pocitace()
@@ -274,6 +277,22 @@ func _u_dveri() -> void:
 	await az(func() -> bool: return not karel.visible and is_zero_approx(rezie._dvere))
 
 
+## Kurýr nečeká, až hráč dovaří nebo si odpočine. Zazvoní, jakmile na něj dojde čas na hodinách v bytě.
+func _kuryr_pri_cinnosti() -> void:
+	for v: Array in [[&"sporak", &"kafe", 8.0], [&"postel", &"zdrimnout", 45.0]]:
+		hra.energie = 60.0
+		await dojdi(v[0])
+		var od := cas
+		var prijede: float = hra.cas + v[2]
+		hra._naplanuj({"cas": prijede, "co": "donaska"})
+		await vyber(v[0], v[1])
+		await az(func() -> bool: return kolikrat(&"zvonek", od) > 0, 10.0)
+		over("kurýr zazvoní včas i při činnosti %s" % v[1], kolikrat(&"zvonek", od) == 1 and absf(rezie.cas - prijede) < 2.0, [prijede, rezie.cas, zaznelo.slice(-4)])
+		await az(v_byte)
+		await create_timer(1.5).timeout
+		over("a po ní už ne", kolikrat(&"zvonek", od) == 1, zaznelo.slice(-4))
+
+
 ## Karel přijde ke dveřím kvůli záznamu z Obsah.NASLEDKY. Vrátí, kdy zaklepal.
 func _zaklepe(kvuli: String) -> float:
 	var od := cas
@@ -345,7 +364,7 @@ func _davka() -> void:
 	await create_timer(1.5).timeout
 	var od := cas
 	for i in 5:
-		for typ: StringName in [&"posta", &"zprava", &"uroven"]: rezie.ohlaseno.emit({"typ": typ, "text": "zkouška", "od": "zkouška"}, true)
+		for typ: StringName in [&"posta", &"zprava", &"uroven"]: rezie.ohlaseno.emit({"typ": typ, "text": "zkouška", "od": "zkouška"})
 	await create_timer(2.5).timeout
 	var znelky := zaznelo.filter(func(z: Array) -> bool: return z[1] >= od and z[0] in Zvuk.ZNELKY)
 	over("z dávky zazní každý druh jednou, důležitější dřív", znelky.map(func(z: Array) -> StringName: return z[0]) == [&"krok_splnen", &"zprava", &"posta"], znelky)
@@ -377,7 +396,7 @@ func _nastaveni() -> void:
 	over("myš nastaví zvuky naplno", zvuk.nastaveni.zvuky == 100 and hlasitost(&"Zvuky") == 1.0, zvuk.nastaveni)
 	await ozve_se("a nová hlasitost se předvede", &"zprava", od, 0.7)
 	od = cas + 0.001
-	rezie.ohlaseno.emit({"typ": &"zprava", "text": "zkouška", "od": "zkouška"}, true)
+	rezie.ohlaseno.emit({"typ": &"zprava", "text": "zkouška", "od": "zkouška"})
 	await ozve_se("skutečná zpráva hned po ukázce se neztratí", &"zprava", od, 0.7)
 	await klavesa(KEY_M)
 	over("M vypne všechno", zvuk.nastaveni.vypnuto and AudioServer.is_bus_mute(0) and hud.get("_hlasitost")._nastaveni.vypnuto)

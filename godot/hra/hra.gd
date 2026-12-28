@@ -5,7 +5,7 @@ extends RefCounted
 ## jde hru rovnou číst i znovu volat.
 
 signal zmena
-## `typ`: oznameni, zprava, posta, penize, karel, uroven, krok, zakazka, usnul, noc. Vždy má i `text`.
+## `typ`: oznameni, zprava, posta, penize, karel, uroven, krok, zakazka, usnul, noc. Vždy má i `text` a `cas`, kdy se to stalo.
 signal udalost(u: Dictionary)
 
 const Obsah := preload("res://hra/obsah.gd")
@@ -603,7 +603,7 @@ func _poprve(u: Dictionary) -> bool:
 # ---------------------------------------------------------------- signály
 
 func _ohlas(typ: String, text: String, dalsi: Dictionary = {}) -> void:
-	var u := {"typ": StringName(typ), "text": text}
+	var u := {"typ": StringName(typ), "text": text, "cas": cas}
 	u.merge(dalsi)
 	_fronta.append(u)
 

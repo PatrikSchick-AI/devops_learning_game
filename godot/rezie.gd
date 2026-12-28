@@ -5,10 +5,10 @@ extends Node
 
 ## Stalo se něco, co už je uložené i na serverech, tak ať to byt nedožene až za pár vteřin.
 signal uloz_hned
-## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní a `hned` je false.
-signal ohlaseno(u: Dictionary, hned: bool)
-## Karel už u dveří není. Přijde hned, i když se o tom hráč dozví až po činnosti nebo ráno.
-signal karel_odesel
+## Pravidla ohlásila událost. Viditelné hodiny k jejímu `cas` teprve dojdou a hráč se ji může dozvědět až po činnosti nebo ráno.
+signal stalo_se(u: Dictionary)
+## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
+signal ohlaseno(u: Dictionary)
 ## Hráč začal něco dělat, id je z Obsah.AKCE.
 signal cinnost(id: StringName)
 signal rezim_zmenen(novy: Rezim)
@@ -151,13 +151,13 @@ func _zmena() -> void:
 
 
 func _udalost(u: Dictionary) -> void:
-	if u.typ == &"karel" and u.kde == &"odchazi": karel_odesel.emit()
+	stalo_se.emit(u)
 	if _odloz: _odlozene.append(u)
 	else: _ohlas(u)
 
 
-func _ohlas(u: Dictionary, hned := true) -> void:
-	ohlaseno.emit(u, hned)
+func _ohlas(u: Dictionary) -> void:
+	ohlaseno.emit(u)
 	match u.typ:
 		&"zprava": hud.oznam("%s: %s" % [u.od, u.text], "info")
 		&"posta": hud.oznam("Nová zpráva od %s: %s" % [u.od, u.text], "info")
@@ -177,7 +177,7 @@ func _dohlas() -> void:
 	_odloz = false
 	var fronta := _odlozene
 	_odlozene = []
-	for u in fronta: _ohlas(u, false)
+	for u in fronta: _ohlas(u)
 	_zmena()
 
 

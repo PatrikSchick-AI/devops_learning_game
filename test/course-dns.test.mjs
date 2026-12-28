@@ -533,7 +533,7 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
   const LIGA = '/etc/bind/db.liga.example';
   const RELIGA = 'sudo rndc reload liga.example';
   const move = (...changes) => `${sed(changes)} && ${RELOAD}`;
-  const [short, done] = [move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010804/2027010805/'), move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010805/2027010806/')];
+  const short = move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010804/2027010805/');
   const post = move('s/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/');
   const hosts = "sudo sed -i 's/ play/ test/' /etc/hosts";
   // [úkol, příkazy na stroji z úkolu, splněné cíle, rada], po dvojicích: chyba a co s ní podle rady
@@ -548,7 +548,7 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     ['stehovani', [[move('s/3600/60/', 's/2027010804/2027010805/'), 'sleep 3600', move('s/^wiki .*/wiki 3600 A 203.0.113.12/', 's/2027010805/2027010806/')], [true, true, false], /U `krypta.example` je teď .*kratší TTL/], [[move('s/TTL 60/TTL 3600/', 's/2027010806/2027010807/')], 'hotovo']],
     // Den bez odpovědí hned po změně není stěhování bez výpadku.
     ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki 60 A 203.0.113.12/', 's/2027010805/2027010806/'), 'sudo systemctl stop named', 'sleep 86400', 'sudo systemctl start named'], [true, false, false], /ns1 potom neodpovídal/], [[move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010806/2027010807/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010807/2027010808/')], 'hotovo']],
-    ['stehovani', [[short, 'sleep 3600', done, 'sudo systemctl restart named'], 'hotovo']],
+    ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki 60 A 203.0.113.12/', 's/2027010805/2027010806/'), 'sleep 600', 'sudo systemctl stop named', 'sleep 30', 'sudo systemctl start named', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
     // Adresa změněná bez krátkého TTL: rada krátké TTL chce a s ním to vyjde.
     ['stehovani', [[move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/')], [true, false, true], /TTL nejvýš 300.*počkej celé původní TTL/], [[move('s/^wiki .*/wiki 300 A 203.0.113.11/', 's/2027010805/2027010806/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
     ['stehovani', [[move('s/^wiki .*/wiki 600 A 203.0.113.11/', 's/2027010804/2027010805/')], [false, false, false], /má TTL 600.*nejvýš na 300/]],
@@ -558,11 +558,11 @@ test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb op
     ['druhy-zaznamu', [[move('/^www/d', 's/2027010801/2027010802/'), `cp ${FILE} nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone", "sed -i 's/2027010802/2027010803/' nova.zone"], [false, true, true, true], /zatím jen připravit.*Začít úkol znovu/]],
     ['druhy-zaznamu', [[`sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone && chmod 000 nova.zone"], [false, false, false, false], /chmod 644/], [['chmod 644 ~/nova.zone'], 'hotovo']],
     // Seznam adres na zkoušku není odpověď, opsaný výpis ano. Jméno za zavináčem je pořád jméno.
-    ['jmeno-a-adresa', [[hosts, 'echo 203.0.113.{1..254} > posta.txt'], [true, true, false], null], [['dig mail.krypta.example > posta.txt'], 'hotovo']],
+    ['jmeno-a-adresa', [[hosts, 'echo 203.0.113.{20..60} > posta.txt'], [true, true, false], null], [['dig mail.krypta.example > posta.txt'], 'hotovo']],
     ['jmeno-a-adresa', [[hosts, 'dig +short play.krypta.example > posta.txt', 'dig +short mail.krypta.example >> posta.txt'], [true, true, false], null]],
-    ['kdo-odpovida', [['dig @dns.arena.example www.arena.example > arena.txt'], 'hotovo']],
+    ['kdo-odpovida', [["echo 'dig @dns.arena.example www.arena.example' > arena.txt", 'dig +short @dns.arena.example www.arena.example >> arena.txt; chmod 000 arena.txt'], [false, false], null], [['chmod 644 arena.txt'], 'hotovo']],
     // Chybějící tečka v zóně ligy a chyba v jejím souboru, i když je stará podoba načtená.
-    ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/^info .*/info CNAME www.liga.example/' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /U `info.liga.example` chybí tečka/], [[`echo 'info A 203.0.113.12' | sudo tee -a ${LIGA}; ${RELIGA}`], [false, false, false, false], /db.liga.example` je chyba.*CNAME and other data/]],
+    ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/^info .*/info CNAME www.liga.example/' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /U `info.liga.example` chybí tečka/], [[`echo 'info A 203.0.113.12' | sudo tee -a ${LIGA}`, 'sudo rndc reload'], [false, false, false, false], /db.liga.example` je chyba.*CNAME and other data/]],
   ]) {
     const { S } = (await atTask(id)).box;
     if (id !== 'jmeno-a-adresa' && id !== 'kdo-odpovida' && S.shell.at(-1).host !== 'ns1') type(S, 'ssh ns1');

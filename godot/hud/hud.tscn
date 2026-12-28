@@ -1,4 +1,4 @@
-[gd_scene load_steps=19 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="Script" path="res://hud/hud.gd" id="hud"]
 [ext_resource type="Script" path="res://hud/znacky.gd" id="znacky"]
@@ -18,6 +18,7 @@
 [ext_resource type="Script" path="res://hud/tma.gd" id="tma"]
 [ext_resource type="Script" path="res://hud/report.gd" id="report"]
 [ext_resource type="Script" path="res://hud/budik.gd" id="budik"]
+[ext_resource type="Script" path="res://hud/hlasitost.gd" id="hlasitost"]
 
 [node name="Hud" type="CanvasLayer"]
 layer = 10
@@ -188,6 +189,18 @@ offset_top = -360.0
 offset_right = 460.0
 offset_bottom = 260.0
 script = ExtResource("panel")
+
+[node name="Hlasitost" type="Control" parent="Koren"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -199.0
+offset_right = 300.0
+offset_bottom = 199.0
+script = ExtResource("hlasitost")
 
 [node name="Tma" type="Control" parent="Koren"]
 layout_mode = 1

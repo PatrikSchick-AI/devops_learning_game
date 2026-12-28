@@ -5,6 +5,16 @@ extends Node
 
 ## Stalo se něco, co už je uložené i na serverech, tak ať to byt nedožene až za pár vteřin.
 signal uloz_hned
+## Pravidla ohlásila událost. Viditelné hodiny k jejímu `cas` teprve dojdou a hráč se ji může dozvědět až po činnosti nebo ráno.
+signal stalo_se(u: Dictionary)
+## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
+signal ohlaseno(u: Dictionary)
+## Hráč začal něco dělat, id je z Obsah.AKCE.
+signal cinnost(id: StringName)
+signal rezim_zmenen(novy: Rezim)
+signal dvere_se_hnuly(oteviraji: bool)
+## Hráč usnul, vzbudil ho telefon, nebo vstal. Jména kroků jsou z Hra.spat().
+signal nocni_krok(krok: StringName)
 
 ## Co se zrovna děje. Čas běží a postava poslouchá jen v bytě.
 enum Rezim {BYT, CINNOST, ROZHOVOR, POCITAC, NOC}
@@ -40,6 +50,7 @@ var rezim := Rezim.BYT:
 	set(novy):
 		rezim = novy
 		_povol()
+		rezim_zmenen.emit(novy)
 var rychlost := 1
 ## Čas, který je vidět: při činnosti a v noci dobíhá za pravidly, ta počítají naráz.
 var cas := 0.0
@@ -140,11 +151,13 @@ func _zmena() -> void:
 
 
 func _udalost(u: Dictionary) -> void:
+	stalo_se.emit(u)
 	if _odloz: _odlozene.append(u)
 	else: _ohlas(u)
 
 
 func _ohlas(u: Dictionary) -> void:
+	ohlaseno.emit(u)
 	match u.typ:
 		&"zprava": hud.oznam("%s: %s" % [u.od, u.text], "info")
 		&"posta": hud.oznam("Nová zpráva od %s: %s" % [u.od, u.text], "info")
@@ -255,6 +268,7 @@ func _proved(id: StringName) -> void:
 	if not v.ok:
 		_dohlas()
 		return hud.oznam(v.duvod, "info")
+	cinnost.emit(id)
 	match v.otevri:
 		&"terminal":
 			_dohlas()
@@ -417,6 +431,7 @@ func _karel_jde(body: Array[Vector3], s_pizzou: bool) -> void:
 
 
 func _otevri_dvere(na: float) -> void:
+	dvere_se_hnuly.emit(na > _dvere)
 	var t := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	t.tween_method(func(x: float) -> void:
 		_dvere = x
@@ -470,10 +485,12 @@ func _nocni_krok(k: Dictionary, do: float) -> void:
 		&"usnout", &"znovu_usnout":
 			if k.misto == &"postel": await _dojdi(&"postel")
 			elif ovladani.kde not in [&"postel", &"gauc", &"pocitac"]: hrac.hraj(&"lezi", 0.8)
+			nocni_krok.emit(k.krok)
 			hud.ztmav(NOCNI_TMA, 1.4)
 			hud.napis_noci(k.text)
 			await _dobehni(k.kdy, do, 4.5)
 		&"vzbudit":
+			nocni_krok.emit(k.krok)
 			hud.napis_noci("")
 			hud.budik(k.text)
 			await hud.budik_vypnut
@@ -487,6 +504,7 @@ func _nocni_krok(k: Dictionary, do: float) -> void:
 			hud.prubeh("", -1.0)
 			await kamera.odjed().finished
 		&"rano", &"probudit":
+			nocni_krok.emit(k.krok)
 			hud.napis_noci("")
 			hud.ztmav(0.0, 1.6)
 			hud.oznam(k.text, "info")

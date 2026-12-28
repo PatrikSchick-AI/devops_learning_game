@@ -40,7 +40,9 @@ func _initialize() -> void:
 			var r := _rozdil(n[0], _p.delka(n[0]) if n[1] else 0.0, n[2], 0.0)
 			_over("%s pohybu %s sedí na %s" % ["konec" if n[1] else "začátek", n[0], n[2]], r < 0.004, r)
 		for pohyb: StringName in [&"jde", &"jde_pizza"]:
-			if _p.delka(pohyb) > 0.0: _nohy(pohyb, func(cas: float) -> Vector3: return Vector3(0, 0, Postava.RYCHLOST_CHUZE * cas))
+			if _p.delka(pohyb) > 0.0:
+				_nohy(pohyb, func(cas: float) -> Vector3: return Vector3(0, 0, Postava.RYCHLOST_CHUZE * cas))
+				_dopady(pohyb)
 		for pohyb: StringName in [&"stoji", &"stoji_pizza", &"mava", &"mluvi", &"telefon", &"bere", &"ji", &"dava", &"sedi", &"pise"]:
 			if _p.delka(pohyb) > 0.0: _nohy(pohyb, func(_cas: float) -> Vector3: return Vector3.ZERO)
 		if kdo == "hrac":
@@ -168,6 +170,18 @@ func _nohy(pohyb: StringName, kde: Callable) -> void:
 	_p.global_transform = Transform3D.IDENTITY
 	_over("%s: noha na zemi neklouže" % pohyb, klouze < 0.05, "%.3f m/s" % klouze)
 	_over("%s: podrážky nejsou v podlaze ani ve vzduchu" % pohyb, nejniz > -0.008 and (ve_vzduchu < 0.015 or pohyb in Postava.VLEZE), "%.1f až %.1f mm" % [nejniz * 1000, ve_vzduchu * 1000])
+
+
+## Zvuk kroku zní v Postava.DOPADY, takže tam musí noha opravdu dosednout: kousek před tím je ve vzduchu, hned potom na zemi.
+func _dopady(pohyb: StringName) -> void:
+	for n in 2:
+		var vyska: Array[float] = []
+		for posun: float in [-0.06, 0.02]:
+			_nastav(pohyb, fposmod(Postava.DOPADY[n] + posun, _p.delka(pohyb)))
+			var spodek := INF
+			for bod in _ve_svete(_podrazky[n]): spodek = minf(spodek, bod.y)
+			vyska.append(spodek)
+		_over("%s: %s noha dopadne, když je krok slyšet" % [pohyb, ["levá", "pravá"][n]], vyska[0] > 0.02 and vyska[1] < NA_ZEMI, vyska)
 
 
 ## Sedání a lehání: uzel jede mezi stojem a kotvou stejně jako v Ovladani.

@@ -21,6 +21,7 @@ var hrac: Postava
 var karel: Postava
 var pocitac: Pocitac
 var hud: Node
+var zvuk := Zvuk.new()
 var mesto: Node
 var lampy_sviti := 1.0
 var _posledni_minuta := -1
@@ -67,6 +68,8 @@ func _ready() -> void:
 	rezie.uloz_hned.connect(uloz)
 	add_child(rezie)
 	rezie.zacni()
+	for v: Array in [["rezie", rezie], ["hud", hud], ["hrac", hrac], ["karel", karel], ["ovladani", ovladani], ["pocitac", pocitac], ["most", most]]: zvuk.set(v[0], v[1])
+	add_child(zvuk)
 	hud.akce_mista.connect(_nabidka_pauzy)
 	hud.nastav({"jmeno": "Patrik", "rychlost": 1, "teplota": 8})
 	if ulozene.is_empty(): hud.napoveda_ovladani(true)
@@ -122,25 +125,13 @@ func _svetlo(cas: float) -> void:
 ## Vrátí, jestli je postup opravdu na disku. Když není, zkouší to hra dál sama a hráči to jednou řekne.
 func uloz() -> bool:
 	_ulozit_za = UKLADAT_PO
-	var chyba := _zapis(JSON.stringify({"hra": hra.uloz(), "misto": String(ovladani.kde) if ovladani.kde else "pocitac"}))
+	var chyba := Soubor.zapis(ULOZENO, JSON.stringify({"hra": hra.uloz(), "misto": String(ovladani.kde) if ovladani.kde else "pocitac"}))
 	_zmeneno = chyba != OK
 	if not _zmeneno: _chyba_ohlasena = false
 	elif hud.visible and not _chyba_ohlasena:
 		_chyba_ohlasena = true
 		hud.oznam("Postup v bytě se nepodařilo uložit (%s). Není plný disk?" % error_string(chyba), "spatne")
 	return not _zmeneno
-
-
-## Zápis vedle a přejmenování: výpadek uprostřed nechá buď starý, nebo nový soubor.
-func _zapis(text: String) -> Error:
-	var docasny := ULOZENO + ".nove"
-	var f := FileAccess.open(docasny, FileAccess.WRITE)
-	if not f: return FileAccess.get_open_error()
-	f.store_string(text)
-	f.close()
-	# Plný disk Godot u krátkého souboru nenahlásí, pozná se až na tom, co na něm opravdu je.
-	if FileAccess.get_file_as_string(docasny) != text: return ERR_FILE_CANT_WRITE
-	return DirAccess.rename_absolute(docasny, ULOZENO)
 
 
 ## Skončí, jen když je postup uložený. Jinak se zeptá, a kdo zavře okno podruhé nad tou otázkou, toho už nezdržuje.
@@ -181,7 +172,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_F11: DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN else DisplayServer.WINDOW_MODE_FULLSCREEN)
 		KEY_ESCAPE:
 			# Ve spánku ani v rozhovoru by nabídka nebyla vidět, nebo by brala klávesy odpovědím.
-			if rezie.rezim == Rezie.Rezim.BYT: _pauza([["pokracovat", "Hrát dál"], ["znovu", "Začít celou hru znovu"], ["konec", "Uložit a skončit"]])
+			if rezie.rezim == Rezie.Rezim.BYT: _pauza([["pokracovat", "Hrát dál"], ["znovu", "Začít celou hru znovu"], ["zvuk", "Zvuk a hudba"], ["konec", "Uložit a skončit"]])
 
 
 func _pauza(moznosti: Array, nadpis := "Pauza") -> void:
@@ -194,9 +185,10 @@ func _nabidka_pauzy(id: Variant) -> void:
 	match id:
 		&"znovu":
 			_otazka_od = Time.get_ticks_msec()
-			_pauza([["pokracovat", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
-		&"opravdu":
+			_pauza([["ne", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
+		&"ne", &"opravdu":
+			# Druhý klik dvojkliku padne na kterýkoli řádek otázky, podle toho, jak je nabídka vysoká.
 			if Time.get_ticks_msec() - _otazka_od < NEROZMYSLENE_MS: _nabidka_pauzy(&"znovu")
-			else: _nova_hra()
+			elif id == &"opravdu": _nova_hra()
 		&"konec": _skonci()
 		&"bez_ulozeni": get_tree().quit()

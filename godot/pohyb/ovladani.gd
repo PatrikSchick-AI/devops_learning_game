@@ -5,6 +5,9 @@ extends Node3D
 
 ## Příkaz je hotový a postava je u místa (sedí, leží, stojí). Prázdné místo: došla na podlahu nebo vstala.
 signal dosel(misto: StringName)
+## Postava si začala sedat nebo lehat, nebo začala vstávat.
+signal seda(misto: StringName)
+signal vstava(misto: StringName)
 ## Hráč klikl na místo, postava k němu vyráží.
 signal vybrano(misto: StringName)
 ## Myš je nad místem; na_obrazovce je bod nad ním pro popisek. Prázdné místo: myš odjela.
@@ -155,6 +158,8 @@ func _prejdi(kam: Stav) -> void:
 	_cas = 0.0
 	kde = &""
 	_pohyb = &""  # u místa mohl postavě pohyb změnit někdo jiný (psaní, telefon)
+	if kam == Stav.SEDA: seda.emit(_sedadlo)
+	elif kam == Stav.VSTAVA: vstava.emit(_sedadlo)
 
 
 func _hotovo(misto: StringName) -> void:

@@ -1,6 +1,6 @@
 extends "res://nastroje/vstupy.gd"
 ## Kolik snímků za sekundu hra zvládne bez čekání na monitor, a nejdelší snímek z deseti sekund:
-##   XDG_DATA_HOME=$(mktemp -d) gamescope --backend headless -W 5120 -H 1440 -r 1000 -- godot --disable-vsync --path godot --resolution 5120x1440 -s res://nastroje/snimky.gd
+##   XDG_DATA_HOME=$(mktemp -d) gamescope --backend headless -W 5120 -H 1440 -r 1000 -- godot --audio-driver Dummy --disable-vsync --path godot --resolution 5120x1440 -s res://nastroje/snimky.gd
 ## Čas GPU z vykon.gd závisí na taktu karty, který klesá, když hra čeká na monitor. Tady jede karta naplno.
 
 func zkouska() -> void:

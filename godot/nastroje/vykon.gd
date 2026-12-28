@@ -1,5 +1,5 @@
 extends "res://nastroje/vstupy.gd"
-## Změří, kolik stojí jednotlivé efekty: XDG_DATA_HOME=$(mktemp -d) godot --path <projekt> -s res://nastroje/vykon.gd
+## Změří, kolik stojí jednotlivé efekty: XDG_DATA_HOME=$(mktemp -d) godot --audio-driver Dummy --path <projekt> -s res://nastroje/vykon.gd
 
 func zkouska() -> void:
 	await spust()

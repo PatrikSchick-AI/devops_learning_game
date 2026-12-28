@@ -625,7 +625,7 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
   // [co se zkouší, úkol, příkazy na ns1, dokončeno, rada]
   for (const [what, id, lines, finished, advice] of [
     ['jméno bylo chvíli bez adresy a resolver si to pamatuje', 'stehovani', [...move, 'sleep 180', wiki('07', 'TXT x'), 'dig wiki.krypta.example', wiki('08', 'A 203.0.113.12')], false, /moc brzy/],
-    ['totéž, když se server mezitím zastavil', 'stehovani', [...move, 'sleep 180', wiki('07', 'TXT x'), wiki('08', NOW).replace(RELOAD, again), wiki('09', 'A 203.0.113.12')], false, /moc brzy/],
+    ['totéž, když se server mezitím zastavil', 'stehovani', [...move, 'sleep 180', wiki('06', 'TXT x'), wiki('06', NOW).replace(RELOAD, again), wiki('07', 'A 203.0.113.12')], false, /moc brzy/],
     ['totéž bez mezistavu', 'stehovani', [...move, 'sleep 180', wiki('07', 'A 203.0.113.12')], true],
     ['přezdívka vedla do prázdna a její cíl dostal starou adresu, až když už byla pryč', 'stehovani', [...move, 'sleep 100', wiki('07', '300 CNAME pom'), wiki('08', NOW), 'sleep 600', wiki('09', 'A 203.0.113.12', 'pom A 203.0.113.11\\n')], false, /moc brzy/],
     ['TXT u cíle přezdívky není adresa', 'stehovani', [wiki('05', OLD), WAIT, wiki('06', 'CNAME pom', 'pom A 203.0.113.12\\npom TXT web\\n')], true],
@@ -633,8 +633,11 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     ['pouhý restart nic nezveřejní', 'druhy-zaznamu', ['sudo systemctl stop named; sleep 120; sudo systemctl start named', tomorrow], true],
     ['jméno, které by server odmítl', 'druhy-zaznamu', [`${tomorrow}; echo 'z_z A 192.0.2.3' >> nova.zone`], false, /bad owner name/],
     ['komentář připsaný po načtení nic nemění', 'ttl-a-cache', [soon('s/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/'), `echo '; OK' | sudo tee -a ${FILE}`, WAIT], true],
-    ['stats má u resolveru ještě starou IPv6', 'kdyz-jmeno-nefunguje', [...task, soon(), WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], false, /`stats.krypta.example` dává správnou odpověď.*ještě 60 minut/],
-    ['stats bez staré odpovědi', 'kdyz-jmeno-nefunguje', [...task, soon(), WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
+    ['stats má u resolveru ještě starou IPv6', 'kdyz-jmeno-nefunguje', [...task, RELOAD, WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], false, /`stats.krypta.example` dává správnou odpověď.*ještě 60 minut/],
+    ['resolver si pamatuje, že jméno nemá adresu', 'ttl-a-cache', [soon('s/^mail .*/mail TXT x/', 's/2027010802/2027010803/'), WAIT, 'dig mail.krypta.example @198.51.100.53', soon('s/^mail .*/mail A 203.0.113.26/', 's/2027010803/2027010804/')], false, /ještě 5 minut pamatuje, že nemá adresu/],
+    ['komentář v zóně ligy se nemusí načítat', 'kdyz-jmeno-nefunguje', [task[2], "echo '; OK' | sudo tee -a /etc/bind/db.liga.example", soon('s/^stats .*/stats CNAME play/', 's/2027010803/2027010804/')], false, /`stats.krypta.example` dává správnou odpověď/],
+    ['stats nemá u resolveru IPv6, a to je v pořádku', 'kdyz-jmeno-nefunguje', [...task, soon('s/^stats .*/stats A 203.0.113.12/'), WAIT, WAIT, 'dig AAAA stats.krypta.example @198.51.100.53', soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/')], true],
+    ['stats bez staré odpovědi', 'kdyz-jmeno-nefunguje', [...task, RELOAD, WAIT, soon('s/^stats .*/stats CNAME play/', 's/^play .*/play 60 A 203.0.113.12/', 's/2027010804/2027010805/'), WAIT], true],
   ]) {
     const { S } = (await atTask(id)).box;
     if (S.shell.at(-1).host !== 'ns1') type(S, 'ssh ns1');
@@ -642,6 +645,17 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     assert.equal(S.course.finished, finished, `${what}: ${S.course.advice}`);
     if (advice) assert.match(S.course.advice, advice, what);
   }
+  // Přezdívka na jméno, které v zóně není, k adrese nedojde.
+  const { S: lost } = (await atTask('kdyz-jmeno-nefunguje')).box;
+  type(lost, soon('/^play/d', 's/play.krypta.example$/play/', 's/2027010803/2027010804/'), 'sleep 7200');
+  assert.equal(course.view(lost).step.goals[1].met, false);
+  // Co si hráč zkusil a vrátil ještě před úkolem, se do něj nepočítá.
+  const tried = await atStep('druhy-zaznamu', 'hola-domena');
+  type(tried, `cp ${FILE} dnes; echo 'novy A 203.0.113.12' | sudo tee -a ${FILE}; ${RELOAD}; sudo cp dnes ${FILE}; ${RELOAD}`, "cp dnes pokus.zone; echo '@ IN CNAME play' >> pokus.zone", 'named-checkzone krypta.example pokus.zone', tomorrow);
+  assert.ok(tried.course.finished, tried.course.advice);
+  // Samotná adresa bez jména v /etc/hosts nic neříká.
+  type(tried, 'exit', "echo 192.0.2.99 | sudo tee -a /etc/hosts");
+  assert.equal(output(tried, 'getent hosts 192.0.2.99'), '');
   for (const [note, right] of [['2001:db8::192.0.2.80', false], ['::ffff:192.0.2.80', false], ['192.0.2.80/24', false], ['web:192.0.2.80', true], ['http://192.0.2.80:80/', true], ['www: 192.0.2.80.', true]]) {
     const { S } = (await atTask('kdo-odpovida')).box;
     type(S, `echo '${note}' > arena.txt`);

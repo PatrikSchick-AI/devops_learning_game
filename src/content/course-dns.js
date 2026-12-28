@@ -62,7 +62,7 @@ const text = (S, name, path) => vfs.textAt(S.hosts[name].fs, path) ?? '';
 const readable = (S, name, path) => vfs.readable(S.hosts[name].fs, path, name === 'notebook' ? 'dev' : 'deploy');
 /** Je v souboru na notebooku tohle jméno nebo adresa jako celé slovo? Tečka na konci nevadí, píše ji i `dig`. IPv4 na konci IPv6 nebo rozsah sítě je jiná adresa. Seznam adres na zkoušku není odpověď, opsané výpisy z lekce ano. */
 function noted(S, path, word) {
-  const split = (one) => (/::|^[\da-f.]*:[\da-f.]*:|\d\/\d+$/.test(one) ? [one] : one.split(/[:/]+/));
+  const split = (one) => (/^[\da-f.]*:[\da-f.]*:|\d\/\d+$/.test(one) ? [one] : one.split(/[:/]+/));
   const words = readable(S, 'notebook', path) ? text(S, 'notebook', path).toLowerCase().split(/[\s,;=@()[\]<>"'`„“‚‘]+/).flatMap(split).map((one) => one.replace(/\.$/, '')) : [];
   return words.includes(word) && new Set(words.filter((one) => /^\d+(\.\d+){3}$/.test(one))).size <= 12;
 }
@@ -127,7 +127,9 @@ function remembers(S, server, name) {
   const [fresh, held] = [IP.ns1, server].map((from) => HOST.flatMap((type) => peek(S, from, name, type).answer));
   const old = held.find((one) => !fresh.some((other) => other.name === one.name && other.data === one.data));
   const who = server === RESOLVER ? 'resolver tvého operátora' : `resolver mobilního operátora ${MOBILE}`;
-  return old ? `ns1 už pro \`${name}\` dává správnou odpověď, ale ${who} si tu předchozí nechá ještě ${minutes(old.ttl)}.` : `ns1 už \`${name}\` zná, ale ${who} si ještě ${minutes(peek(S, server, name).authority[0]?.ttl ?? 0)} pamatuje, že ${held.length ? 'nemá adresu' : 'neexistuje'}.`;
+  if (old) return `ns1 už pro \`${name}\` dává správnou odpověď, ale ${who} si tu předchozí nechá ještě ${minutes(old.ttl)}.`;
+  const { status, authority } = peek(S, server, name);
+  return `ns1 už \`${name}\` zná, ale ${who} si ještě ${minutes(authority[0]?.ttl ?? 0)} pamatuje, že ${status === 'NXDOMAIN' ? 'neexistuje' : 'nemá adresu'}.`;
 }
 /** Nejkratší TTL, které hráč v odpovědích resolveru viděl. */
 const lowest = (S, name) => Math.min(...[...told(S, RESOLVER, name).matchAll(/\t(\d+)\tIN\tA\t/g)].map((one) => Number(one[1])));

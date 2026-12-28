@@ -111,10 +111,7 @@ function forget({ past, left, zones }, whose, old, now, clock) {
   const kept = (one) => now?.records.some((other) => ['name', 'type', 'data', 'ttl'].every((key) => one[key] === other[key]));
   if (old && now) unanswered(past[whose], old, now, clock);
   if (old && !now) left[domainOf(old)] = { zone: old, at: clock };
-  if (old && whose === 'zones') {
-    const [before, after] = [old, now].map((zone) => led({ ...zones, [domainOf(old)]: zone }));
-    for (const one of before) if (!after.some(({ name, data }) => name === one.name && data === one.data)) recall(past.zones, one, clock);
-  }
+  if (old && whose === 'zones') for (const one of led({ ...zones, [domainOf(old)]: old })) recall(past.zones, one, clock);
   for (const one of old?.records.filter(({ type }) => type !== 'SOA') ?? []) if (!kept(one)) recall(past[whose], one, clock);
 }
 const domainOf = ({ records }) => records.find(({ type }) => type === 'SOA').name;
@@ -370,20 +367,19 @@ export function peek(S, server, name, type = 'A') {
 export const warm = (S, server, name, type = 'A') => { recursive(S, server, name, type); };
 /**
  * Kolik vteřin po tom, co ns1 přestal dávat pro jméno některou z adres `old`, mohl ještě někdo dostat něco jiného než `right`: starou adresu, špatnou, nebo přezdívku, která už nikam nevede.
- * Ptát se mohl ns1 i záložních serverů. Null, když ns1 starou adresu nikdy nedával. Dokud ji dává, vyjde NaN, a dokud něco jiného dávají záložní servery, nekonečno.
+ * Ptát se mohl ns1 i záložních serverů. Má smysl, až když ns1 dává `right`. Null, když starou adresu nikdy nedával, nekonečno, dokud něco jiného dávají záložní servery.
  */
 export function stragglers({ named }, name, old, right) {
   const live = (records) => records.map((one) => ({ ...one, at: Infinity, until: Infinity }));
   const recordsOf = (zones) => Object.values(zones).flatMap((zone) => zone?.records ?? []);
-  const own = [...named.past.zones, ...live(recordsOf(named.zones))];
-  const all = [...own, ...named.past.copies, ...live(recordsOf(named.copies))].filter(({ type }) => ['A', 'AAAA', 'CNAME'].includes(type));
+  const all = [...Object.values(named.past).flat(), ...live(recordsOf(named.zones)), ...live(recordsOf(named.copies))].filter(({ type }) => ['A', 'AAAA', 'CNAME'].includes(type));
   /** Do kdy může někdo skončit jinde než na `right`. Jméno, které teď v žádné zóně není, nevede nikam a samo se to nespraví. */
   const astray = (from, been = []) => {
     const mine = all.filter((one) => one.name === from);
     if (been.includes(from) || !mine.some(({ until }) => until === Infinity)) return Infinity;
     return Math.max(...mine.map((one) => (one.type === 'CNAME' ? Math.min(one.until, astray(targetOf(one), [...been, from])) : one.data === right ? -Infinity : one.until)));
   };
-  const at = Math.max(-Infinity, ...[...own, ...live(led(named.zones))].filter((one) => one.name === name && old.includes(one.data)).map((one) => one.at));
+  const at = Math.max(-Infinity, ...named.past.zones.filter((one) => one.name === name && old.includes(one.data)).map((one) => one.at));
   return at === -Infinity ? null : astray(name) - at;
 }
 /** Do kdy si nejpozději někdo nechá odpověď, která už neplatí. */

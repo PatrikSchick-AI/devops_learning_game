@@ -537,6 +537,11 @@ test('zkratka se počítá, jen když ji opravdu dělá config', async () => {
   const { box: { S } } = await atTask('vic-klicu');
   type(S, 'ssh-keygen -N x -f .ssh/dva', 'ssh-copy-id -i .ssh/dva.pub deploy@203.0.113.12', 'pes-okno-17', 'ssh -o HostName=203.0.113.12 -i .ssh/dva deploy@vps-02', 'x', 'exit');
   assert.equal(now(S), 'sam');
+  // Totéž bez uživatele před jménem: na řádku stojí `vps-02`, ale adresu, uživatele i klíč dodaly volby.
+  type(S, 'ssh -o HostName=203.0.113.12 -o User=deploy -i .ssh/dva vps-02', 'x');
+  assert.equal(S.shell.at(-1).host, 'vps-02');
+  type(S, 'exit');
+  assert.equal(now(S), 'sam');
   assert.match(S.course.advice, /zapiš do `~\/\.ssh\/config`/);
   assert.equal(now(type(S, 'ssh vps-02')), 'sam');
   type(S, 'nano .ssh/config', [`${S.hosts.notebook.fs['/home/dev/.ssh/config'].c}\nHost vps-02\n  HostName 203.0.113.12\n  User deploy\n  IdentityFile ~/.ssh/dva\n`], 'scp poznamky.txt vps-02:', 'x');

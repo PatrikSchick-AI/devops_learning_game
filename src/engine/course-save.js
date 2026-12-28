@@ -20,10 +20,11 @@ const FORWARDS = [{ port: 'number', to: 'string', toPort: 'number' }];
 const FRAME = { host: 'string', user: 'string', cwd: 'string', sid: 'number', env: optional(each('string')), exported: optional(['string']), forwards: optional(FORWARDS) };
 const ROW = { k: 'string', s: 'string', p: optional({ user: 'string', host: 'string', place: 'string' }) };
 const HOLD = (mode) => mode?.type === 'hold' && fits({ host: 'string', forwards: FORWARDS }, mode);
+const ASK = { prompt: 'string', kind: 'string', text: 'string', answers: ['string'], about: nullable(each('string')) };
 const WINDOW = { shell: [FRAME], term: [ROW], history: ['string'] };
 const CONF = { passwordauthentication: 'string', pubkeyauthentication: 'string', kbdinteractiveauthentication: 'string', permitrootlogin: 'string' };
 const HOST = {
-  name: 'string', up: 'boolean', ip: 'string', fs: each(NODE), procs: [isObject], units: isObject, git: isObject, journal: [{ unit: 'string', t: 'number', from: 'string', text: 'string' }],
+  name: 'string', up: 'boolean', ip: 'string', fs: each(NODE), procs: [isObject], units: isObject, git: isObject, journal: [{ unit: 'string', t: 'number', text: 'string' }],
   nextPid: optional('number'), hostKey: optional(isBlob), web: optional([{ port: 'number', bind: 'string', name: 'string', body: 'string' }]),
   accounts: optional(each(nullable('string'))), sshd: optional({ active: 'boolean', conf: CONF, loadedAt: optional('number') }), keys: optional([{ id: 'number', title: 'string', blob: isBlob, added: 'string' }]),
 };
@@ -48,12 +49,13 @@ export function isWhole(S, model) {
   const { hosts, mode, course: { windows, window, backup } } = S;
   const frames = [S.shell, ...windows.filter(Boolean).map(({ shell }) => shell)];
   const known = (name) => Object.hasOwn(hosts, name);
-  if (!Object.keys(model.hosts).every((name) => known(name) && alike(model.hosts[name], hosts[name])) || !Object.entries(hosts).every(([name, host]) => host.name === name)) return false;
-  // Okno na očích má svoje věci přímo ve stavu a v seznamu null. Shell každého okna začíná na notebooku.
+  // Stroje v lekci nepřibývají ani neubývají a zůstávají tím, čím byly.
+  if (Object.keys(hosts).length !== Object.keys(model.hosts).length) return false;
+  if (!Object.entries(model.hosts).every(([name, host]) => known(name) && alike(host, hosts[name]) && ['name', 'role', 'ip'].every((key) => host[key] === hosts[name][key]))) return false;
+  // Okno na očích má svoje věci přímo ve stavu a v seznamu null. Shell každého okna začíná na notebooku a tunel může držet až přihlášení z něj.
   if (windows.length !== model.course.windows.length || !windows.every((one, index) => (one === null) === (index === window))) return false;
-  if (!frames.every((shell) => shell[0]?.host === 'notebook' && shell.every(({ host }) => known(host)))) return false;
+  if (!frames.every((shell) => shell[0]?.host === 'notebook' && !shell[0].forwards?.length && shell.every(({ host }) => known(host)))) return false;
   if (![mode, ...windows.map((one) => one?.mode)].every((one) => one?.type !== 'hold' || known(one.host))) return false;
-  if (mode?.type === 'ask' && !(fits({ prompt: 'string', kind: 'string', text: 'string', answers: ['string'], about: nullable(each('string')) }, mode) && isWhole(mode.before, model))) return false;
-  if (![null, 'ask', 'editor'].includes(mode?.type ?? null) && !HOLD(mode)) return false;
+  if (!(mode === null || HOLD(mode) || mode.type === 'editor' || (mode.type === 'ask' && fits(ASK, mode) && isWhole(mode.before, model)))) return false;
   return backup === null || isWhole(backup, model);
 }

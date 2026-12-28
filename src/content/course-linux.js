@@ -600,7 +600,7 @@ const l3 = {
       folder: `${HOME}/mapy`,
       rows(S) {
         const closed = Object.keys(LOADED).map((name) => `${LOADS}/${name}`).filter((path) => nodeAt(S, path)?.t === 'f' && !may(S, 'deploy', path, 4));
-        return [...closed.map((path) => [`sudo chmod a+r ${short(path)}`, 'Co nesmíš číst, to by `cp` vynechalo.']), ...this.help];
+        return [...closed.map((path) => [`sudo chmod a+r ${short(path)}`, 'Co nesmíš číst, to by cp vynechalo.']), ...this.help];
       },
       result: 'Záloha, přesun, kontrola a až potom mazání. Tohle pořadí ti jednou zachrání večer.',
       link: ['rm(1)', ubuntu('rm', 1, 'description')],
@@ -866,7 +866,7 @@ const l5 = {
         { text: `Do složky \`${ART}\` smí oba přidávat soubory a ostatní do ní nesmí vůbec.`, check: (S) => nodeAt(S, ART)?.t === 'd' && ['petr', 'jana'].every((user) => [1, 2].every((bit) => may(S, user, ART, bit))) && !stranger(S, ART, [1, 2, 4], 'deploy', 'petr', 'jana') },
       ],
       help: [
-        ['sudo useradd -m -s /bin/bash petr', 'Účet s domovem a shellem.'], ['sudo groupadd grafici', 'Společná skupina.'], ['sudo usermod -aG grafici petr', 'Petr do skupiny.'], ['sudo usermod -aG grafici jana', 'Jana taky, s `-a`, ať nepřijde o mapy.'],
+        ['sudo useradd -m -s /bin/bash petr', 'Účet s domovem a shellem.'], ['sudo groupadd grafici', 'Společná skupina.'], ['sudo usermod -aG grafici petr', 'Petr do skupiny.'], ['sudo usermod -aG grafici jana', 'Jana taky, s -a, ať nepřijde o mapy.'],
         [`mkdir ${ART}`, 'Složka vznikne pod tebou.'], [`sudo chown deploy:grafici ${ART}`, 'Skupinu změň na grafici.'], [`chmod 770 ${ART}`, 'Vlastník a skupina všechno, ostatní nic.'], [`sudo -u petr touch ${ART}/skritek.png`, 'Zkouška Petrovým účtem.'],
       ],
       folder: ART,
@@ -1243,7 +1243,7 @@ function careful(S, rows, step) {
     }
     world = next;
     if (safe === line) return [line, text];
-    return [safe, safe.includes(' && ') ? `V cestě máš vlastní soubor. \`mv\` ho nejdřív uklidí stranou a \`&&\` pustí zbytek, jen když se to povede. ${text}` : 'Je v tom i něco, co nikde jinde nemáš, takže to nemaž a jen přejmenuj.'];
+    return [safe, safe.includes(' && ') ? `V cestě máš vlastní soubor: mv ho nejdřív uklidí stranou a && pustí zbytek, jen když se to povede. ${text}` : 'Je v tom i něco, co nikde jinde nemáš, takže to nemaž a jen přejmenuj.'];
   });
 }
 /** Co krok ukáže místo svého příkazu nebo postupu, když by hráč přišel o něco vlastního. */

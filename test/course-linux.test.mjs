@@ -591,7 +591,10 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
     const { box: blind, screen } = await atTask(id);
     screen.type(line);
     screen.help();
-    for (const { code } of screen.view().step.help) screen.type(code);
+    for (const { code, text } of screen.view().step.help) {
+      assert.doesNotMatch(text, /`/, 'postup se vypisuje jako prostý text');
+      screen.type(code);
+    }
     assert.ok(Object.values(vps(blind.S).fs).some(({ c }) => c === text), `${id}: ${line}`);
   }
   // Ochrana platí i pro krok, do kterého hráč se souborem teprve vstoupí, a svět při tom jen čte.

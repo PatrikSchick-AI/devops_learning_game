@@ -5,8 +5,8 @@ extends Node
 
 ## Stalo se něco, co už je uložené i na serverech, tak ať to byt nedožene až za pár vteřin.
 signal uloz_hned
-## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní.
-signal ohlaseno(u: Dictionary)
+## Hráč se právě teď dozvěděl o události z pravidel. Co přišlo při činnosti nebo v noci, přijde až po ní a `hned` je false.
+signal ohlaseno(u: Dictionary, hned: bool)
 ## Karel už u dveří není. Přijde hned, i když se o tom hráč dozví až po činnosti nebo ráno.
 signal karel_odesel
 ## Hráč začal něco dělat, id je z Obsah.AKCE.
@@ -156,8 +156,8 @@ func _udalost(u: Dictionary) -> void:
 	else: _ohlas(u)
 
 
-func _ohlas(u: Dictionary) -> void:
-	ohlaseno.emit(u)
+func _ohlas(u: Dictionary, hned := true) -> void:
+	ohlaseno.emit(u, hned)
 	match u.typ:
 		&"zprava": hud.oznam("%s: %s" % [u.od, u.text], "info")
 		&"posta": hud.oznam("Nová zpráva od %s: %s" % [u.od, u.text], "info")
@@ -177,7 +177,7 @@ func _dohlas() -> void:
 	_odloz = false
 	var fronta := _odlozene
 	_odlozene = []
-	for u in fronta: _ohlas(u)
+	for u in fronta: _ohlas(u, false)
 	_zmena()
 
 

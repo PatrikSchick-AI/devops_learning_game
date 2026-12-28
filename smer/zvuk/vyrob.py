@@ -6,7 +6,7 @@
 
 Potřebuje ffmpeg a numpy. Stažené nahrávky čeká v .dilna/zvuk (jinou složku nastavíš v SMER_DATA):
 bsb/<číslo>.wav z BigSoundBank a holizna/<název skladby>.mp3. Odkazy jsou v godot/zvuk/ZDROJE.md.
-Časy uvnitř zvuků sedí na pohyby postavy ze smer/blender/ziva.py: kdy dosedne, lehne si nebo kousne.
+Časy uvnitř zvuků sedí na pohyby postavy ze smer/blender/pohyby.py: kdy dosedne, lehne si nebo kousne.
 """
 import os
 import subprocess

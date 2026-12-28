@@ -69,6 +69,7 @@ var _pise := INF
 var _u_dveri: Array[StringName] = []
 var _u_dveri_za := 0.0
 var _perina := 0.0
+var _drzi_klavesu := false
 var _rezim := Rezie.Rezim.BYT
 
 
@@ -92,7 +93,8 @@ func _napoj() -> void:
 	hrac.zacal.connect(func(pohyb: StringName) -> void: _pise = 0.6 if pohyb == &"pise" else INF)
 	ovladani.seda.connect(func(misto: StringName) -> void: _hraj(SEDANI[misto], hrac.global_position))
 	ovladani.vstava.connect(func(misto: StringName) -> void: _hraj(VSTAVANI[misto], hrac.global_position))
-	pocitac.napsano.connect(func() -> void: _hraj(&"klavesa", hrac.global_position, ODSTUP_KLAVES))
+	pocitac.napsano.connect(func() -> void:
+		if not _drzi_klavesu: _hraj(&"klavesa", hrac.global_position, ODSTUP_KLAVES))
 	rezie.cinnost.connect(_cinnost)
 	rezie.rezim_zmenen.connect(func(novy: Rezie.Rezim) -> void: _rezim = novy)
 	rezie.karel_odesel.connect(_u_dveri.clear)
@@ -121,7 +123,7 @@ func _cinnost(id: StringName) -> void:
 	for jmeno: StringName in CINNOSTI.get(id, []): _hraj(jmeno, hrac.global_position)
 
 
-func _ohlaseno(u: Dictionary) -> void:
+func _ohlaseno(u: Dictionary, hned: bool) -> void:
 	match u.typ:
 		&"zprava": _upozorni(&"zprava")
 		&"posta": _upozorni(&"posta")
@@ -131,8 +133,9 @@ func _ohlaseno(u: Dictionary) -> void:
 		&"karel":
 			_u_dveri.assign([&"klepani", &"zvonek"] if u.kde == &"klepe" else [])
 			_u_dveri_za = 0.0
-		# Kurýr zazvoní a uteče. V pravidlech je to obyčejné oznámení, pozná se jen podle textu.
-		&"oznameni" when u.text == Hra.Obsah.NASLEDKY.donaska.text: _hraj(&"zvonek", DVERE)
+		# Kurýr zazvoní a uteče. Přišel-li při činnosti nebo v noci, je dávno pryč a zbylo po něm jen oznámení.
+		# V pravidlech je to obyčejné oznámení, pozná se jen podle textu.
+		&"oznameni" when hned and u.text == Hra.Obsah.NASLEDKY.donaska.text: _hraj(&"zvonek", DVERE)
 
 
 func _upozorni(jmeno: StringName) -> void:
@@ -184,7 +187,8 @@ func _smycka_hraje(jmeno: StringName, ano: bool) -> void:
 
 func _process(delta: float) -> void:
 	_cas += delta
-	if _znelky and _cas >= _dalsi_znelka:
+	# V noci znělky počkají: hráč spí a dozví se to až ráno.
+	if _znelky and _cas >= _dalsi_znelka and _rezim != Rezie.Rezim.NOC:
 		_dalsi_znelka = _cas + ODSTUP_ZNELEK
 		_hraj(_znelky.pop_front())
 	_u_dveri_za -= delta
@@ -241,6 +245,11 @@ func _nastav_sbernice() -> void:
 	AudioServer.set_bus_mute(0, nastaveni.vypnuto)
 
 
+## Držená klávesa v terminálu píše dál, ale cvakla jen jednou.
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey: _drzi_klavesu = e.is_echo()
+
+
 func _unhandled_key_input(e: InputEvent) -> void:
 	var k := e as InputEventKey
 	if not k.pressed or k.echo or k.physical_keycode != KEY_M or k.ctrl_pressed or k.alt_pressed or k.meta_pressed: return
@@ -253,8 +262,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 
 func _uloz() -> void:
-	_neulozeno = false
 	var chyba := Soubor.zapis(ULOZENO, JSON.stringify(nastaveni))
+	_neulozeno = chyba != OK
 	if chyba != OK: hud.oznam("Nastavení zvuku se nepodařilo uložit (%s)." % error_string(chyba), "spatne")
 
 

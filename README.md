@@ -81,7 +81,7 @@ Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `
 | 1 až 8 | počítač, telefon, zprávy, úkoly, dovednosti, inventář, finance, vztahy |
 | mezerník | další věta, jinak pauza |
 | F1, H, F11 | nápověda, skrytí rozhraní, celá obrazovka |
-| M | vypne a zapne všechen zvuk |
+| M | v bytě vypne a zapne všechen zvuk |
 | Esc | zavře okno, vstane od počítače, jinak pauza s hlasitostí, novou hrou a ukončením |
 
 Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery, `zvuk.json` hlasitosti.

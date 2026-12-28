@@ -8,6 +8,7 @@ var zaznelo: Array[Array] = []
 var cas := 0.0
 ## Zvuky, které se rozehrály, a jak nahlas (dB) bylo do dvou vteřin na společné sběrnici Zvuky. Na konci tu musí být všechny.
 var slyset: Dictionary[StringName, float] = {}
+var _dest_na_gauci := 0.0
 
 
 func zkouska() -> void:
@@ -61,6 +62,12 @@ func ozve_se(co: String, jmeno: StringName, od: float, do := 0.2) -> void:
 	await az(func() -> bool: return po(jmeno, od) >= 0.0, do + 0.1)
 	var za := po(jmeno, od)
 	over("%s: %s" % [co, jmeno], za >= 0.0 and za <= do, za)
+
+
+## Jak nahlas je slyšet jedna vrstva prostředí, 0 když nehraje.
+func prostredi(jmeno: StringName) -> float:
+	var p := zvuk._prostredi[jmeno]
+	return p.volume_linear if p.playing else 0.0
 
 
 func hraje_smycka(jmeno: StringName) -> bool:
@@ -119,6 +126,8 @@ func _nabytek_a_svetlo() -> void:
 	over("po koberci se jde tiše", kolikrat(&"krok_koberec", od) > 0 and kolikrat(&"krok", od) > 0, [kolikrat(&"krok_koberec", od), kolikrat(&"krok", od)])
 	await az(func() -> bool: return ovladani.kde == &"gauc")
 	await az(v_byte)
+	await create_timer(1.0).timeout
+	_dest_na_gauci = prostredi(&"dest")
 	od = cas
 	ovladani.jdi_k(&"lampicka")
 	await ozve_se("vstává z gauče", &"gauc_vstat", od)
@@ -162,16 +171,29 @@ func _zakazka() -> void:
 func _terminal() -> void:
 	await _k_pocitaci()
 	var nahlas := zvuk.hudba._sila
+	var huci := prostredi(&"pocitac")
 	await klavesa(KEY_1)
 	await az(func() -> bool: return pocitac.je_otevreny)
 	await most.zeptej_se({"co": "start"})
 	await create_timer(1.5).timeout
 	over("u počítače hraje hudba tišeji", zvuk.hudba._sila < nahlas * 0.6, [nahlas, zvuk.hudba._sila])
+	over("a počítač hučí víc", huci > 0.05 and prostredi(&"pocitac") > huci * 2.0, [huci, prostredi(&"pocitac")])
+	over("vedle okna je déšť slyšet víc než na gauči", prostredi(&"dest") > _dest_na_gauci * 1.1 and _dest_na_gauci > 0.3, [_dest_na_gauci, prostredi(&"dest")])
 	var od := cas
 	for z in "ls":
 		await klavesa(OS.find_keycode_from_string(z.to_upper()), z)
 		await create_timer(0.12).timeout
 	over("každé písmeno v terminálu cvakne", kolikrat(&"klavesa", od) == 2, kolikrat(&"klavesa", od))
+	od = cas
+	for i in 10:
+		var drzi := InputEventKey.new()
+		drzi.keycode = KEY_BACKSPACE
+		drzi.pressed = true
+		drzi.echo = i > 0
+		Input.parse_input_event(drzi)
+		await cekej(5)
+	over("držená klávesa cvakne jen jednou", kolikrat(&"klavesa", od) == 1, kolikrat(&"klavesa", od))
+	await napis("ls")
 	over("postava k tomu nepíše podruhé", not hraje_smycka(&"psani"))
 	od = cas
 	await klavesa(KEY_M, "m")
@@ -298,17 +320,24 @@ func _usne_po_zaklepani() -> void:
 	hra.cas = floorf(hra.cas / Hra.DEN) * Hra.DEN + 22.0 * 60.0
 	await dojdi(&"postel")
 	var od := await _zaklepe("karel_podruhe")
-	hra.plan = [{"co": "karel_podruhe", "cas": hra.cas + 300.0, "kdyz": ""}]
+	hra.plan = [{"co": "donaska", "cas": hra.cas + 120.0, "kdyz": ""}, {"co": "karel_podruhe", "cas": hra.cas + 300.0, "kdyz": ""}]
+	var zasoby := hra.zasoby
 	await vyber(&"postel", &"spat")
 	over("hráč usne dřív, než by zazvonil", rezie.rezim == R.NOC and cas - od < Zvuk.KAREL_CEKA, cas - od)
 	await create_timer(2.5).timeout
+	most.udalosti.emit([{"type": "star", "id": "zkouska", "title": "zkouška", "star": "Samo"}] as Array)
+	var usnul := cas
 	over("a spí v klidu", kolikrat(&"zvonek", od) == 0 and hra.kde_je_karel() == &"pryc", zaznelo.slice(-4))
 	var vstal := await az(func() -> bool:
 		if Engine.get_process_frames() % 30 == 0 and (hud.get("_budik").zvoni or hud.get("_report").otevreno): klavesa(KEY_E)
 		return v_byte(), 90.0)
+	var rano := cas - usnul
+	await ozve_se("hvězda ze serverů se ohlásí", &"mise_splnena", usnul, rano + 1.0)
+	over("ale až ráno", po(&"mise_splnena", usnul) > rano - 0.1, [po(&"mise_splnena", usnul), rano])
 	over("ráno se probudí", vstal and hra.plan.all(func(p: Dictionary) -> bool: return p.co != "karel_podruhe"), hra.plan)
 	await create_timer(2.5).timeout
-	over("kdo v noci odešel, po ránu neklepe", kolikrat(&"klepani", od) == 1 and kolikrat(&"zvonek", od) == 0, zaznelo.slice(-6))
+	over("kdo v noci odešel, po ránu neklepe", kolikrat(&"klepani", od) == 1, zaznelo.slice(-6))
+	over("a noční kurýr nechá nákup, ale po ránu nezvoní", hra.zasoby > zasoby and kolikrat(&"zvonek", od) == 0, [zasoby, hra.zasoby, zaznelo.slice(-6)])
 
 
 ## Po činnosti přijde i deset oznámení naráz. Každý druh zazní jednou a znělky nezačnou všechny ve stejnou chvíli.
@@ -316,7 +345,7 @@ func _davka() -> void:
 	await create_timer(1.5).timeout
 	var od := cas
 	for i in 5:
-		for typ: StringName in [&"posta", &"zprava", &"uroven"]: rezie.ohlaseno.emit({"typ": typ, "text": "zkouška", "od": "zkouška"})
+		for typ: StringName in [&"posta", &"zprava", &"uroven"]: rezie.ohlaseno.emit({"typ": typ, "text": "zkouška", "od": "zkouška"}, true)
 	await create_timer(2.5).timeout
 	var znelky := zaznelo.filter(func(z: Array) -> bool: return z[1] >= od and z[0] in Zvuk.ZNELKY)
 	over("z dávky zazní každý druh jednou, důležitější dřív", znelky.map(func(z: Array) -> StringName: return z[0]) == [&"krok_splnen", &"zprava", &"posta"], znelky)
@@ -348,7 +377,7 @@ func _nastaveni() -> void:
 	over("myš nastaví zvuky naplno", zvuk.nastaveni.zvuky == 100 and hlasitost(&"Zvuky") == 1.0, zvuk.nastaveni)
 	await ozve_se("a nová hlasitost se předvede", &"zprava", od, 0.7)
 	od = cas + 0.001
-	rezie.ohlaseno.emit({"typ": &"zprava", "text": "zkouška", "od": "zkouška"})
+	rezie.ohlaseno.emit({"typ": &"zprava", "text": "zkouška", "od": "zkouška"}, true)
 	await ozve_se("skutečná zpráva hned po ukázce se neztratí", &"zprava", od, 0.7)
 	await klavesa(KEY_M)
 	over("M vypne všechno", zvuk.nastaveni.vypnuto and AudioServer.is_bus_mute(0) and hud.get("_hlasitost")._nastaveni.vypnuto)
@@ -375,6 +404,17 @@ func _nastaveni() -> void:
 	await spust()
 	zvuk = h.get("zvuk")
 	over("změna zůstane, i když hráč okno nezavřel", zvuk.nastaveni == {"hudba": 65, "prostredi": 0, "zvuky": 100, "vypnuto": false}, zvuk.nastaveni)
+	# Na plném disku se uložení nepovede. Než hráč hru zavře, místo uvolní.
+	DirAccess.make_dir_absolute(Zvuk.ULOZENO + ".nove")
+	hud.hlasitost(zvuk.nastaveni)
+	await klavesa(KEY_LEFT)
+	await klavesa(KEY_ESCAPE)
+	await cekej(5)
+	DirAccess.remove_absolute(Zvuk.ULOZENO + ".nove")
+	h.free()
+	await spust()
+	zvuk = h.get("zvuk")
+	over("nepovedené uložení se při zavření hry zopakuje", zvuk.nastaveni.hudba == 60, zvuk.nastaveni)
 	h.free()
 	for obsah: String in ['{"hudba": "nahlas", "prostredi": 1e300, "zvuky": -5, "vypnuto": 1}', "nesmysl[[[", "[1, 2]", ""]:
 		var f := FileAccess.open(Zvuk.ULOZENO, FileAccess.WRITE)

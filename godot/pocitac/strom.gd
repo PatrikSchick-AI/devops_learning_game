@@ -1,6 +1,10 @@
 extends Control
 ## Strom dovedností: větve vedle sebe, témata pod nimi, vpravo podrobnosti vybraného tématu.
 
+## Otevřít zdroj v prohlížeči, nebo projít téma v kurzu krok za krokem.
+signal odkaz(adresa: String)
+signal kurz
+
 const Styl := preload("res://hud/styl.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
 
@@ -87,6 +91,10 @@ func _ukaz(d: Dictionary) -> void:
 	_detail.add_child(hlava)
 	if d.stav == "zamceno": _detail.add_child(Vzhled.v_karte("Rada", Vzhled.bohaty(d.jak, Styl.TEXT, "Jak ji odemknout:")))
 	_detail.add_child(Vzhled.bohaty(d.co))
+	if d.kurz:
+		var b := Vzhled.tlacitko("Projít krok za krokem", kurz.emit, "Hlavni")
+		b.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		_detail.add_child(b)
 	if d.pozor: _detail.add_child(Vzhled.v_karte("Hotovo", Vzhled.bohaty(d.pozor, Styl.TEXT, "Na co si dát pozor:")))
 	for p: Dictionary in d.prikazy:
 		var r := Vzhled.sloupec(0)
@@ -96,12 +104,7 @@ func _ukaz(d: Dictionary) -> void:
 	_detail.add_child(Vzhled.napis("Zdroje (otevřou se v prohlížeči)", "Titulek"))
 	var zdroje := Vzhled.sloupec(4)
 	for z: Dictionary in d.zdroje:
-		var b := Vzhled.tlacitko(z.nazev, OS.shell_open.bind(z.adresa), "Radek")
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.tooltip_text = z.adresa
-		b.add_theme_color_override("font_color", Vzhled.MODRA)
-		zdroje.add_child(b)
+		zdroje.add_child(Vzhled.odkaz(z.nazev, z.adresa, odkaz.emit.bind(z.adresa)))
 	_detail.add_child(zdroje)
 
 

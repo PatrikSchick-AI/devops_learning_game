@@ -1,26 +1,28 @@
 // Editor souborů. Otevírá ho příkaz nano, ukládá do falešného souborového systému.
-import { h } from './dom.js';
+import { h, rich } from './dom.js';
 import * as game from '../engine/game.js';
 
 const GONE = 'Druhé okno zrovna používá terminál samo, nebo tenhle server zmizel. Uložit nejde, text si zkopíruj.';
 
-export function createEditor({ act, solutionFor, onClose }) {
+/** `rules` jsou pravidla mise, nebo kurzu. `guide` vrátí { text, lines }: co má v souboru být, ukáže se to nad ním. */
+export function createEditor({ act, solutionFor, onClose, rules = game, id = 'editor', pasteLabel = 'Vložit řešení z nápovědy', guide = () => null }) {
   let S;
   let lastMode;
   let lost = false; // druhé okno vzalo souboru místo, kam uložit
-  const title = h('h2', { class: 'panel-title', id: 'editor-title' });
-  const area = h('textarea', { class: 'editor-area', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-labelledby': 'editor-title', 'aria-describedby': 'editor-help' });
+  const title = h('h2', { class: 'panel-title', id: `${id}-title` });
+  const hintBox = h('div', { class: 'editor-guide', hidden: true });
+  const area = h('textarea', { class: 'editor-area', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-help` });
   const status = h('p', { class: 'editor-status', role: 'status' });
-  const paste = h('button', { type: 'button', class: 'secondary', onclick: () => { area.value = solutionFor(S.mode.path); area.focus(); say('Vloženo. Přečti si to a pak ulož.'); } }, 'Vložit řešení z nápovědy');
+  const paste = h('button', { type: 'button', class: 'secondary', onclick: () => { area.value = solutionFor(S.mode.path); area.focus(); say('Vloženo. Přečti si to a pak ulož.'); } }, pasteLabel);
   const ask = h('div', { class: 'editor-ask', hidden: true },
     h('span', {}, 'Máš neuložené změny.'),
     h('button', { type: 'button', class: 'primary', onclick: () => { if (save()) close(); } }, 'Uložit a zavřít'),
     h('button', { type: 'button', class: 'secondary', onclick: () => close() }, 'Zahodit'));
-  const dialog = h('dialog', { class: 'editor', 'aria-labelledby': 'editor-title' },
-    h('header', { class: 'panel-head' }, title),
+  const dialog = h('dialog', { class: 'editor', 'aria-labelledby': `${id}-title` },
+    h('header', { class: 'panel-head' }, title), hintBox,
     area, ask,
     h('footer', { class: 'editor-foot' },
-      h('p', { id: 'editor-help', class: 'comment' }, 'Ctrl+S uloží, Ctrl+X nebo Esc zavře, tabulátor vloží dvě mezery.'), status,
+      h('p', { id: `${id}-help`, class: 'comment' }, 'Ctrl+S uloží, Ctrl+X nebo Esc zavře, tabulátor vloží dvě mezery.'), status,
       h('div', { class: 'actions' },
         paste,
         h('button', { type: 'button', class: 'secondary', onclick: () => leave() }, 'Zavřít'),
@@ -37,7 +39,7 @@ export function createEditor({ act, solutionFor, onClose }) {
       say(GONE, true);
       return false;
     }
-    const error = game.saveFile(S, area.value);
+    const error = rules.saveFile(S, area.value);
     if (error) say(error, true);
     else {
       say('Uloženo.');
@@ -48,7 +50,7 @@ export function createEditor({ act, solutionFor, onClose }) {
   function close() {
     dialog.close();
     lost = false;
-    act(() => game.closeEditor(S));
+    act(() => rules.closeEditor(S));
     onClose();
   }
   function leave() {
@@ -99,6 +101,9 @@ export function createEditor({ act, solutionFor, onClose }) {
       area.readOnly = Boolean(readonly);
       ask.hidden = true;
       paste.hidden = !solutionFor(path) || Boolean(readonly);
+      const help = guide(path);
+      hintBox.hidden = !help;
+      hintBox.replaceChildren(...(help ? [...help.lines.map((line) => h('p', {}, rich(line))), help.text ? h('pre', {}, help.text) : ''] : []));
       say(readonly ? 'Jen pro čtení. Na úpravu potřebuješ sudo nano.' : isNew ? 'Nový soubor.' : '', Boolean(readonly));
       dialog.showModal();
       area.focus();

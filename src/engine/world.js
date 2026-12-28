@@ -289,6 +289,13 @@ export const rehearsal = (S, hosts = structuredClone(S.hosts)) => ({
   ...S, hosts, term: [], history: [], discord: [], facts: { ...S.facts }, shell: structuredClone(S.shell), dns: structuredClone(S.dns), remote: { commits: [...S.remote.commits] },
 });
 
+/** Kurz: co příkaz vypisuje. Fakt z toho vznikne, až když to hráč opravdu uvidí, viz `noticed` v course.js. */
+export function noteSeen(S, key, text) {
+  if (!S.course) return;
+  S.course.printed ??= {};
+  S.course.printed[key] = `${S.course.printed[key] ?? ''}${text}\n`.slice(-20000);
+}
+
 export function stamp(clock) {
   const d = new Date(clock * 1000);
   const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];

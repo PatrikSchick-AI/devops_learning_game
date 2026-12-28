@@ -29,6 +29,12 @@ Celá hra jde dohrát jen psaním. Čtyři příkazy patří ke hře, ve skuteč
 
 Všechny ostatní vypíše `help`.
 
+## Kurz krok za krokem
+
+Záložka „Kurz“ učí jedno téma do hloubky: vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz s rozpisem částí, po splnění vysvětlí výpis a odkáže na přesné místo v dokumentaci. Na konci lekce je úkol bez příkazů, postup se dá ukázat.
+
+První téma je SSH, devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče jsou vymyšlené a na skutečný `~/.ssh` hra nesahá.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:
@@ -57,6 +63,8 @@ Statická stránka bez sestavování: HTML, CSS a moduly JavaScriptu.
 | `scripts/server.mjs` | malý server, který hru vydá jen na tomhle počítači |
 | `test`, `e2e` | testy simulace a průchod hrou v prohlížeči |
 
+Lekce kurzu jsou v `src/content/course-ssh.js`: svět, kroky s podmínkou `check`, závěrečný úkol a postup k němu. Co příkaz vypsal, hlásí simulátor přes `noteSeen` a podmínka z toho uvidí jen řádky, které hráči opravdu došly na obrazovku. Hráč v `test/kurz-hrac.mjs` je projde jen podle textu na obrazovce, stejný v simulaci, na webu i ve 3D.
+
 Nový krok mise je objekt v `src/content/missions.js`: `check` pozná hotový stav, `hints` jsou čtyři nápovědy a `solution` vrací příkazy pátého stupně. Testy samy ověří, že řešení krok opravdu splní a že ho nesplní příkaz, který nic nezměnil.
 
 Simulátor umí jen to, co hra potřebuje. Když narazíš na příkaz nebo volbu, kterou nezná, řekne to.
@@ -65,7 +73,7 @@ Simulátor umí jen to, co hra potřebuje. Když narazíš na příkaz nebo volb
 
 PRODUCTION má kolem sebe život. Bydlíš v podkrovní garsonce v Plzni, jíš, spíš, bereš zakázky a servery spravuješ na počítači u okna. Co necháš na serveru špatně, to tě v noci vzbudí. Zatím je hotový první večer, noc a pár dalších dní s Karlem a jeho rezervacemi.
 
-Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `godot/podklady` (viz níž).
+Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20, program `flock` (balíček util-linux, v běžných distribucích už je) a složku `godot/podklady` (viz níž).
 
 ```
 ./spustit.sh          # celá obrazovka
@@ -83,7 +91,7 @@ Potřebuješ Linux, [Godot 4.8](https://godotengine.org), Node.js 20 a složku `
 | F1, H, F11 | nápověda, skrytí rozhraní, celá obrazovka |
 | Esc | zavře okno, vstane od počítače, jinak pauza s ukončením a novou hrou |
 
-Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery.
+Hra se ukládá sama do `~/.local/share/godot/app_userdata/LOCALHOST`: `zivot.json` je byt, `production.json` servery, `production-kurz.json` kurz. Prázdné soubory `.zamek` vedle nich hlídají, aby si dvě spuštěné hry nepřepsaly postup.
 
 | Složka | Obsah |
 |---|---|

@@ -1,11 +1,13 @@
 // Převede stav hry PRODUCTION na data, která kreslí obrazovka počítače v Godotu. Nic v něm nemění.
+import * as course from '../src/engine/course.js';
 import * as game from '../src/engine/game.js';
 import { appOf, clockText, diskPercent, gameHosts, inventory, satisfaction, traffic } from '../src/engine/world.js';
+import { COURSES } from '../src/content/courses.js';
 import { MISSIONS, trouble } from '../src/content/missions.js';
 import { BRANCHES, SKILLS } from '../src/content/skills.js';
 import { serverState } from '../src/ui/map.js';
 import { LEVELS } from '../src/ui/mission.js';
-import { STAGE_HINT, tone } from '../src/ui/terminal.js';
+import { asks, hintOf, tone } from '../src/ui/terminal.js';
 import { advice } from '../src/ui/views.js';
 
 const hvezdy = (S, mission) => mission.stars.map(({ name, text }, i) => ({ nazev: name, text, ma: Boolean(S.stars[mission.id]?.got[i]) }));
@@ -17,20 +19,21 @@ const radky = (S) => S.term.map((row) => ({
 
 function terminal(S) {
   const rezim = S.mode?.type ?? null;
-  const drzi = rezim === 'app' ? 'Hra běží na popředí a drží ti terminál, ukončí ji Ctrl+C. ' : '';
   return {
     radky: radky(S), rezim, server: S.shell.at(-1).host, historie: S.history,
-    vyzva: rezim ? null : game.prompt(S), otazka: rezim === 'hostkey' ? S.mode.prompt : null,
-    rada: rezim && rezim !== 'app' ? '' : drzi + (STAGE_HINT[S.stage] ?? ''),
+    vyzva: rezim ? null : game.prompt(S), otazka: asks(S) ? S.mode.prompt : null,
+    tajne: S.mode?.kind === 'secret', rada: hintOf(S),
   };
 }
 
+const otevreno = (S) => ({ server: S.mode.host, cesta: S.mode.path, obsah: S.mode.content, novy: Boolean(S.mode.isNew), jen_cist: Boolean(S.mode.readonly) });
+
 function editor(S) {
   if (S.mode?.type !== 'editor') return null;
-  const { host, path, content, isNew, readonly } = S.mode;
+  const { path, readonly } = S.mode;
   const step = game.currentStep(S);
   const vse = step && !readonly && S.hints[`${S.mission}.${step.id}`] === 5;
-  return { server: host, cesta: path, obsah: content, novy: Boolean(isNew), jen_cist: Boolean(readonly), reseni: (vse && step.solution(S).find(({ edit }) => edit === path)?.text) || null };
+  return { ...otevreno(S), reseni: (vse && step.solution(S).find(({ edit }) => edit === path)?.text) || null };
 }
 
 function ted(S, step) {
@@ -98,12 +101,38 @@ export function pohled(S) {
   };
 }
 
+const odkaz = (link) => link && { nazev: link.title, adresa: link.url };
+const STAV_LEKCE = { now: 'ted', done: 'hotovo', new: 'nova' };
+const STAV_KROKU = { now: 'ted', done: 'hotovo', later: 'potom' };
+
+/** Kurz krok za krokem: přehled lekcí, výklad ke kroku a jeho vlastní terminál. Texty jsou stejné jako na webu. */
+export function pohledKurzu(S) {
+  const v = course.view(S);
+  const { step } = v;
+  return {
+    nazev: v.course, otevreno: v.opened, zacato: S.course.step > 0 && !v.finished, hotova: v.finished, s_postupem: v.helped, rada: v.advice,
+    lekce: v.lessons.map((l) => ({ id: l.id, cislo: l.number, nazev: l.title, popis: l.about, stav: STAV_LEKCE[l.state], s_postupem: l.helped })),
+    zdroje: v.sources.map(odkaz),
+    ted: { id: v.lesson.id, cislo: v.lesson.number, nazev: v.lesson.title, pripraveno: v.lesson.setup, shrnuti: v.lesson.summary },
+    dalsi: v.next && { id: v.next.id, cislo: v.next.number, nazev: v.next.title },
+    kroky: v.steps.map((k) => ({ nazev: k.title, stav: STAV_KROKU[k.state], vysledek: k.result, odkaz: odkaz(k.link) })),
+    prave: v.just.map((k) => ({ nazev: k.title, vysledek: k.result, odkaz: odkaz(k.link) })),
+    krok: step && {
+      id: step.id, nazev: step.title, proc: step.why, prikaz: step.command, casti: step.parts.map(({ code, text }) => ({ kod: code, text })), potom: step.then,
+      soubor: step.file && { cesta: step.file.path, text: step.file.text }, ukoly: step.goals.map(({ text, met }) => ({ text, ma: met })),
+      postup: step.help && step.help.map(({ code, text }) => ({ kod: code, text })), okno: step.window, jinde: step.elsewhere, hotovo_az: step.done, odkaz: odkaz(step.link),
+    },
+    okna: v.windows.map((o) => ({ server: o.host, aktivni: o.active, tunel: o.busy })),
+    terminal: terminal(S), editor: S.mode?.type === 'editor' ? { ...otevreno(S), reseni: course.wantedText(S, S.mode.path), vloz: 'Vložit obsah z kroku' } : null,
+  };
+}
+
 /** Záložky, které se otevírají zřídka, takže se neposílají s každým příkazem. */
 export const zalozky = {
   strom: (S) => ({
     vetve: BRANCHES.map(({ id, name, gain }) => ({ id, nazev: name, prinos: gain })),
     dovednosti: SKILLS.map((k) => ({
-      id: k.id, vetev: k.branch, nazev: k.name, stav: S.skills[k.id] ? 'ma' : k.unlock ? 'zamceno' : 'priste', jak: k.how ?? null, co: k.what, pozor: k.pitfall ?? null,
+      id: k.id, vetev: k.branch, nazev: k.name, stav: S.skills[k.id] ? 'ma' : k.unlock ? 'zamceno' : 'priste', kurz: COURSES.some(({ skill }) => skill === k.id), jak: k.how ?? null, co: k.what, pozor: k.pitfall ?? null,
       prikazy: (k.commands ?? []).map(([prikaz, dela]) => ({ prikaz, dela })), zdroje: k.sources.map(({ title, url }) => ({ nazev: title, adresa: url })),
     })),
   }),

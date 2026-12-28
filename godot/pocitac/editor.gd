@@ -10,7 +10,14 @@ const Okno := preload("res://pocitac/okno.gd")
 const SIRKA := 1240.0
 const VYSKA := 860.0
 
+## Kde editor leží. Prázdné místo je uprostřed celé plochy, v kurzu zakryje jen terminál, ať jde vedle číst výklad.
+var misto := Rect2():
+	set(kde):
+		misto = kde
+		_rozmisti()
+
 var _soubor: Dictionary = {}
+var _stmivac := ColorRect.new()
 var _okno: Okno
 var _text := TextEdit.new()
 var _stav := Vzhled.napis("", "", false)
@@ -21,13 +28,11 @@ var _otazka := Vzhled.radek(14)
 
 func _ready() -> void:
 	visible = false
-	var stmivac := ColorRect.new()
-	stmivac.color = Color(0.02, 0.03, 0.045, 0.72)
-	stmivac.set_anchors_preset(PRESET_FULL_RECT)
-	add_child(stmivac)
+	_stmivac.color = Color(0.02, 0.03, 0.045, 0.72)
+	add_child(_stmivac)
 	_okno = Okno.new("", " ", 0)
 	add_child(_okno)
-	resized.connect(func() -> void: _okno.umisti(Rect2((size - Vector2(SIRKA, VYSKA)) * 0.5, Vector2(SIRKA, VYSKA))))
+	resized.connect(_rozmisti)
 
 	var v := Vzhled.sloupec(0)
 	var okraj := MarginContainer.new()
@@ -66,6 +71,15 @@ func _ready() -> void:
 	_okno.obsah.add_child(v)
 
 
+func _rozmisti() -> void:
+	if not _okno: return
+	var vedle := misto.has_area()
+	_okno.umisti(misto if vedle else Rect2((size - Vector2(SIRKA, VYSKA)) * 0.5, Vector2(SIRKA, VYSKA)))
+	# Lišta nahoře zůstane pod zámkem i v kurzu, přepnutí jinam by zahodilo rozepsaný text.
+	_stmivac.size = Vector2(size.x, misto.position.y) if vedle else size
+	mouse_filter = MOUSE_FILTER_IGNORE if vedle else MOUSE_FILTER_STOP
+
+
 ## Dostává stav.editor. Rozepsaný text přežije každou odpověď hry, načítá se jen při otevření jiného souboru.
 func nastav(soubor: Variant) -> void:
 	if soubor == null:
@@ -86,6 +100,7 @@ func nastav(soubor: Variant) -> void:
 	_text.scroll_vertical = 0
 	_otazka.visible = false
 	_reseni.visible = soubor.reseni != null
+	_reseni.text = soubor.get("vloz", "Vložit řešení z nápovědy")
 	_uloz.visible = not soubor.jen_cist
 	_rekni("Jen pro čtení. Na úpravu potřebuješ sudo nano." if soubor.jen_cist else "Nový soubor." if soubor.novy else "", soubor.jen_cist)
 	vezmi_fokus()

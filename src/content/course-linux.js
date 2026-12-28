@@ -230,7 +230,7 @@ const ERRORS = [
   [/rm: cannot remove '(.+?)': Is a directory/, ([, path]) => `\`${path}\` je složka. Smaže ji \`rm -r\`, ale i se vším uvnitř, tak se nejdřív podívej dovnitř.`],
   [/cp: cannot overwrite non-directory '(.+?)' with directory/, ([, path]) => `Na místě, kam má složka přijít, leží soubor \`${path}\`. Přejmenuj ho přes \`mv\` a zkopíruj složku znovu.`],
   [/Directory not empty/, '`rmdir` maže jen prázdné složky. S obsahem to umí `rm -r`.'],
-  [/mkdir: .*File exists/, 'Tahle složka už existuje, nic se nestalo. S `-p` by si `mkdir` nestěžoval.'],
+  [/mkdir: .*File exists/, 'Tohle jméno už je obsazené a nic se nestalo. Jestli je to složka, máš hotovo a s `-p` by si `mkdir` ani nestěžoval. Soubor nejdřív přejmenuj.'],
   [/mkdir: .*No such file or directory/, 'Chybí i složka nad ní. Celou cestu naráz založí `mkdir -p`.'],
   [/invalid mode/, 'Tomuhle zápisu práv `chmod` nerozumí. Číslo má tři číslice od 0 do 7, slovní zápis vypadá jako `u+x` nebo `o-r`.'],
   [/invalid (user|group): ‘(.+?)’/, ([, kind, name]) => `${kind === 'user' ? 'Účet' : 'Účet nebo skupinu'} z \`${name}\` server nezná. Podívej se do ${kind === 'user' ? '/etc/passwd' : '/etc/group'}, jestli to není překlep.`],
@@ -243,14 +243,14 @@ const ERRORS = [
   [/cannot lock \/etc\/(passwd|group)/, 'Účty a skupiny smí měnit jen správce. Dej před příkaz `sudo`.'],
   [/(user|group) '(.+?)' already exists/, ([, kind, name]) => `${kind === 'user' ? 'Účet' : 'Skupina'} \`${name}\` už existuje. Znovu ${kind === 'user' ? 'ho' : 'ji'} zakládat nemusíš.`],
   [/(?:group|user) '(.+?)' does not exist|no such user/, ([, name]) => `${name ? `\`${name}\`` : 'Takový účet'} server nezná. Je to překlep, nebo ho musíš nejdřív založit.`],
-  [/Interactive authentication required/, 'Služby smí ovládat jen správce. Dej před `systemctl` ještě `sudo`. Na `status` ho nepotřebuješ. Skutečný server by se místo téhle hlášky zeptal na heslo správce.'],
+  [/Interactive authentication required/, 'Služby smí ovládat jen správce. Dej před `systemctl` ještě `sudo`. Na `status` ho nepotřebuješ. Skutečný server by se místo téhle hlášky zeptal na heslo.'],
   [/not meant to be enabled/, 'Po startu serveru jde zapnout jen služba, která říká kdy. Chybí jí sekce `[Install]` s řádkem `WantedBy=multi-user.target`.'],
   [/has a bad unit file setting/, 'V souboru služby je chyba, takže ji systemd ani nezkusil spustit. Nejčastěji chybí `ExecStart=`, nebo cesta v něm nezačíná lomítkem. Důvod je v `systemctl status`.'],
   [/changed on disk/, 'Soubor služby je jiný než ten, který má systemd v paměti. Načte ho `sudo systemctl daemon-reload`.'],
-  [/Unit (\S+) (?:not found|could not be found)/, ([, name]) => `Službu \`${name}\` systemd nezná. Její soubor musí ležet v \`${UNITS}\` a jmenovat se přesně takhle.`],
+  [/Unit (\S+) (?:not found|could not be found)/, ([, name]) => `Službu \`${name}\` systemd nezná. Soubor vlastní služby patří do \`${UNITS}\` a musí se jmenovat přesně takhle.`],
   [/port (\d+): Address already in use/, ([, port]) => `Port ${port} už drží jiný proces. Dokud neskončí, další se na něj nedostane. Který to je, ukáže \`sudo ss -tlnp\`.`],
   [/status=217\/USER/, 'Účet z řádku `User=` na serveru není. Založ ho, nebo oprav jméno.'],
-  [/status=203\/EXEC/, 'Program z `ExecStart=` nejde spustit: není na té cestě, nebo nemá právo `x`.'],
+  [/status=203\/EXEC/, 'Program z `ExecStart=` nejde spustit: není na té cestě, účet služby ho spustit nesmí, nebo skriptu chybí první řádek `#!/bin/bash`.'],
   [/status=200\/CHDIR/, 'Složka z `WorkingDirectory=` neexistuje, nebo do ní účet služby nesmí.'],
 ];
 
@@ -304,7 +304,7 @@ const l1 = {
       why: 'Kuba píše, že hra je ve `/srv/krypta`. Úplná cesta funguje odkudkoli, protože začíná v kořeni, tedy u samotného `/`.',
       command: `cd ${APP}\nls`, parts: [['cd', 'change directory: přejde do složky'], [APP, 'od kořene do `srv` a v ní do `krypta`']],
       check: (S) => standsIn(S) === APP && listed(S, APP, 'mapy'), shows: ['config.ini', 'mapy'], done: `stojíš v ${APP}`,
-      result: '`cd` nic nevypíše, když se povede. Že jsi jinde, poznáš z cesty před dolarem. Bez výpisu končí v Linuxu většina příkazů, které dopadly dobře.',
+      result: '`cd` většinou nic nevypíše, když se povede. Že jsi jinde, poznáš z cesty před dolarem. Bez výpisu končí v Linuxu většina příkazů, které dopadly dobře.',
       link: ['Bash: cd', bash('Bourne-Shell-Builtins', 'index-cd')],
     },
     {
@@ -396,7 +396,7 @@ const l2 = {
       why: 'Do logu se připisuje na konec, takže to nejnovější je dole. Celý ho číst nemusíš.',
       command: `tail -n 5 ${LOG}`, parts: [['tail', 'konec souboru, `head` je naopak začátek'], ['-n 5', 'posledních pět řádků, bez volby deset']],
       check: (S) => read(S, LOG, ...lines(TODAY).slice(-2)), shows: ['WARN odezva 310 ms'], done: 'vidíš poslední řádky logu',
-      result: 'Každý řádek má čas, závažnost a zprávu. Tenhle tvar má většina logů a dobře se v něm hledá.',
+      result: 'Každý řádek má čas, závažnost a zprávu. Čas a zprávu najdeš skoro v každém logu, závažnost jen v některém.',
       link: ['tail(1): -n', ubuntu('tail', 1, 'n')],
     },
     {
@@ -433,7 +433,7 @@ const l2 = {
     },
     {
       id: 'man', title: 'Zeptej se manuálu', on: NAME,
-      why: 'Volby si nikdo nepamatuje všechny. Příkazy mají vlastní stránku v manuálu, na skutečném serveru anglicky a v `less`, takže ji zavřeš klávesou `q`.',
+      why: 'Volby si nikdo nepamatuje všechny. Skoro každý příkaz má vlastní stránku v manuálu, na skutečném serveru anglicky a v `less`, takže ji zavřeš klávesou `q`.',
       command: 'man grep', parts: [['man', 'manuál'], ['grep', 'příkaz, který tě zajímá']],
       check: (S) => saw(S, 'man', 'print lines that match patterns'), shows: ['NAME', 'SYNOPSIS'], done: 'umíš otevřít manuál',
       result: 'NAME říká, k čemu příkaz je, SYNOPSIS jak ho napsat. Co je v hranatých závorkách, můžeš vynechat, tři tečky znamenají klidně víckrát. Tady je jen výtah, celou stránku máš v odkazu.',
@@ -517,7 +517,7 @@ const l3 = {
     },
     {
       id: 'nano', title: 'Uprav kopii v editoru', on: NAME,
-      why: '`nano` je jednoduchý editor přímo v terminálu. Zkratky má napsané dole, `^` znamená Ctrl: Ctrl+O uloží, Ctrl+X zavře.',
+      why: '`nano` je jednoduchý editor přímo v terminálu. Zkratky má napsané dole, `^` znamená Ctrl: Ctrl+O uloží, Ctrl+X zavře. Skutečné `nano` se při ukládání ještě zeptá na jméno souboru, to potvrdíš Enterem.',
       command: 'nano ~/pokus/config.ini', parts: [['nano', 'otevře soubor k úpravám, neexistující založí']],
       then: ['Změň port na 8081, soubor ulož a zavři. Celý má vypadat takhle:'], file: ['~/pokus/config.ini', settings(8081)],
       check: (S) => !S.mode && portIn(S, `${TRIAL}/config.ini`) === '8081', done: 'kopie má port 8081',
@@ -527,7 +527,7 @@ const l3 = {
     },
     {
       id: 'cp-r', title: 'Zazálohuj celou složku', on: NAME,
-      why: 'Než začneš přesouvat a mazat, udělej kopii. Složku `cp` vezme jen s volbou `-r`.',
+      why: 'Než začneš přesouvat a mazat, udělej kopii. Bez volby `-r` `cp` složku nevezme.',
       command: 'cp -r ~/pokus ~/pokus-zaloha\nls ~/pokus-zaloha', parts: [['-r', 'recursive: i se vším uvnitř'], ['~/pokus-zaloha', 'ještě neexistuje, takže tak se kopie bude jmenovat']],
       check: (S) => portIn(S, `${SPARE}/config.ini`) === '8081', seen: (S) => listed(S, SPARE, 'config.ini'), shows: ['config.ini'], done: 'máš zálohu složky',
       result: 'Kdyby `pokus-zaloha` už existovala, kopie by skončila uvnitř ní jako `pokus-zaloha/pokus`. Na to se chytne každý, takže se po kopírování vždycky podívej.',
@@ -536,7 +536,7 @@ const l3 = {
     },
     {
       id: 'mv', title: 'Přejmenuj soubor', on: NAME,
-      why: 'Zvláštní příkaz na přejmenování není. Je to přesun na jiné jméno, a ten dělá `mv`.',
+      why: 'Zvláštní příkaz na přejmenování nepotřebuješ. Je to přesun na jiné jméno, a ten dělá `mv`.',
       command: 'mv ~/pokus/config.ini ~/pokus/test.ini\nls ~/pokus', parts: [['mv', 'move: přesune, nebo přejmenuje'], ['~/pokus/test.ini', 'nové jméno; kdyby to byla složka, soubor by se přesunul do ní']],
       check: (S) => portIn(S, `${TRIAL}/test.ini`) === '8081' && !nodeAt(S, `${TRIAL}/config.ini`), seen: (S) => listed(S, TRIAL, 'test.ini'), shows: ['test.ini'], done: 'soubor se jmenuje test.ini',
       result: 'Na rozdíl od `cp` je soubor pořád jeden. Pozor, když cíl existuje, `mv` ho přepíše. Zeptá se jen u souboru, do kterého nesmíš psát.',
@@ -654,7 +654,7 @@ const l4 = {
     },
     {
       id: 'spust', title: 'Zkus spustit skript', on: NAME,
-      why: 'Skript je obyčejný text s příkazy. Aby šel spustit, musí mít právo `x`. Tečka a lomítko říkají: vezmi ho z téhle složky.',
+      why: 'Skript je obyčejný text s příkazy. Aby šel spustit rovnou jménem, musí mít právo `x`. Tečka a lomítko říkají: vezmi ho z téhle složky.',
       command: 'cd ~\n./uklid.sh', parts: [['./', 'tahle složka; bez ní by bash hledal jen mezi nainstalovanými programy']],
       check: (S) => modeOf(S, SCRIPT) & 0o100 || (/uklid\.sh/.test(last(S)) && S.shell.at(-1).last === 126), shows: ['./uklid.sh: Permission denied'], done: 'víš, že skript nejde spustit',
       result: '`Permission denied` neznamená, že je skript rozbitý. Jen mu chybí `x`.',
@@ -691,7 +691,7 @@ const l4 = {
       why: 'U složky znamenají práva něco jiného. `r` dovolí vypsat jména, `w` přidávat a mazat soubory a `x` do ní vůbec vstoupit.',
       command: `mkdir -p ${SECRET}\nchmod 700 ${SECRET}\nsudo -u nobody ls ${SECRET}`, parts: [['700', 'vlastník všechno, ostatní nic'], ['sudo -u nobody ls', 'zkouška cizíma očima']],
       check: (S) => modeOf(S, SECRET) === 0o700 && saw(S, 'as:nobody', /cannot open directory '\S*tajne\/?': Permission denied/), shows: ['cannot open directory'], done: 'do složky tajne nikdo cizí nesmí',
-      result: 'Bez `x` na složce se nikdo nedostane ani k souboru uvnitř, i kdyby ten sám měl 777. A naopak: smazat soubor smí ten, kdo má `w` na složce, ne na souboru.',
+      result: 'Bez `x` na složce se nikdo kromě roota nedostane ani k souboru uvnitř, i kdyby ten sám měl 777. A naopak: jestli soubor smíš smazat, rozhoduje `w` na složce, ne na souboru. V `/tmp` navíc každý maže jen svoje.',
       link: ['path_resolution(7): práva cestou', ubuntu('path_resolution', 7, 'Permissions')],
     },
     {
@@ -720,7 +720,7 @@ const l4 = {
         { text: `Složka \`${JURY}\` je sama pro ostatní zavřená, ty do ní smíš.`, check: (S) => may(S, 'deploy', JURY, 1) && may(S, 'deploy', JURY, 4) && nodeAt(S, JURY)?.t === 'd' && !others(S, 'deploy').some((user) => [1, 2, 4].some((bit) => vfs.can(nodeAt(S, JURY), user, bit, vps(S).fs))) },
       ],
       help: [
-        [`ls -la ${CUP}`, 'Kdo má co teď. Všimni si tečky na prvním řádku: do celé složky smíš jen ty.'], [`chmod 755 ${CUP}`, 'Aby se ostatní dostali k tabulce, musí smět do složky nad ní.'],
+        [`ls -la ${CUP}`, 'Kdo má co teď. Všimni si řádku s tečkou: do celé složky smíš jen ty.'], [`chmod 755 ${CUP}`, 'Aby se ostatní dostali k tabulce, musí smět do složky nad ní.'],
         [`chmod 700 ${DRAW}`, 'Spustit, číst i měnit smí jen vlastník.'], [`chmod 644 ${TABLE}`, 'Číst všichni, měnit jen vlastník.'], [`chmod 700 ${JURY}`, 'Složka jen pro tebe.'],
         [`sudo -u nobody cat ${TABLE}`, 'Zkouška cizíma očima: tohle má projít.'], [`sudo -u nobody ls ${JURY}`, 'A tohle ne.'],
       ],
@@ -828,7 +828,7 @@ const l5 = {
       why: 'Než jí napíšeš, že má hotovo, zkus si to jejím účtem.',
       command: `sudo -u jana touch ${MAPS}/jeskyne.map\nls -l ${MAPS}`, parts: [['sudo -u jana', 'pusť příkaz jako jana'], ['touch', 'založí prázdný soubor']],
       needs: [`${MAPS}/`], check: (S) => nodeAt(S, `${MAPS}/jeskyne.map`)?.o === 'jana', seen: (S) => now(S, 'ls', 'jeskyne', MAPS), shows: [/jana +jana .*jeskyne\.map/], done: 'Jana přidala mapu',
-      result: 'Soubor patří Janě a její skupině. Kdybyste si měli mapy navzájem i přepisovat, musela by skupina `mapy` patřit i k souborům.',
+      result: 'Soubor patří Janě a její skupině. Kdybyste si měli mapy navzájem i přepisovat, musela by skupina `mapy` patřit i k souborům a mít u nich `w`.',
       link: ['sudo(8): -u', ubuntu('sudo', 8, 'u')],
       advice: (S) => (!may(S, 'jana', MAPS, 2) ? 'Jana do složky zapisovat nesmí. Zkontroluj přes `id jana`, že je ve skupině `mapy`, a přes `ls -ld`, že ta skupina má u složky `rwx`.' : nodeAt(S, `${MAPS}/jeskyne.map`) ? `Soubor už tam je, ale nepatří Janě. Ukliď ho stranou přes ${setAside(S, `${MAPS}/jeskyne.map`, 'sudo ')} a založ ho znovu přes \`sudo -u jana\`.` : null),
     },
@@ -912,7 +912,7 @@ const l6 = {
     },
     {
       id: 'aux', title: 'Najdi, co žere procesor', on: NAME,
-      why: 'Zajímají tě všechny procesy, seřazené od nejnáročnějšího. Živě totéž ukazuje `top`, ten ale simulátor neumí.',
+      why: 'Zajímají tě všechny procesy, seřazené od nejnáročnějšího. Procesor je tu průměr od spuštění procesu. Kolik si bere právě teď, ukazuje `top`, ten ale simulátor neumí.',
       command: 'ps aux --sort=-%cpu | head -n 5', parts: [['aux', 'všechny procesy všech účtů i s jejich zátěží'], ['--sort=-%cpu', 'podle procesoru, minus znamená od největšího'], ['| head -n 5', 'z výpisu jen prvních pět řádků']],
       check: (S) => saw(S, 'ps', /^deploy +2214 +9\d\.\d.*nahledy$/m), shows: ['%CPU', 'nahledy'], done: 'víš, že procesor bere program nahledy',
       result: `Sloupec \`%CPU\` ukazuje u \`nahledy\` přes devadesát procent jednoho jádra. \`USER\` je účet, pod kterým běží, \`PID\` číslo a \`COMMAND\` příkaz.`,
@@ -929,7 +929,7 @@ const l6 = {
     },
     {
       id: 'term', title: 'Požádej ho, ať skončí', on: NAME,
-      why: '`kill` posílá procesu signál. Bez volby je to `TERM`, zdvořilá žádost: program si stihne uložit data a uklidit po sobě.',
+      why: '`kill` posílá procesu signál. Bez volby je to `TERM`, zdvořilá žádost: program, který s ní počítá, si stihne uložit data a uklidit po sobě.',
       command: `kill ${THUMBS_PID}\nls ${APP}/*.lock`, parts: [['kill', 'pošle signál, výchozí je TERM'], [String(THUMBS_PID), 'číslo procesu, u tebe na serveru bude jiné']],
       check: (S) => !procOf(S, THUMBS) && !nodeAt(S, LOCK(THUMBS)), seen: (S) => !nodeAt(S, LOCK(COPIER)) || now(S, 'ls', 'kopirka.lock'), shows: ['kopirka.lock', (S, output) => !output.includes('nahledy.lock')], done: 'nahledy skončil a uklidil si zámek',
       result: '`kill` nic nevypsal, takže signál odešel. Program skončil sám a svůj zámek po sobě smazal. Zůstal jen ten druhý.',
@@ -1004,7 +1004,7 @@ const l6 = {
       },
     },
   ],
-  summary: ['`ps aux` ukáže všechno, co běží, `pgrep -a` najde číslo podle jména.', '`kill` pošle `TERM`: program se ukončí sám a uklidí po sobě.', '`kill -KILL` ukončí program hned a bez úklidu. Až když `TERM` nepomohl.'],
+  summary: ['`ps aux` ukáže všechno, co běží, `pgrep -a` najde číslo podle jména.', '`kill` pošle `TERM`: program se ukončí sám, a když to umí, uklidí po sobě.', '`kill -KILL` ukončí program hned a bez úklidu. Až když `TERM` nepomohl.'],
 };
 
 // ---------------------------------------------------------------- 7. služby
@@ -1158,7 +1158,7 @@ const l7 = {
       },
     },
   ],
-  summary: ['`start` spustí teď, `enable` po startu serveru, `enable --now` obojí.', 'Služba je soubor v `/etc/systemd/system`. Po změně patří `daemon-reload` a `restart`.', 'Když neběží: `systemctl status`, potom `journalctl -u jméno`.', 'Služba má mít vlastní účet a číst jen to, co potřebuje.'],
+  summary: ['`start` spustí teď, `enable` po startu serveru, `enable --now` obojí.', 'Vlastní služba je soubor v `/etc/systemd/system`. Po změně patří `daemon-reload` a `restart`.', 'Když neběží: `systemctl status`, potom `journalctl -u jméno`.', 'Služba má mít vlastní účet a číst jen to, co potřebuje.'],
 };
 
 // ---------------------------------------------------------------- téma

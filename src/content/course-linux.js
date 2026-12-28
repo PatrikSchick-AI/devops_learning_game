@@ -385,7 +385,7 @@ const FAILURES = rowsOf(YESTERDAY, 'ERROR');
 /** Ve výsledném souboru je i něco, co z logu není. To si tam dal hráč, takže se nepřepisuje. */
 function foreignRows(S, name) {
   const path = `${HOME}/${name}`;
-  if (plain(textOf(S, path)).every((row) => lines(TODAY + YESTERDAY).includes(row) || row.endsWith(GHOSTS.name))) return null;
+  if (plain(textOf(S, path)).every((row) => lines(TODAY + YESTERDAY).includes(row))) return null;
   return `V \`${short(path)}\` je i něco jiného než řádky z logu. \`>\` by to přepsalo, tak si to nejdřív ukliď stranou: ${setAside(S, path)}.`;
 }
 const sameRows = (text, wanted) => { const rows = plain(text); return rows.length === wanted.length && wanted.every((row) => rows.includes(row)); };
@@ -454,7 +454,7 @@ const l2 = {
       id: 'presmeruj', title: 'Ulož si výsledek do souboru', on: NAME,
       why: 'Výpis nemusí skončit na obrazovce. Znak `>` ho pošle do souboru. Pozor, když soubor existuje, bez ptaní ho přepíše.',
       command: `grep WARN ${LOG} > ~/varovani.txt\ncat ~/varovani.txt`, parts: [['>', 'výstup zapíše do souboru, starý obsah zmizí'], ['>>', 'totéž, ale připíše na konec'], ['~/varovani.txt', 'soubor v domovské složce']],
-      needs: [[LOG, TODAY]], check: (S) => sameRows(textOf(S, `${HOME}/varovani.txt`), rowsOf(TODAY, 'WARN')), seen: (S) => now(S, 'cat', 'WARN'), spends: (S) => (foreignRows(S, 'varovani.txt') ? [] : [`${HOME}/varovani.txt`]), shows: ['WARN odezva 240 ms'], done: 'varování jsou uložená v souboru',
+      needs: [[LOG, TODAY]], check: (S) => sameRows(textOf(S, `${HOME}/varovani.txt`), rowsOf(TODAY, 'WARN')), seen: (S) => now(S, 'cat', 'WARN'), shows: ['WARN odezva 240 ms'], done: 'varování jsou uložená v souboru',
       result: 'První příkaz nevypsal nic, protože všechno šlo do souboru. Druhý ukázal, že tam opravdu je.',
       link: ['Bash: přesměrování výstupu', bash('Redirections', 'Redirecting-Output')],
       advice: (S) => (nodeAt(S, `${HOME}/varovani.txt`) ? foreignRows(S, 'varovani.txt') ?? `V \`~/varovani.txt\` nejsou právě ta dvě varování z dnešního logu. Pusť první řádek znovu, \`>\` soubor přepíše.` : null),
@@ -471,7 +471,6 @@ const l2 = {
         [`grep ERROR ${LOG}.1 > ~/chyby.txt`, 'Vybere chyby a rovnou je uloží.'], ['cat ~/chyby.txt', 'Mají být čtyři.'],
         ['find /srv -name duchove.ini > ~/kde.txt', 'Hledat můžeš od /srv, projde se všechno pod ním.'], ['cat ~/kde.txt', 'Jedna úplná cesta.'],
       ],
-      spends: (S) => ['chyby.txt', 'kde.txt'].filter((name) => !foreignRows(S, name)).map((name) => `${HOME}/${name}`),
       result: 'Čtyři chyby a jedna cesta. Včerejší pád databáze by sis v celém logu hledal o dost dýl.',
       link: ['find(1): -name', ubuntu('find', 1, 'Tests')],
       advice(S, output) {
@@ -681,7 +680,7 @@ const l4 = {
       link: ['Bash: návratový kód 126', bash('Exit-Status', 'Exit-Status')],
     },
     {
-      id: 'x', title: 'Přidej právo ke spuštění', on: NAME, spends: (S) => [`${APP}/logs/nahled.tmp`].filter((path) => textOf(S, path) === GAME[path][0]),
+      id: 'x', title: 'Přidej právo ke spuštění', on: NAME, spends: [`${APP}/logs/nahled.tmp`],
       why: 'Přidej jen to, co chybí, a jen tomu, kdo to potřebuje. Tady vlastníkovi právo spustit.',
       command: 'chmod u+x uklid.sh\n./uklid.sh', from: HOME, parts: [['chmod', 'změní práva'], ['u', 'user: vlastník; `g` je skupina, `o` ostatní, `a` všichni'], ['+x', 'přidej spuštění; `-x` by ho vzalo']],
       needs: [[SCRIPT, SWEEP]], check: (S) => modeOf(S, SCRIPT) & 0o100 && !nodeAt(S, `${APP}/logs/nahled.tmp`), shows: ['uklizeno'], done: 'skript běží',
@@ -715,7 +714,7 @@ const l4 = {
       link: ['path_resolution(7): práva cestou', ubuntu('path_resolution', 7, 'Permissions')],
     },
     {
-      id: '777', title: 'Podívej se, co udělá 777', on: NAME, spends: () => [PRICES],
+      id: '777', title: 'Podívej se, co udělá 777', on: NAME, spends: [PRICES],
       why: 'Na internetu najdeš radu „dej tomu 777 a pojede to“. Vyzkoušej si na ceníku ve hře, co to znamená.',
       command: `chmod 777 ${PRICES}\necho 'meč = 0' | sudo -u nobody tee ${PRICES}\ncat ${PRICES}`, parts: [['777', 'všichni smí všechno'], ['|', 'pošle výstup prvního příkazu do druhého'], ['tee', 'zapíše do souboru, co dostane']],
       check: (S) => textOf(S, PRICES).trim() === 'meč = 0' && saw(S, 'as:nobody', 'meč = 0'), shows: ['meč = 0'], done: 'cizí účet přepsal ceník',
@@ -1208,42 +1207,51 @@ function tried(S, line) {
   runText(makeContext(copy, { host: NAME, user: 'deploy', cwd: S.shell.at(-1).cwd, emit() {}, muted: true }), line);
   return copy;
 }
-/** Soubor, na jehož místo má přijít něco jiného: složka kroku, nebo text do editoru, když v souboru zatím není ani řádek z ukázky. */
-function inTheWay(S, line, text, folder) {
-  if (folder && nodeAt(S, folder)?.t === 'f' && line === `mkdir ${short(folder)}`) return folder;
-  const path = /^(?:sudo )?nano (\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
-  const own = path && nodeAt(S, path)?.t === 'f' ? lines(textOf(S, path)) : [];
-  return own.length && !own.some((row) => lines(text).includes(row)) ? path : null;
-}
-/** Soubor, o který by hráč příkazem přišel: přepsal se, nebo zmizel a stejný nikde jinde není. Nepočítají se zámky po programech, účty a to, co má krok zničit (`spends`). */
-function endangered(S, after, { spends = () => [] }) {
+/** Soubor, o který by hráč příkazem přišel: přepsal se, nebo zmizel a stejný nikde jinde není. Nepočítají se zámky po programech, účty a soubory hry, které má krok zničit (`spends`). */
+function endangered(S, after, { spends = [] }) {
   const [{ fs }, next] = [vps(S), vps(after).fs];
   const left = Object.values(next).filter(({ t }) => t === 'f');
-  const skip = [PASSWD, GROUP, '/etc/shadow', ...spends(S)];
   return Object.keys(fs).find((path) => {
     const { t, c, o, m } = fs[path];
     const same = (node) => node.c === c && node.o === o && node.m === m;
-    if (t !== 'f' || skip.includes(path) || isLock(fs, path) || left.some((node) => node.from === path && node.c.startsWith(c))) return false;
+    if (t !== 'f' || [PASSWD, GROUP, '/etc/shadow'].includes(path) || isLock(fs, path) || left.some((node) => node.from === path && node.c.startsWith(c))) return false;
+    if (spends.includes(path)) return c !== GAME[path][0] && !left.some((node) => node.c === c);
     return next[path] ? !same(next[path]) : c === '' || !left.some(same);
   });
+}
+/** Příkaz, který soubor schová dřív, než ho řádek změní, nebo null. Místo `rm` se jen přejmenuje, a co musí zůstat i na svém místě, to se zkopíruje. */
+function rescue(S, line, text, next, step) {
+  const edited = /^(?:sudo )?nano (\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
+  const [, from, to] = (/^cp -r (\S+) (\S+)$/.exec(line) ?? []).map((path) => path.replace(/^~/, HOME));
+  const inner = to && (nodeAt(S, to)?.t === 'd' ? `${to}/${vfs.base(from)}` : to); // `cp -r` do složky, která už je, kopíruje dovnitř
+  const ours = edited && nodeAt(S, edited)?.t === 'f' && lines(textOf(S, edited)).some((row) => !lines(text).includes(row));
+  const alone = ours && !Object.entries(vps(S).fs).some(([path, { c }]) => path !== edited && c === textOf(S, edited));
+  const folder = step.folder && nodeAt(S, step.folder)?.t === 'f' && line === `mkdir ${short(step.folder)}` ? step.folder : null;
+  const path = (alone && edited) || folder || endangered(S, next, step);
+  if (!path) return null;
+  const whole = inner && path.startsWith(`${inner}/`) ? inner : path;
+  const sudo = sudoIn(S, vfs.parent(whole));
+  return path === edited || step.spends?.includes(path) ? `${sudo}cp ${short(path)} ${short(vfs.spare(vps(S).fs, path))}` : moveAway(S, whole, sudo);
 }
 /** Ukázané řádky [příkaz, vysvětlení] tak, aby hráče nepřipravily o nic, co si na jejich cestu uložil. Každý se nejdřív zkusí na kopii světa. */
 function careful(S, rows, step) {
   let world = S;
   return rows.map(([line, text = '']) => {
-    const place = inTheWay(world, line, text, step.folder);
-    let safe = place ? `${moveAway(world, place, sudoIn(world, vfs.parent(place)))} && ${line}` : line;
-    let next = tried(world, safe);
-    for (let n = 0, path; n < 50 && !place && (path = endangered(world, next, step)); n += 1) {
-      const doomed = /^rm (?:-\w+ )?(\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
-      const aside = moveAway(world, doomed ?? path, sudoIn(world, vfs.parent(doomed ?? path)));
-      safe = doomed ? aside : `${aside} && ${safe}`;
-      next = tried(world, safe);
-      if (doomed) break;
+    const doomed = /^rm (?:-\w+ )?(\S+)$/.exec(line)?.[1].replace(/^~/, HOME);
+    const saves = [];
+    let next = tried(world, line);
+    for (let save; (save = rescue(world, line, text, next, step)) && !saves.includes(save);) {
+      if (doomed) {
+        const aside = moveAway(world, doomed, sudoIn(world, vfs.parent(doomed)));
+        world = tried(world, aside);
+        return [aside, 'Je v tom i něco, co nikde jinde nemáš, takže to nemaž a jen přejmenuj.'];
+      }
+      saves.push(save);
+      world = tried(world, save);
+      next = tried(world, line);
     }
     world = next;
-    if (safe === line) return [line, text];
-    return [safe, safe.includes(' && ') ? `V cestě máš vlastní soubor: mv ho nejdřív uklidí stranou a && pustí zbytek, jen když se to povede. ${text}` : 'Je v tom i něco, co nikde jinde nemáš, takže to nemaž a jen přejmenuj.'];
+    return saves.length ? [[...saves, line].join(' && '), `V cestě máš vlastní soubor: ${saves[0].replace(/^sudo /, '').slice(0, 2)} ho nejdřív uklidí stranou a && pustí zbytek, jen když se to povede. ${text}`] : [line, text];
   });
 }
 /** Co krok ukáže místo svého příkazu nebo postupu, když by hráč přišel o něco vlastního. */
@@ -1251,7 +1259,8 @@ function instead(S, step) {
   if (S.shell.at(-1).host !== NAME || (step.goals && !S.course.helped)) return null;
   if (step.goals) return { help: careful(S, step.rows?.(S) ?? step.help, step) };
   const command = careful(S, step.command.split('\n').map((line) => [line, step.file?.[1]]), step).map(([line]) => line).join('\n');
-  return command === step.command ? null : { command, parts: [['mv', 'uklidí stranou tvůj soubor, o který bys jinak přišel'], ...(command.includes(' && ') ? [['&&', 'zbytek pustí, jen když se to povede']] : []), ...step.parts] };
+  const by = /^(?:sudo )?(mv|cp) /m.exec(command)?.[1];
+  return command === step.command ? null : { command, parts: [[by, `${by === 'cp' ? 'schová kopii tvého souboru' : 'uklidí stranou tvůj soubor'}, o který bys jinak přišel`], ...(command.includes(' && ') ? [['&&', 'zbytek pustí, jen když se to povede']] : []), ...step.parts] };
 }
 
 /** Krok se `seen` platí, až když se hráč na výsledek i podíval. */

@@ -564,8 +564,8 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
   // Úklid po Kubovi: co se nezkopíruje, co už v záloze leží a mapa s vlastními právy.
   for (const [line, check, left] of [
     ['echo poklad > stahovani/moje.map; chmod 200 stahovani/moje.map', 'sudo cat stahovani_stary/moje.map', 'poklad\n'],
-    ['mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map_stary', 'poklad\n'],
-    ['cp -r stahovani zaloha; mkdir zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani/drak.map_stary', 'poklad\n'],
+    ['mkdir -p zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani_stary/drak.map', 'poklad\n'],
+    ['cp -r stahovani zaloha; mkdir zaloha/stahovani; echo poklad > zaloha/stahovani/drak.map', 'cat zaloha/stahovani_stary/drak.map', 'poklad\n'],
     ['mkdir mapy; cp stahovani/drak.map mapy/; chmod 600 mapy/drak.map', "stat -c '%a' mapy/drak.map_stary", '600\n'],
   ]) {
     const tidy = await atTask('soubory');
@@ -604,17 +604,30 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
     await createPlayer(screenOf(before)).lesson();
     says(before.S, `cat ${place}`, 'poklad\n');
   }
-  // Do editoru patří celý nový text, takže cizí obsah jde stranou. Rozepsaný vlastní pokus ne.
-  const units = start('sluzby');
-  type(units.S, 'echo poklad | sudo tee /etc/systemd/system/krypta-test.service /etc/systemd/system/turnaj.service');
-  await createPlayer(screenOf(units)).lesson();
-  says(units.S, 'cd /etc/systemd/system; cat krypta-test.service_stary turnaj.service_stary', 'poklad\npoklad\n');
+  // Čí je obsah, to se nehádá: podobný ukázce, delší než ukázka i na místě souboru, který má krok zničit.
+  const unit = '[Unit]\\nDescription=Poklad\\n[Service]\\nExecStart=/srv/vlastni\\n';
+  for (const [id, line, text, left = 1] of [
+    ['cteni', 'echo chybi mi duchove.ini | tee chyby.txt varovani.txt', 'chybi mi duchove.ini\n', 2], ['prava', 'echo poklad > /srv/krypta/cenik.txt', 'poklad\n'],
+    ['sluzby', `printf "${unit}" | sudo tee /etc/systemd/system/krypta-test.service /etc/systemd/system/turnaj.service`, unit.replaceAll('\\n', '\n')],
+  ]) {
+    const own = start(id);
+    type(own.S, line);
+    await createPlayer(screenOf(own)).lesson();
+    assert.equal(Object.values(vps(own.S).fs).filter(({ c }) => c === text).length, left, id);
+  }
+  const many = await atTask('soubory');
+  many.screen.type('mkdir -p zaloha/stahovani');
+  for (let i = 1; i <= 60; i += 1) many.screen.type(`echo moje${i} > zaloha/stahovani/f${i}; echo x > stahovani/f${i}`);
+  await many.player.lesson();
+  says(many.box.S, 'cat zaloha/stahovani_stary/f* | grep -c moje', '60\n');
+  // Rozepsaný pokus zůstane v editoru a jednou se schová.
   const draft = at('soubory', 'nano');
   const shown = () => screenOf(draft).view().step.command;
-  type(draft.S, "sed -i 's/8080/808/' ~/pokus/config.ini");
   assert.equal(shown(), 'nano ~/pokus/config.ini');
-  type(draft.S, 'echo poklad > ~/pokus/config.ini');
-  assert.equal(shown(), 'mv ~/pokus/config.ini ~/pokus/config.ini_stary && nano ~/pokus/config.ini');
+  type(draft.S, "sed -i 's/8080/808/' ~/pokus/config.ini");
+  assert.equal(shown(), 'cp ~/pokus/config.ini ~/pokus/config.ini_stary && nano ~/pokus/config.ini');
+  type(draft.S, 'cp ~/pokus/config.ini ~/pokus/config.ini_stary');
+  assert.equal(shown(), 'nano ~/pokus/config.ini');
   const still = await atTask('soubory');
   still.screen.type('echo poklad > mapy');
   still.screen.help();

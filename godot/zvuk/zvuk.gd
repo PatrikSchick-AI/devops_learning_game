@@ -97,6 +97,7 @@ func _napoj() -> void:
 	ovladani.vstava.connect(func(misto: StringName) -> void: _hraj(VSTAVANI[misto], hrac.global_position))
 	pocitac.napsano.connect(func() -> void:
 		if not _drzi_klavesu: _hraj(&"klavesa", hrac.global_position, ODSTUP_KLAVES))
+	pocitac.v_kurzu_hotovo.connect(func(druh: String) -> void: _upozorni(&"mise_splnena" if druh == "lekce" else &"krok_splnen"))
 	rezie.cinnost.connect(_cinnost)
 	rezie.rezim_zmenen.connect(func(novy: Rezie.Rezim) -> void: _rezim = novy)
 	rezie.stalo_se.connect(_stalo_se)

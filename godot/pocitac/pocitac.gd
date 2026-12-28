@@ -7,6 +7,8 @@ signal zavreno
 signal chce_spat
 ## Stisk klávesy do terminálu nebo editoru, podle něj postava píše.
 signal napsano
+## V kurzu je hotový "krok" nebo celá "lekce". Totéž ve hře hlásí most.
+signal v_kurzu_hotovo(druh: String)
 
 const Styl := preload("res://hud/styl.gd")
 const Sklo := preload("res://hud/sklo.gd")
@@ -195,7 +197,9 @@ func _posli_kurz(dotaz: Dictionary, zpet := Callable()) -> void:
 	most.posli(cely, func(o: Dictionary) -> void:
 		if o.ok:
 			_stav_kurzu = o.kurz
-			for s: Dictionary in o.splneno: _prubeh.oznam(OZNAMENI_KURZU[s.druh], s.nazev)
+			for s: Dictionary in o.splneno:
+				_prubeh.oznam(OZNAMENI_KURZU[s.druh], s.nazev)
+				v_kurzu_hotovo.emit(s.druh)
 			if _zalozka == "kurz": _prekresli_kurz()
 		elif most.bezi: _prubeh.oznam("Tohle se nepovedlo", o.chyba, true)
 		if zpet.is_valid(): zpet.call(o)

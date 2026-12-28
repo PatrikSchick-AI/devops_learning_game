@@ -144,6 +144,32 @@ func _k_pocitaci() -> void:
 	await cekej(15)
 
 
+## Projde první lekci kurzu. Ten má vlastní svět a hotové kroky hlásí jinudy než mise.
+func _kurz() -> void:
+	await klavesa(KEY_F2)
+	await az(func() -> bool: return not pocitac._stav_kurzu.is_empty())
+	(pocitac._kurz.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Začít")[0] as Button).pressed.emit()
+	await az(pocitac._v_lekci)
+	await create_timer(1.5).timeout
+	for radek: String in ["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes", "vlak-mlha-42", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "exit", "cat ~/.ssh/known_hosts", "ssh deploy@203.0.113.11", "vlak-mlha-42",
+			"exit", "ssh deploy@203.0.113.12", "yes", "pes-okno-17", "exit"]:
+		var od := cas
+		var hotovo: int = pocitac._kurz._poradi(pocitac._stav_kurzu)
+		await napis(radek)
+		over("v kurzu cvakají klávesy", kolikrat(&"klavesa", od) > 0)
+		var pred := pocitac._stav_kurzu
+		var odeslano := cas
+		await klavesa(KEY_ENTER)
+		await az(func() -> bool: return not is_same(pocitac._stav_kurzu, pred))
+		if pocitac._stav_kurzu.hotova: break
+		if pocitac._kurz._poradi(pocitac._stav_kurzu) > hotovo: await ozve_se("krok kurzu je hotový", &"krok_splnen", odeslano, 0.5)
+		await create_timer(0.7).timeout
+		over("a zazní jednou", kolikrat(&"krok_splnen", od) == pocitac._kurz._poradi(pocitac._stav_kurzu) - hotovo, zaznelo.slice(-4))
+	over("první lekce je hotová", pocitac._stav_kurzu.hotova, pocitac._stav_kurzu.krok)
+	await ozve_se("hotová lekce zní jako splněná mise", &"mise_splnena", cas - 0.2, 0.7)
+	await create_timer(1.5).timeout
+
+
 ## Dodělá zakázku, na kterou si Karel nechal ještě den. Každé sezení je jeden krok úkolu.
 func _zakazka() -> void:
 	await _k_pocitaci()
@@ -206,6 +232,7 @@ func _terminal() -> void:
 	over("kurýr je slyšet i od terminálu", kolikrat(&"zvonek", od) == 1 and rezie.rezim == R.POCITAC, zaznelo.slice(-6))
 	await ozve_se("splněný krok", &"krok_splnen", od, 4.0)
 	await ozve_se("splněná mise", &"mise_splnena", od, 6.0)
+	await _kurz()
 	await od_pocitace()
 	await cekej(90)
 

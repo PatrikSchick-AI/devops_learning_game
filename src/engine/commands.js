@@ -81,12 +81,12 @@ function split(args, valued = '', long = {}) {
  * Totéž pro příkazy, které něco mění. Volbu, kterou simulátor neumí, musí odmítnout:
  * potichu přeskočené `cp -n` nebo `rm -i` by udělalo přesně to, čemu měla volba zabránit.
  */
-function strict(ctx, name, args, known, valued = '') {
+export function strict(ctx, name, args, known, valued = '') {
   return understood(ctx, name, args, known, valued, { '--recursive': 'r', '--force': 'f', '--parents': 'p', '--append': 'a', '--verbose': 'v' }, ', nic se nezměnilo');
 }
 
 /** Totéž pro příkazy, které jen čtou. Bez volby, kterou simulátor neumí, by ukázaly něco jiného, než o co si hráč řekl. */
-const reading = (ctx, name, args, known, valued = '', long = {}) => understood(ctx, name, args, known, valued, { '--color': '', '--color=auto': '', ...long }, '');
+export const reading = (ctx, name, args, known, valued = '', long = {}) => understood(ctx, name, args, known, valued, { '--color': '', '--color=auto': '', ...long }, '');
 
 /** Rozdělené parametry, nebo null a hláška, když je mezi nimi neznámá volba. `ending` ji uzavře. */
 function understood(ctx, name, args, known, valued, long, ending) {
@@ -99,20 +99,20 @@ function understood(ctx, name, args, known, valued, long, ending) {
 }
 
 /** Každý cíl zvlášť: chyba u jednoho ostatní nezastaví, ale příkaz skončí s jedničkou. */
-const each = (ctx, name, words, work, label = (word) => word) => {
+export const each = (ctx, name, words, work, label = (word) => word) => {
   if (!words.length) ctx.err(`${name}: missing operand\n`);
   return words.reduce((code, word) => guard(ctx, name, label(word), () => work(word)) || code, words.length ? 0 : 1);
 };
 
 /** Uzel, který musí existovat a na který uživatel dosáhne. */
-function existing(ctx, word) {
+export function existing(ctx, word) {
   const { node, problem } = look(ctx, word);
   if (!node) throw new vfs.FsError(problem);
   return node;
 }
 
 /** Texty ze souborů, nebo ze vstupu roury. */
-function inputs(ctx, name, files) {
+function inputs(ctx, name, files, label = (file) => file) {
   if (!files.length) {
     if (ctx.stdin === null) ctx.err(`simulátor: ${name} by teď čekal, co napíšeš na klávesnici. To tady nejde, dej mu soubor nebo rouru; nový soubor napiš v nano\n`);
     return { list: [{ name: '', text: ctx.stdin ?? '' }], code: 0 };
@@ -121,7 +121,7 @@ function inputs(ctx, name, files) {
   let stdin = ctx.stdin ?? ''; // vstup jde přečíst jen jednou
   const list = [];
   for (const file of files) {
-    const failed = guard(ctx, name, file, () => {
+    const failed = guard(ctx, name, label(file, look(ctx, file).node?.t === 'd'), () => {
       list.push({ name: file, text: file === '-' ? stdin : ctx.read(file) });
       if (file === '-') stdin = '';
     });
@@ -161,7 +161,7 @@ function list(ctx, args) {
       code = 2;
       continue;
     }
-    if (node.t === 'd' && !vfs.can(node, ctx.user, 4)) {
+    if (node.t === 'd' && !vfs.can(node, ctx.user, 4, ctx.fs)) {
       ctx.err(`ls: cannot open directory '${target}': Permission denied\n`);
       code = 2;
       continue;
@@ -172,7 +172,7 @@ function list(ctx, args) {
     if (ctx.S.course && flags.has('a') && !flags.has('d') && node.t === 'd') names = ['.', '..', ...names]; // práva samotné složky jsou v kurzu to hlavní
     const row = (name) => {
       const item = name === '.' && node.t === 'd' ? node : name === '..' ? ctx.fs[vfs.parent(path)] : node.t === 'd' && !flags.has('d') ? ctx.fs[path === '/' ? `/${name}` : `${path}/${name}`] : node;
-      if (item !== node && !vfs.can(node, ctx.user, 1)) return `?????????? ? ?      ?                        ${name}\n`;
+      if (item !== node && !vfs.can(node, ctx.user, 1, ctx.fs)) return `?????????? ? ?      ?                        ${name}\n`;
       bigLog(ctx, item);
       const size = vfs.sizeOf(item);
       return `${vfs.modeText(item)} 1 ${item.o.padEnd(6)} ${String(flags.has('h') ? vfs.human(size) : size).padStart(flags.has('h') ? 5 : 11)} ${stamp(ctx.S.clock).slice(0, 12)} ${name}${item.t === 'd' && !/^\.\.?$/.test(name) ? '/' : ''}\n`;
@@ -230,6 +230,28 @@ function removeFiles(ctx, args) {
   }, (word) => `cannot remove '${word}'`);
 }
 
+/** Jeden soubor pro cp nebo mv. Chybu hlásí slovy, jakými ji hlásí coreutils. */
+function transfer(ctx, name, word, target, work) {
+  const { node, problem } = look(ctx, word);
+  const to = look(ctx, target).node?.t === 'd' ? `${target.replace(/\/+$/, '')}/${vfs.base(ctx.path(word))}` : target;
+  try {
+    work();
+    return 0;
+  } catch (error) {
+    if (!(error instanceof vfs.FsError)) throw error;
+    const { message } = error;
+    const sealed = name === 'cp' && node?.t === 'f' && !vfs.can(node, ctx.user, 4, ctx.fs);
+    ctx.err(`${name}: ${problem ? `cannot stat '${word}': ${problem}`
+      : message === 'are the same file' ? `'${word}' and '${to}' ${message}`
+        : message.startsWith('-r not specified') ? `${message} '${word}'`
+          : message.startsWith('will not overwrite') ? `${message} with '${word}'`
+            : message.startsWith('cannot overwrite') ? `cannot overwrite non-directory '${to}' with directory '${word}'`
+              : message.endsWith('into itself') ? (name === 'mv' ? `cannot move '${word}' to a subdirectory of itself, '${to}'` : `cannot copy a directory, '${word}', into itself, '${to}'`)
+                : name === 'mv' ? `cannot move '${word}' to '${to}': ${message}` : sealed ? `cannot open '${word}' for reading: ${message}` : `cannot create ${node.t === 'd' ? 'directory' : 'regular file'} '${to}': ${message}`}\n`);
+    return 1;
+  }
+}
+
 const copyMove = (name) => (ctx, args) => {
   const found = strict(ctx, name, args, name === 'mv' ? 'fv' : 'rRafpv');
   if (!found) return 1;
@@ -240,8 +262,12 @@ const copyMove = (name) => (ctx, args) => {
   }
   const target = words.pop();
   if (target === '') { ctx.err(`${name}: '': No such file or directory\n`); return 1; }
+  if (words.length > 1 && look(ctx, target).node?.t !== 'd') {
+    ctx.err(`${name}: target '${target}': ${look(ctx, target).problem ?? 'Not a directory'}\n`);
+    return 1;
+  }
   const made = new Set();
-  return words.reduce((code, word) => guard(ctx, name, `'${word}' → '${target}'`, () => {
+  return words.reduce((code, word) => transfer(ctx, name, word, target, () => {
     const from = ctx.path(word);
     const node = existing(ctx, word);
     let to = ctx.path(target);
@@ -250,7 +276,6 @@ const copyMove = (name) => (ctx, args) => {
     if (/\/\.?$/.test(target) && node.t !== 'd' && look(ctx, target).node?.t !== 'd') throw new vfs.FsError('Not a directory');
     if (inside && look(ctx, target).node?.t === 'd') to = ctx.path(target);
     else if (look(ctx, target).node?.t === 'd') to = `${to === '/' ? '' : to}/${vfs.base(from)}`;
-    else if (words.length > 1) throw new vfs.FsError('Not a directory');
     if (to === from) throw new vfs.FsError('are the same file');
     if (made.has(to) && (name === 'mv' || node.t !== 'd')) throw new vfs.FsError(`will not overwrite just-created '${to}'`);
     made.add(to);
@@ -343,11 +368,11 @@ function editor(ctx, args) {
     ctx.err(`nano: ${file} je binární soubor\n`);
     return 1;
   }
-  if (node && !vfs.can(node, ctx.user, 4)) {
+  if (node && !vfs.can(node, ctx.user, 4, ctx.fs)) {
     ctx.err(`nano: ${file}: Permission denied\n`);
     return 1;
   }
-  ctx.mode = { type: 'editor', host: ctx.host, path, user: ctx.user, content: node?.c ?? '', isNew: !node, readonly: Boolean(node) && !vfs.can(node, ctx.user, 2) };
+  ctx.mode = { type: 'editor', host: ctx.host, path, user: ctx.user, content: node?.c ?? '', isNew: !node, readonly: Boolean(node) && !vfs.can(node, ctx.user, 2, ctx.fs) };
   return 0;
 }
 
@@ -396,7 +421,7 @@ function killer(ctx, targets, signal) {
 const SIGNALS = { 1: 'SIGHUP', HUP: 'SIGHUP', 2: 'SIGINT', INT: 'SIGINT', 9: 'SIGKILL', KILL: 'SIGKILL', 15: 'SIGTERM', TERM: 'SIGTERM' };
 
 /** Signál z `kill -9`, `-HUP` nebo `-s TERM`. Vrací { signal, words, flags }, nebo null a chybu. */
-function signalOf(ctx, name, args, known) {
+export function signalOf(ctx, name, args, known) {
   const flags = new Set();
   const words = [];
   let wanted = 'TERM';
@@ -413,7 +438,7 @@ function signalOf(ctx, name, args, known) {
 }
 
 /** Hledání podle jména: bez -f se porovnává jen jméno programu, s -f celý příkaz, s -x musí sedět přesně. */
-const matching = (cmd, pattern, flags) => {
+export const matching = (cmd, pattern, flags) => {
   const text = flags.has('f') ? cmd : vfs.base(cmd.split(' ')[0]);
   return flags.has('x') ? text === pattern : text.includes(pattern);
 };
@@ -440,7 +465,7 @@ function test(ctx, args, name) {
   if (words.length <= 1) return yes(words[0]);
   if (words.length === 2) {
     const { node } = look(ctx, words[1]);
-    const checks = { '-e': node, '-f': node?.t === 'f', '-d': node?.t === 'd', '-x': node && vfs.can(node, ctx.user, 1), '-s': node && vfs.sizeOf(node) > 0, '-z': !words[1], '-n': words[1], '-r': node && vfs.can(node, ctx.user, 4), '-w': node && vfs.can(node, ctx.user, 2) };
+    const checks = { '-e': node, '-f': node?.t === 'f', '-d': node?.t === 'd', '-x': node && vfs.can(node, ctx.user, 1, ctx.fs), '-s': node && vfs.sizeOf(node) > 0, '-z': !words[1], '-n': words[1], '-r': node && vfs.can(node, ctx.user, 4, ctx.fs), '-w': node && vfs.can(node, ctx.user, 2, ctx.fs) };
     if (Object.hasOwn(checks, words[0])) return yes(checks[words[0]]);
   }
   if (words.length === 3) {
@@ -601,7 +626,7 @@ const slice = (name) => (ctx, args) => {
     ctx.err(`${name}: invalid number of ${values.c === undefined ? 'lines' : 'bytes'}: '${wanted}'\n`);
     return 1;
   }
-  const read = inputs(ctx, name, words);
+  const read = inputs(ctx, name, words, (file, folder) => (folder ? `error reading '${file}'` : `cannot open '${file}' for reading`));
   for (const { name: file, text } of read.list) {
     if ((read.list.length > 1 && !flags.has('q')) || flags.has('v')) ctx.out(`==> ${file} <==\n`);
     if (values.c !== undefined) ctx.out(portion(name, [...text], wanted).join(''));
@@ -704,7 +729,7 @@ export const COMMANDS = {
       return read.code;
     },
   },
-  less: { help: 'totéž po stránkách (tady vypíše vše)', run: (ctx, args) => COMMANDS.cat.run(ctx, args.filter((arg) => !/^[-+]/.test(arg))) },
+  less: { help: 'totéž po stránkách (tady vypíše vše)', run: (ctx, args) => COMMANDS.cat.run(derive(ctx, { err: (text) => ctx.err(text.replace(/^cat: /, '')) }), args.filter((arg) => !/^[-+]/.test(arg))) },
   more: { help: '', run: (ctx, args) => COMMANDS.less.run(ctx, args) },
   head: { help: 'začátek souboru; -n 5 počet řádků', run: slice('head') },
   tail: { help: 'konec souboru, u logů to nejčerstvější; -n 20', run: slice('tail') },
@@ -813,7 +838,7 @@ export const COMMANDS = {
       const asked = reading(ctx, 'sort', args, 'rnhu', '', { '--reverse': 'r', '--numeric-sort': 'n', '--human-numeric-sort': 'h', '--unique': 'u' });
       if (!asked) return 2;
       const { flags, words } = asked;
-      const read = inputs(ctx, 'sort', words);
+      const read = inputs(ctx, 'sort', words, (file) => `cannot read: ${file}`);
       // Předponě K, M a G rozumí jen -h. Pro -n je 10K obyčejná desítka.
       const size = (line) => {
         const match = /^\s*(-?[\d.]+)([KMGT]?)/.exec(line);
@@ -885,7 +910,7 @@ export const COMMANDS = {
         if (found.flags.has('p')) path = vfs.mkdirs(ctx.fs, path, ctx.user);
         else vfs.mkdir(ctx.fs, path, ctx.user);
         if (mode !== null && !before[path]) ctx.fs[path].m = mode;
-      }, (word) => `cannot create directory '${word}'`);
+      }, (word) => `cannot create directory ‘${word}’`);
     },
   },
   rmdir: {
@@ -928,7 +953,7 @@ export const COMMANDS = {
           else {
             const node = ctx.fs[key];
             node.m = vfs.chmodMode(node.m, mode, node.t === 'd');
-            if (found.flags.has('R') && node.t === 'd' && !(vfs.can(node, ctx.user, 1) && vfs.can(node, ctx.user, 4))) closed.push(key);
+            if (found.flags.has('R') && node.t === 'd' && !(vfs.can(node, ctx.user, 1, ctx.fs) && vfs.can(node, ctx.user, 4, ctx.fs))) closed.push(key);
           }
         }
         if (shut) throw new vfs.FsError('Permission denied');
@@ -1097,7 +1122,7 @@ export const COMMANDS = {
       }
       if (options.c) return inline(ctx, file, rest[0] ?? 'bash', rest.slice(1));
       const { node, problem } = look(ctx, file);
-      const wrong = problem ?? (node.t === 'd' ? 'Is a directory' : vfs.can(node, ctx.user, 4) ? node.bin && 'cannot execute binary file' : 'Permission denied');
+      const wrong = problem ?? (node.t === 'd' ? 'Is a directory' : vfs.can(node, ctx.user, 4, ctx.fs) ? node.bin && 'cannot execute binary file' : 'Permission denied');
       if (wrong) {
         ctx.err(`bash: ${file}: ${wrong}\n`);
         return wrong === MISSING ? 127 : 126;
@@ -1319,13 +1344,13 @@ export const COMMANDS = {
         const start = ctx.path(root);
         const { node: top, problem } = look(ctx, root);
         if (!top) {
-          ctx.err(`find: '${root}': ${problem}\n`);
+          ctx.err(`find: ‘${root}’: ${problem}\n`);
           code = 1;
           continue;
         }
         const { found, denied } = vfs.walk(ctx.fs, start, ctx.user);
         for (const closed of denied) {
-          ctx.err(`find: '${closed}': Permission denied\n`);
+          ctx.err(`find: ‘${closed}’: Permission denied\n`);
           code = 1;
         }
         for (const path of found) {

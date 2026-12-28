@@ -129,7 +129,7 @@ test('find najde velký log a na cizí volbu řekne, co umí', () => {
   const S = startOf('boss');
   run(S, 'ssh vps-03');
   assert.equal(output(S, 'find / -type f -size +1G 2>/dev/null'), '/home/deploy/apps/server/logs/server.log\n');
-  assert.match(output(S, 'find / -type f -size +1G'), /find: '\/root': Permission denied/, 'bez sudo find přizná, kam nevidí');
+  assert.match(output(S, 'find / -type f -size +1G'), /find: ‘\/root’: Permission denied/, 'bez sudo find přizná, kam nevidí');
   assert.equal(currentStep(S).id, 'free', 'najít log přes find platí stejně jako přes df a du');
   assert.equal(output(S, 'cd ~/apps/server && find . -name "*.sh"'), './start.sh\n');
   assert.match(output(S, 'find / -mtime 1'), /find umí/);

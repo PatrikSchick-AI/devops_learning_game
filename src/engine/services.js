@@ -1,5 +1,6 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
+import { userOf } from './accounts.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
 import { sshService } from './sshd.js';
 import { topicOf } from './topics.js';
@@ -266,7 +267,7 @@ export function journal(S, host, unit, text, mark = {}) {
   if (host.journal.length > 120) host.journal.splice(0, host.journal.length - 120);
 }
 
-function load(S, host, name, reload = false) {
+export function loadUnit(S, host, name, reload = false) {
   const source = unitFile(host, name);
   const unit = host.units[name];
   if (!source) return unit ?? null;
@@ -277,7 +278,7 @@ function load(S, host, name, reload = false) {
 
 /** Spustí službu. Vrací true, když po startu proces žije. `budget` hlídá službu, která spouští sama sebe. */
 function launch(S, host, name, budget) {
-  const unit = load(S, host, name);
+  const unit = loadUnit(S, host, name);
   const { def } = unit;
   if (def.problem) {
     journal(S, host, name, def.problem);
@@ -291,7 +292,7 @@ function launch(S, host, name, budget) {
     return false;
   };
   journal(S, host, name, `Started ${name}${def.description ? ` - ${def.description}` : ''}.`);
-  if (def.user !== 'root' && def.user !== host.user) return lost(217, 'USER');
+  if (def.user !== 'root' && def.user !== host.user && !userOf(host.fs, def.user)) return lost(217, 'USER');
   const words = [...def.exec.replace(/^[-@:+!]+/, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
   words[0] = vfs.resolve('/', words[0]);
   const ctx = makeContext(S, {
@@ -351,7 +352,7 @@ export function systemctl(ctx, args) {
     if (!root) return deny('reload daemon');
     for (const [name, unit] of Object.entries(host.units)) {
       // Služba bez souboru zmizí. Když ještě běží, nechá ji systemd být, ale už neví, jak ji spustit znovu.
-      if (unitFile(host, name)) load(S, host, name, true);
+      if (unitFile(host, name)) loadUnit(S, host, name, true);
       else Object.assign(unit, { def: parseUnit(''), raw: null, gone: true });
     }
     return 0;
@@ -415,16 +416,16 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     return 0;
   }
   if (verb === 'is-active' || verb === 'is-enabled') {
-    const unit = load(S, host, name);
+    const unit = loadUnit(S, host, name);
     const yes = verb === 'is-active' ? unit.active : unit.enabled;
     if (verb === 'is-active') sawUnit(ctx, name);
     ctx.out(`${verb === 'is-active' ? (yes ? 'active' : unit.failed ? 'failed' : 'inactive') : yes ? 'enabled' : 'disabled'}\n`);
     return yes ? 0 : 3;
   }
-  if (verb === 'status') return unitStatus(ctx, name, load(S, host, name), source);
+  if (verb === 'status') return unitStatus(ctx, name, loadUnit(S, host, name), source);
   if (!root) return deny(`${verb} ${name}`);
   if (verb === 'enable' || verb === 'disable') {
-    const unit = load(S, host, name, true); // enable si jednotky načte znovu sám
+    const unit = loadUnit(S, host, name, true); // enable si jednotky načte znovu sám
     if (verb === 'enable' && !unit.def.wanted.length) {
       ctx.err('The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, or Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n');
       return 1;
@@ -440,7 +441,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     if (!flags.includes('--now')) return 0;
     return unitService(ctx, verb === 'enable' ? 'start' : 'stop', name, { flags: [], root, deny });
   }
-  const unit = load(S, host, name);
+  const unit = loadUnit(S, host, name);
   if (source && unit.raw !== null && unit.raw !== source.c) {
     ctx.err(`Warning: The unit file, source configuration file or drop-ins of ${name} changed on disk. Run 'systemctl daemon-reload' to reload units.\n`);
   }

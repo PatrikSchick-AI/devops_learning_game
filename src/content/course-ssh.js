@@ -756,6 +756,7 @@ const l5 = {
       check: (S) => login(S, 'vps-01', ({ how, command, code }) => how === 'agent' && (!command || code === 0)), done: 'příkaz na vps-01 proběhl a na nic se neptal',
       result: 'Ani jeden dotaz. Zkus si to klidně třikrát po sobě nebo na vps-02. Agent slouží všem příkazům v tomhle okně, i `scp` nebo `git`.',
       link: ['ssh(1): SSH_AUTH_SOCK', man('ssh', 'SSH_AUTH_SOCK')],
+      advice: (S) => (login(S, 'vps-01', ({ how }) => how !== 'agent') ? 'Dovnitř ses dostal, ale `ssh` chtělo heslo, takže klíč v agentovi není. Přidej ho: `ssh-add ~/.ssh/id_ed25519`.' : null),
     },
     {
       id: 'cas', title: 'Půjč klíč jen na hodinu', on: 'notebook',

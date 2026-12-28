@@ -887,6 +887,11 @@ test('správný příkaz, který ani podruhé neplatí, ukáže cestu zpátky, a
   type(S, commandOf('vlastni-klice', 'verejny'));
   assert.match(S.course.advice, /není.*Příkaz máš správně.*„Od začátku“/);
   assert.doesNotMatch(type(await atStep('vlastni-klice', 'verejny'), 'ls', 'ls', 'pwd').course.advice ?? '', /Příkaz máš správně/);
+  // Dotaz se správnou odpovědí se počítá taky: tady klíč vystřídal jiný a přihlášení jím server nebere.
+  const asked = type(await atStep('klic-na-server', 'vypis'), 'chmod 700 /home/deploy');
+  type(asked, "ssh deploy@203.0.113.11 'chmod 700 .ssh'", 'vlak-mlha-42');
+  for (let n = 0; n < 2; n += 1) type(asked, commandOf('klic-na-server', 'vypis'), 'modra-ponozka', 'exit');
+  assert.match(asked.course.advice ?? '', /„Od začátku“/);
   // Kdo dotaz zrušil nebo otisk nepotvrdil, tomu se nic nerozbilo.
   const quit = await atStep('prvni-prihlaseni', 'podruhe');
   for (let n = 0; n < 3; n += 1) course.interrupt(type(quit, commandOf('prvni-prihlaseni', 'podruhe')));
@@ -911,6 +916,10 @@ test('ztracený záznam, zavřený klíč a zkratka napsaná na serveru mají ka
   assert.equal(type((await atTask('ztraceny-notebook')).box.S, 'ssh deploy@203.0.113.13').course.advice, null);
   const alarm = type(start('zmeneny-klic').S, 'ssh-keygen -R 203.0.113.13', 'ssh vps-03');
   assert.doesNotMatch(alarm.course.advice ?? '', /napiš `yes`/);
+
+  const empty = type(await atStep('agent', 'ticho'), 'ssh-add -D', 'ssh vps-01 uptime', 'modra-ponozka');
+  assert.match(empty.course.advice, /klíč v agentovi není.*`ssh-add/);
+  assert.equal(now(type(empty, 'ssh-add ~/.ssh/id_ed25519', 'modra-ponozka', 'ssh vps-01 uptime')), 'cas');
 
   const loose = type(await atStep('vic-klicu', 'zkratka'), 'chmod 644 ~/.ssh/id_ed25519', 'ssh vps-01', 'x');
   assert.match(loose.course.advice, /může číst i někdo jiný.*`chmod 600 ~\/\.ssh\/id_ed25519`/);

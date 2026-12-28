@@ -138,13 +138,15 @@ function asTold(S, text) {
   return command?.split('\n').at(-1).trim() === text.trim() && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window);
 }
 
+/** Doběhl příkaz až do konce? Otevřený editor, špatné heslo a nepotvrzený otisk jsou na hráči, ne na světě kolem. */
+const finished = (S) => !S.mode && !S.course.missed && !lastOutput(S).includes('Host key verification failed');
+
 /**
  * Spustí řádek. Když se příkaz na něco zeptá, zastaví se a s odpovědí se celý řádek přehraje od začátku na schovaném světě.
  * Simulace je celá daná stavem, takže skončí na stejném místě, a jde uložit i uprostřed otázky.
  */
 function play(S, { text, answers = [], before = copy(S) }) {
   let used = 0;
-  const counts = !answers.length && asTold(S, text); // kde se příkaz ptal nebo otevřel editor, může být chyba v tom, co hráč napsal, a ne ve světě kolem
   const ask = (prompt, kind = '') => {
     if (used === answers.length) throw new Question(prompt, kind);
     const given = answers[used];
@@ -154,7 +156,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   };
   try {
     game.run(S, text, undefined, ask);
-    if (counts && !S.mode) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
+    if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;
     S.mode = { type: 'ask', prompt: error.prompt, kind: error.kind, text, answers, before };

@@ -135,6 +135,7 @@ test('závěrečné úkoly uznají i jiný správný postup', async () => {
 /** Zkratky: řádky a cíl (od nuly), který po nich nesmí platit. */
 const CHEATS = {
   'prvni-repozitar': [
+    [0, 'cd wiki', 'git init', 'git add navod.md pravidla.md'],
     [2, 'cd wiki', 'git init'],
     [1, 'cd wiki', 'git init', 'git add navod.md pravidla.md', 'git commit -m "Oboje"'],
     [2, 'cd wiki', 'git init', 'git add .', 'git commit -m "Vše"', 'git rm --cached hesla.txt', 'git commit -m "Bez hesel"'],
@@ -151,6 +152,7 @@ const CHEATS = {
   vraceni: [
     [0, 'cd bot', 'git restore --staged .', 'git reset --hard HEAD~2'],
     [0, 'cd bot', 'git restore --source HEAD~2 bot.conf'],
+    [1, 'cd bot', 'git restore --staged tajne.txt', 'git commit -am "Vše"', 'git restore pravidla.txt'],
     [2, 'cd bot', 'git rm -f tajne.txt'],
     [3, 'cd bot', 'git restore --staged .', 'git restore .'],
   ],
@@ -182,7 +184,7 @@ const CHEATS = {
   ],
 };
 test('zkratka v závěrečném úkolu cíl nesplní a úkol neuzavře', async () => {
-  assert.deepEqual(Object.keys(CHEATS), GIT.lessons.map(({ id }) => id));
+  for (const { id, steps } of GIT.lessons) assert.deepEqual([...new Set(CHEATS[id].map(([goal]) => goal))].sort(), steps.at(-1).goals.map((_, n) => n), `${id}: zkratku má mít každý cíl`);
   for (const [lesson, tries] of Object.entries(CHEATS)) {
     for (const [goal, ...lines] of tries) {
       const S = await solve(lesson, ...lines);

@@ -637,12 +637,12 @@ const EDIT = `sudo nano ${FILE}\n${LOAD}`;
 /** Kdo mění adresu dřív, než vyprší staré TTL. */
 function early(S, name) {
   const late = stragglers(ns1(S), name, BEFORE, NOW);
-  const now = served(S, name)?.data;
+  const { data: now, name: owner } = served(S, name) ?? {}; // za přezdívkou patří adresy jejímu cíli
   const both = now?.includes(NOW) && BEFORE.some((one) => now.includes(one));
   if (!both && (now !== NOW || !(late > SHORT))) return null;
   if (!settled(S)) return edit(S); // dokud hráč rozdělanou opravu nenačte, je na řadě ona
   const again = S.course.backup ? ' Nebo začni úkol znovu.' : '';
-  if (both) return `\`${name}\` má na ns1 dvě adresy, ${now}, takže část lidí dostane pořád tu starou. Nech v zóně jen jednu.${again}`;
+  if (both) return `\`${owner}\` má na ns1 dvě adresy, ${now}, takže část lidí dostane pořád tu starou. Nech v zóně jen jednu.${again}`;
   return late === Infinity ? null : `Adresu jsi změnil moc brzy, serial zvedl až po ní, nebo ns1 potom neodpovídal. Ještě ${minutes(late)} po změně mohl někdo na \`${name}\` dostat starou nebo žádnou odpověď. Vrať tam ${OLD} s TTL nejvýš ${SHORT}, zvedni serial, počkej celé původní TTL a teprve potom adresu změň, zase s vyšším serialem.${again}`;
 }
 const moved = (S, name) => { const late = stragglers(ns1(S), name, BEFORE, NOW); return live(S, name, NOW) && late !== null && late <= SHORT; };

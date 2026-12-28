@@ -262,8 +262,8 @@ test('starou adresu má někdo v paměti i přes přezdívku, po IPv6 a po výpa
   const [OLD, NOW, V6] = ['A 203.0.113.11', 'A 203.0.113.12', 'AAAA 2001:db8::11'];
   // [co hráč postupně zveřejní nebo pustí, splněné cíle, rada]
   for (const [moves, goals, advice] of [
-    [[[`wiki 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`, `wiki ${OLD}`]], [false, false, false], /dvě adresy/],
-    [[[`wiki 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`, `wiki ${V6}`]], [false, false, false], /dvě adresy/],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`, `wiki ${OLD}`]], [false, false, false], /`wiki.krypta.example` má na ns1 dvě adresy/],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', ['wiki CNAME pom', `pom ${NOW}`, `pom ${V6}`]], [false, false, false], /`pom.krypta.example` má na ns1 dvě adresy/],
     [[[`wiki 60 ${OLD}`, `wiki ${V6}`], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /moc brzy/],
     [[['wiki 60 CNAME pom', `pom ${OLD}`], 'sleep 3600', ['wiki CNAME pom', `pom ${NOW}`]], [true, false, true], /moc brzy/],
     [[['wiki CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`, `pom 60 ${OLD}`]], [true, false, true], /moc brzy/],

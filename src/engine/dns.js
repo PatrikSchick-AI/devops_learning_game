@@ -4,7 +4,7 @@ import * as vfs from './fs.js';
 import { alike, each, fits, nullable, optional } from './course-save.js';
 import { sha256 } from './sha256.js';
 import { hostByAddress, noteSeen, stamp } from './world.js';
-import { newer, OTHER_TYPES, TYPES, bytesOf, nameTrouble, numbersOf, parseZone, targetOf, within } from './zone.js';
+import { OTHER_TYPES, TYPES, bytesOf, nameTrouble, newer, numbersOf, parseZone, targetOf, within } from './zone.js';
 
 export const RESOLVER = '198.51.100.53'; // resolver operátora, ptá se ho notebook i servery
 export const MOBILE = '192.0.2.153'; // resolver jiného operátora, s vlastní cache
@@ -99,10 +99,16 @@ function load(S, host, name, path, fresh = false) {
   return { error: null, was: old };
 }
 
-/** Zapíše adresy a přezdívky, které od téhle chvíle nedává ns1 (`zones`) nebo záložní servery (`copies`). Kdo se zeptal těsně před změnou, si je ještě `ttl` vteřin nechá. */
+/**
+ * Zapíše odpovědi, které od téhle chvíle nedává ns1 (`zones`) nebo záložní servery (`copies`). Kdo se zeptal těsně před změnou, si je ještě nechá.
+ * U jména, které v zóně nebylo, je to odpověď „neexistuje“, tedy prázdná data.
+ */
 function forget({ past }, whose, old, now, clock) {
   const kept = (one) => now?.records.some((other) => ['name', 'type', 'data', 'ttl'].every((key) => one[key] === other[key]));
-  for (const { name, type, data, ttl } of old?.records.filter((one) => ['A', 'AAAA', 'CNAME'].includes(one.type) && !kept(one)) ?? []) {
+  const soa = old?.records.find(({ type }) => type === 'SOA');
+  const added = soa ? new Set(now?.records.map(({ name }) => name).filter((name) => !old.records.some((one) => one.name === name))) : [];
+  const missing = [...added].map((name) => ({ name, type: 'A', data: '', ttl: Math.min(soa.ttl, numbersOf(soa)[4]) }));
+  for (const { name, type, data, ttl } of [...missing, ...(old?.records.filter((one) => ['A', 'AAAA', 'CNAME'].includes(one.type) && !kept(one)) ?? [])]) {
     const same = (one) => one.name === name && one.type === type && one.data === data;
     const until = Math.max(clock + ttl, past[whose].find(same)?.until ?? 0);
     past[whose] = [...past[whose].filter((one) => !same(one)), { name, type, data, at: clock, until }];
@@ -342,19 +348,26 @@ export function peek(S, server, name, type = 'A') {
 /** Zeptá se resolveru za někoho jiného: odpověď pak má v cache. */
 export const warm = (S, server, name, type = 'A') => { recursive(S, server, name, type); };
 /**
- * Kolik vteřin po tom, co ns1 přestal dávat pro jméno některou z adres `old`, ji ještě mohl mít někdo v cache, ať se ptal jeho, nebo záložních serverů. Jde i přes přezdívky.
- * Null, když ji ns1 nikdy nedával. Dokud ji dává on, vyjde NaN, a dokud ji dávají záložní servery, nekonečno.
+ * Kolik vteřin po tom, co ns1 přestal dávat pro jméno některou z adres `old`, mohl ještě někdo dostat něco jiného než `right`: starou adresu, špatnou, nebo přezdívku, která už nikam nevede.
+ * Ptát se mohl ns1 i záložních serverů. Null, když ns1 starou adresu nikdy nedával. Dokud ji dává, vyjde NaN, a dokud něco jiného dávají záložní servery, nekonečno.
  */
-export function stragglers({ named }, name, old) {
+export function stragglers({ named }, name, old, right) {
   const live = (zones) => Object.values(zones).flatMap((zone) => zone?.records ?? []).map((one) => ({ ...one, at: Infinity, until: Infinity }));
   const own = [...named.past.zones, ...live(named.zones)];
-  /** Do kdy nejdéle vedla cesta ze jména na starou adresu. Trhá se tam, kde skončí první z přezdívek na ní. */
-  const reach = (links, end, from = name, been = [from]) => Math.max(-Infinity, ...links.filter((one) => one.name === from).map((one) => {
-    if (one.type !== 'CNAME') return old.includes(one.data) ? one[end] : -Infinity;
-    return been.includes(targetOf(one)) ? -Infinity : Math.min(one[end], reach(links, end, targetOf(one), [...been, targetOf(one)]));
+  const all = [...own, ...named.past.copies, ...live(named.copies)];
+  /** Poslední chvíle, kdy cesta ze jména vedla na starou adresu. Trhá se tam, kde skončí první z přezdívek na ní. */
+  const last = (from, been = []) => Math.max(-Infinity, ...own.filter((one) => one.name === from).map((one) => {
+    if (one.type !== 'CNAME') return old.includes(one.data) ? one.at : -Infinity;
+    return been.includes(from) ? -Infinity : Math.min(one.at, last(targetOf(one), [...been, from]));
   }));
-  const at = reach(own, 'at');
-  return at === -Infinity ? null : reach([...own, ...named.past.copies, ...live(named.copies)], 'until') - at;
+  /** Do kdy může někdo skončit jinde než na `right`. Jméno, které teď v žádné zóně není, nevede nikam a samo se to nespraví. */
+  const astray = (from, been = []) => {
+    const mine = all.filter((one) => one.name === from);
+    if (been.includes(from) || !mine.some(({ until }) => until === Infinity)) return Infinity;
+    return Math.max(...mine.map((one) => (one.type === 'CNAME' ? Math.min(one.until, astray(targetOf(one), [...been, from])) : one.data === right ? -Infinity : one.until)));
+  };
+  const at = last(name);
+  return at === -Infinity ? null : astray(name) - at;
 }
 /** Do kdy si nejpozději někdo nechá odpověď, která už neplatí. */
 export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.named.past).flat().filter((one) => one.name === name && one.type === 'A').map(({ until }) => until));

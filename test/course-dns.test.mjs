@@ -154,7 +154,7 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   type(second, 'dig +short NS arena.example > arena.txt', 'dig +short www.arena.example >> arena.txt', 'dig +short @dns.arena.example www.arena.example >> arena.txt');
   assert.deepEqual(met(second), [true, false]);
   // Kus delší adresy nebo jména není odpověď.
-  for (const [file, content] of [['kdo-odpovida', '192.0.2.80.1'], ['kdo-odpovida', '1192.0.2.80'], ['kdo-odpovida', '192.0.2.801'], ['kdo-odpovida', 'nedns.arena.example dns.arena.example.com dns.arena.example-2'], ['jmeno-a-adresa', '203.0.113.25.1'], ['jmeno-a-adresa', '1.203.0.113.25']]) {
+  for (const [file, content] of [['kdo-odpovida', '192.0.2.80.1'], ['kdo-odpovida', '1192.0.2.80'], ['kdo-odpovida', '192.0.2.801'], ['kdo-odpovida', 'dns.arena.example.česko 192.0.2.80..1'], ['kdo-odpovida', 'nedns.arena.example dns.arena.example.com dns.arena.example-2'], ['jmeno-a-adresa', '203.0.113.25.1'], ['jmeno-a-adresa', '1.203.0.113.25']]) {
     const { S } = (await atTask(file)).box;
     type(S, `echo '${content}' | tee arena.txt posta.txt`);
     assert.equal(met(S).some(Boolean), false, content);
@@ -174,6 +174,11 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   assert.deepEqual(met(planned), [true, false, true, false], 'pošta pro jiné jméno není záložní pošta domény');
   type(planned, "printf '@ IN MX 20 zaloha\\n@ IN MX 15 play\\n' >> nova.zone");
   assert.deepEqual(met(planned), [true, false, true, false], 'po mailu by poštu dostal play');
+  type(planned, "sed -i -e '/^mimo/d' -e '/MX 15/d' nova.zone");
+  assert.deepEqual(met(planned), [true, false, true, true]);
+  type(planned, "echo 'mail IN AAAA 2001:db8::11' >> nova.zone");
+  assert.deepEqual(met(planned), [false, false, true, true], 'mail má v nové zóně i cizí adresu');
+  assert.match(planned.course.advice, /v novém souboru chybí nebo má jiné záznamy/);
   // Opravené jméno, o kterém si resolver ještě pamatuje, že neexistuje.
   const monday = (await atTask('kdyz-jmeno-nefunguje')).box.S;
   if (monday.shell.at(-1).host === 'ns1') type(monday, 'exit');
@@ -195,16 +200,26 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   if (late.shell.at(-1).host === 'ns1') type(late, 'exit');
   type(late, 'sleep 3000', 'dig stats.krypta.example', 'sleep 1000', 'dig stats.krypta.example', remote('s/play.krypta.example$/play/', 's/2027010803/2027010804/'));
   assert.deepEqual(met(late), [false, false, false, false]);
-  assert.match(late.course.advice, /pro `stats\.krypta\.example` dává správnou odpověď, resolver si ale tu předchozí nechá ještě \d+ minut/);
+  assert.match(late.course.advice, /pro `stats\.krypta\.example` dává správnou odpověď, ale resolver tvého operátora si tu předchozí nechá ještě \d+ minut/);
   type(late, 'sleep 3600');
   assert.deepEqual(met(late), [false, true, false, false]);
+  // Resolver zná jinou adresu, než ke které přezdívka vede, a druhý operátor si pamatuje starou.
+  type(late, remote('s/^stats .*/stats A 203.0.113.99/', 's/2027010804/2027010805/'), 'sleep 3600', 'dig stats.krypta.example', 'dig @192.0.2.153 stats.krypta.example', 'sleep 60', remote('s/^stats .*/stats CNAME play/', 's/2027010805/2027010806/'));
+  assert.deepEqual(met(late), [false, false, false, false]);
+  type(late, 'sleep 3540', 'dig stats.krypta.example', 'dig @192.0.2.153 stats.krypta.example');
+  assert.deepEqual(met(late), [false, true, false, false]);
+  type(late, "ssh ns1 \"sudo sed -i -e '/^info .* A /d' -e 's/^www .*/www A 203.0.113.99/' /etc/bind/db.liga.example; sudo rndc reload liga.example\"", 'dig @192.0.2.153 www.liga.example', "ssh ns1 \"sudo sed -i -e 's/2027010803/2027010804/' -e 's/^www .*/www A 203.0.113.12/' /etc/bind/db.liga.example; sudo rndc reload liga.example\"");
+  assert.deepEqual(met(late), [false, true, false, false]);
+  assert.match(late.course.advice, /pro `www\.liga\.example` dává správnou odpověď, ale resolver mobilního operátora 192\.0\.2\.153 si tu předchozí nechá ještě 60 minut/);
+  type(late, 'sleep 3600');
+  assert.deepEqual(met(late), [false, true, true, false]);
   // Liga se načte, ale její web vede na adresu, kde nic neběží.
   type(monday, "ssh ns1 \"sudo sed -i -e '/^info .* A /d' -e 's/^www .*/www IN A 203.0.113.99/' /etc/bind/db.liga.example; sudo rndc reload liga.example\"");
   assert.equal(output(monday, 'dig +short @ns1.krypta.example www.liga.example'), '203.0.113.99\n');
   assert.deepEqual(met(monday), [true, false, false, false]);
   type(monday, 'dig www.liga.example', "ssh ns1 \"sudo sed -i -e 's/2027010803/2027010804/' -e 's/^www .*/www IN A 203.0.113.12/' /etc/bind/db.liga.example; sudo rndc reload liga.example\"");
   assert.deepEqual(met(monday), [true, false, false, false], 'resolver má ještě tu špatnou');
-  assert.match(monday.course.advice, /pro `www\.liga\.example` dává správnou odpověď, resolver si ale tu předchozí nechá ještě 60 minut/);
+  assert.match(monday.course.advice, /pro `www\.liga\.example` dává správnou odpověď, ale resolver tvého operátora si tu předchozí nechá ještě 60 minut/);
   type(monday, 'sleep 3600');
   assert.deepEqual(met(monday), [true, false, true, false]);
   type(monday, 'dig www.liga.example', "ssh ns1 \"sudo sed -i -e 's/2027010804/2027010805/' -e 's/^www .*/www IN A 203.0.113.99/' /etc/bind/db.liga.example; sudo rndc reload liga.example\"");
@@ -256,6 +271,8 @@ test('starou adresu má někdo v paměti i přes přezdívku, po IPv6 a po výpa
     [[['wiki 60 CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', ['wiki CNAME play']], null],
     [[[`wiki 60 ${OLD}`], 'sleep 3600', failed.replace(`; ${RELOAD}`, ''), [`wiki ${NOW}`]], null],
     [[[`wiki 60 ${OLD}`], 'sleep 3600', ['wiki 60 CNAME play']], [true, true, false], /^/],
+    [[['wiki CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /nefunkční odpověď až 60 minut/],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', [], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /nefunkční odpověď až 66 minut/],
   ]) {
     const { S } = (await atTask('stehovani')).box;
     if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
@@ -314,7 +331,9 @@ test('úkol se zónou neprojde, když cestou zmizel nebo se změnil jiný zázna
     ['ttl-a-cache', [mail, 'sleep 3600'], ['/^www/d', 's/2027010802/2027010802/'], 'www.krypta.example', 'www CNAME play'],
     ['ttl-a-cache', [mail, 'sleep 3600'], ['/^play/d'], 'play.krypta.example', 'play A 203.0.113.12'],
     ['ttl-a-cache', [mail, 'sleep 3600'], ['/ MX /d'], 'krypta.example', '@ MX 10 mail'],
+    ['ttl-a-cache', [mail, 'sleep 3600'], ['s/^@ .* MX .*/&\\n@ MX 5 play/'], 'krypta.example', null],
     ['stehovani', wiki, ['/^mail/d'], 'mail.krypta.example', 'mail A 203.0.113.25'],
+    ['stehovani', wiki, ['s/^@ .* A .*/@ A 203.0.113.12/'], 'krypta.example', null],
     ['kdyz-jmeno-nefunguje', monday, ['s/^foto .*/foto A 203.0.113.99/'], 'foto.krypta.example', null],
   ]) {
     const { S } = (await atTask(id)).box;
@@ -322,7 +341,7 @@ test('úkol se zónou neprojde, když cestou zmizel nebo se změnil jiný zázna
     type(S, `ssh ns1 "${sed(harm)}"`, ...lines);
     assert.equal(S.course.finished, false, `${id}: ${harm[0]}`);
     assert.ok(S.course.advice.includes(`Se jménem \`${name}\` bylo na začátku úkolu všechno v pořádku`), `${id}: ${S.course.advice}`);
-    const add = repair ? `echo '${repair}' | sudo tee -a ${FILE}` : `sudo sed -i 's/^foto .*/foto A 203.0.113.12/' ${FILE}`;
+    const add = repair ? `echo '${repair}' | sudo tee -a ${FILE}` : sed(['/MX 5/d', 's/^@ A .*/@ A 203.0.113.11/', 's/^foto .*/foto A 203.0.113.12/']);
     type(S, `ssh ns1 "${add}; ${sed(['s/20270108../2027010820/'])}; ${RELOAD}"`);
     assert.ok(S.course.finished, `${id}: ${harm[0]}: ${S.course.advice}`);
   }
@@ -339,6 +358,16 @@ test('oprava ligy nesmí smazat jméno, u kterého byly dva záznamy', async () 
   assert.equal(course.view(S).step.goals[2].met, true);
 });
 
+test('pošta nesmí skončit na přezdívce, i když adresa sedí', async () => {
+  const { S } = (await atTask('ttl-a-cache')).box;
+  if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
+  type(S, remote('s/^mail .*/mail CNAME zaloha\\nzaloha A 203.0.113.26/', 's/2027010802/2027010803/'), 'sleep 3600');
+  assert.deepEqual(course.view(S).step.goals.map(({ met }) => met), [false, true]);
+  assert.match(S.course.advice, /named-checkzone` v ní vidí chybu: `zone krypta\.example\/IN: krypta\.example\/MX 'mail\.krypta\.example' is a CNAME \(illegal\)/);
+  type(S, remote('/^mail/d', 's/^zaloha/mail/', 's/2027010803/2027010804/'), 'sleep 3600');
+  assert.ok(S.course.finished);
+});
+
 test('serial se počítá dokola, takže moc velký skok záložní servery nevezmou', async () => {
   const { S } = (await atTask('ttl-a-cache')).box;
   if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
@@ -347,9 +376,16 @@ test('serial se počítá dokola, takže moc velký skok záložní servery neve
   type(S, "ssh ns1 'sudo journalctl -u named | tail -n 2'");
   assert.match(termText(S), /zone serial \(4294967295\/2027010802\) has gone backwards/);
   type(S, `ssh ns1 '${RELOAD}'`);
-  assert.match(S.course.advice, /o tolik vyšší než 2027010802.*Zvedni ho na 2027010803/);
+  assert.match(S.course.advice, /o tolik vyšší než 2027010802.*Napiš 2027010803/);
   type(S, remote('s/4294967295/4000000000/'));
   assert.ok(S.course.finished);
+  // Po nejvyšším možném čísle se začíná od jedničky.
+  const top = (await atTask('ttl-a-cache')).box.S;
+  if (top.shell.at(-1).host === 'ns1') type(top, 'exit');
+  type(top, remote('s/2027010802/4000000000/'), remote('s/4000000000/4294967295/'), remote('s/203.0.113.25/203.0.113.26/'));
+  assert.match(top.course.advice, /Napiš 1 a načti/);
+  type(top, remote('s/4294967295/1/'), 'sleep 3600');
+  assert.ok(top.course.finished);
 });
 
 test('úkol rozhoduje podle světa, ne podle toho, co hráč zrovna měl na obrazovce', async () => {

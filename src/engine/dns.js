@@ -4,7 +4,7 @@ import * as vfs from './fs.js';
 import { alike, each, fits, nullable, optional } from './course-save.js';
 import { sha256 } from './sha256.js';
 import { hostByAddress, noteSeen, stamp } from './world.js';
-import { OTHER_TYPES, TYPES, nameTrouble, numbersOf, parseZone, targetOf, within } from './zone.js';
+import { OTHER_TYPES, TYPES, bytesOf, nameTrouble, numbersOf, parseZone, targetOf, within } from './zone.js';
 
 export const RESOLVER = '198.51.100.53'; // resolver operátora, ptá se ho notebook i servery
 export const MOBILE = '192.0.2.153'; // resolver jiného operátora, s vlastní cache
@@ -47,12 +47,12 @@ export function startNamed(S, host, zones) {
   host.fs['/etc/bind/named.conf.options'] = vfs.file('options {\n    directory "/var/cache/bind";\n    recursion no;\n};\n');
   host.fs[CONF] = vfs.file(Object.keys(zones).map((name) => `zone "${name}" {\n    type primary;\n    file "/etc/bind/db.${name}";\n};\n`).join('\n'));
   for (const [name, text] of Object.entries(zones)) host.fs[`/etc/bind/db.${name}`] = vfs.file(text);
-  host.named = { active: true, pid: 812, zones: {}, last: {}, files: {}, past: [] };
+  host.named = { active: true, pid: 812, zones: {}, copies: {}, files: {}, past: [] };
   restart(S, host);
 }
 
 /** Zóny z named.conf.local: { doména: soubor }, nebo null, když je v souboru něco, co simulátor neumí. */
-function configured(host) {
+export function configured(host) {
   const text = (vfs.textAt(host.fs, CONF) ?? '').replace(/\/\*[^]*?\*\/|(\/\/|#).*/g, '');
   const found = {};
   const rest = text.replace(/zone\s+"([^"]+)"\s*(?:IN\s*)?\{\s*((?:type\s+(?:primary|master)|file\s+"[^"]+")\s*;\s*)+\}\s*;/gi, (block, name) => { found[name.toLowerCase().replace(/\.$/, '')] = /file\s+"([^"]+)"/i.exec(block)?.[1]; return ''; });
@@ -65,8 +65,11 @@ function configure(S, { named }, files) {
   Object.assign(named, { files, zones: Object.fromEntries(Object.keys(files).map((name) => [name, named.zones[name] ?? null])) });
 }
 
-/** Poznají záložní servery, že je zóna nová? Beze změny záznamů platí, co platilo předtím. */
-const raised = (old, now) => !old || now.serial > old.serial || (now.serial === old.serial && old.raised && JSON.stringify(old.records) === JSON.stringify(now.records));
+/** Jsou to dvě stejné verze zóny? Na pořadí záznamů nezáleží. */
+export const sameZone = (one, two) => {
+  const look = ({ serial, records }) => JSON.stringify([serial, ...records.map(({ name, ttl, type, data }) => [name, ttl, type, data].join(' ')).sort()]);
+  return Boolean(one && two) && look(one) === look(two);
+};
 
 /** Načte jednu zónu ze souboru. S chybou nechá platit to, co server znal dřív, po startu (`fresh`) zůstane nenačtená. Vrací { error, unable, was }. */
 function load(S, host, name, path, fresh = false) {
@@ -86,23 +89,21 @@ function load(S, host, name, path, fresh = false) {
   if (old && !fresh && old.serial === zone.serial) note(S, host, about(`zone serial (${zone.serial}) unchanged. zone may fail to transfer to secondaries.`));
   if (old && !fresh && old.serial > zone.serial) note(S, host, about(`zone serial (${zone.serial}/${old.serial}) has gone backwards`));
   note(S, host, about(`loaded serial ${zone.serial}`));
-  named.zones[name] = { ...zone, text: node.c, raised: raised(named.last[name], zone) };
-  named.last[name] = { serial: zone.serial, records: zone.records, raised: named.zones[name].raised };
+  named.zones[name] = { ...zone, text: node.c };
+  // Záložní servery si novou verzi vezmou, jen když má vyšší serial než ta, kterou už mají.
+  if (!named.copies[name] || zone.serial > named.copies[name].serial) named.copies[name] = zone;
   forget(named, old, zone, S.clock);
   return { error: null, was: old };
 }
 
-/** Zapíše odpovědi, které od téhle chvíle neplatí. Kdo se zeptal těsně před změnou, si je ještě `ttl` vteřin nechá. */
+/** Zapíše adresy a přezdívky, které od téhle chvíle neplatí. Kdo se zeptal těsně před změnou, si je ještě `ttl` vteřin nechá. */
 function forget(named, old, now, clock) {
-  const sets = (zone) => {
-    const found = {};
-    for (const one of zone?.records ?? []) (found[`${one.name} ${one.type}`] ??= []).push(one);
-    return found;
-  };
-  const [before, after] = [sets(old), sets(now)];
-  const look = (rows = []) => JSON.stringify(rows.map(({ ttl, data }) => [ttl, data]).sort());
-  const gone = Object.keys(before).filter((key) => look(before[key]) !== look(after[key])).map((key) => ({ key, data: before[key].map(({ data }) => data), at: clock, until: clock + before[key][0].ttl }));
-  named.past = [...named.past, ...gone].slice(-60);
+  const kept = (one) => now?.records.some((other) => ['name', 'type', 'data', 'ttl'].every((key) => one[key] === other[key]));
+  for (const { name, type, data, ttl } of old?.records.filter((one) => ['A', 'AAAA', 'CNAME'].includes(one.type) && !kept(one)) ?? []) {
+    const same = (one) => one.name === name && one.type === type && one.data === data;
+    const until = Math.max(clock + ttl, named.past.find(same)?.until ?? 0);
+    named.past = [...named.past.filter((one) => !same(one)), { name, type, data, at: clock, until }];
+  }
 }
 
 /** Proč simulátor nastavení nenačte, nebo null. Ptá se dřív, než se cokoliv změní. */
@@ -221,6 +222,7 @@ function namedService(ctx, verb, name, deny) {
   if (ctx.user !== 'root') return deny(`${verb} ${name}`);
   if (verb === 'start' && named.active) return 0;
   if (verb === 'stop') {
+    configure(S, host, {}); // od téhle chvíle neodpovídá, po startu začne se soubory znovu
     named.active = false;
     note(S, host, 'exiting');
     return 0;
@@ -236,12 +238,12 @@ const DATA = { A: /^[\d.]+$/, AAAA: /^[\da-f:]+$/, CNAME: /\.$/, NS: /\.$/, MX: 
 const RECORD = (row) => fits({ name: 'string', ttl: 'number', type: 'string', data: 'string' }, row) && Object.hasOwn(DATA, row.type) && DATA[row.type].test(row.data);
 const RECORDS = (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA');
 const ZONE = nullable({ serial: 'number', records: RECORDS });
-const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), last: each({ serial: 'number', records: RECORDS }), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
+const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), copies: each({ serial: 'number', records: RECORDS }), files: each('string'), past: [{ name: 'string', type: 'string', data: 'string', at: 'number', until: 'number' }] };
 /** Záporná odpověď bez SOA by neměla z čeho říct, jak dlouho platí. */
 const CACHE = each(each((one) => fits({ until: 'number', rows: [RECORD], soa: optional(RECORD) }, one) && Boolean(one.rows.length || one.soa)));
 /** Je v uloženém světě celé DNS? Cizí servery se během lekce nemění a každý resolver má svoji paměť. */
 export const whole = ({ dns, hosts }, model) => alike(model.dns, dns) && fits(CACHE, dns.cache) && alike(model.dns.cache, dns.cache) && JSON.stringify(model.dns.foreign) === JSON.stringify(dns.foreign)
-  && Object.entries(model.hosts).every(([name, { named }]) => !named || fits(NAMED, hosts[name]?.named));
+  && Object.entries(model.hosts).every(([name, { named }]) => !named || (fits(NAMED, hosts[name]?.named) && Object.entries(hosts[name].named.zones).every(([zone, one]) => !one || hosts[name].named.copies[zone])));
 
 // ---------------------------------------------------------------- odpovědi
 
@@ -335,13 +337,23 @@ export function peek(S, server, name, type = 'A') {
 }
 /** Zeptá se resolveru za někoho jiného: odpověď pak má v cache. */
 export const warm = (S, server, name, type = 'A') => { recursive(S, server, name, type); };
-/** Kolik vteřin po poslední změně ještě mohl někdo dostat z cache starou adresu. Null, když se nikdy neměnila. */
-export function stragglers(host, name, address) {
-  const old = host.named.past.filter((one) => one.key === `${name} A` && one.data.includes(address));
-  return old.length ? Math.max(...old.map(({ until }) => until)) - Math.max(...old.map(({ at }) => at)) : null;
+/**
+ * Kolik vteřin po tom, co ns1 přestal dávat pro jméno některou z adres `old`, ji ještě mohl mít někdo v cache. Jde i přes přezdívky.
+ * Null, když ji nikdy nedával. Dokud ji dává, vyjde NaN, a to žádnou podmínku nesplní.
+ */
+export function stragglers({ named }, name, old) {
+  const live = Object.values(named.zones).flatMap((zone) => zone?.records ?? []).map((one) => ({ ...one, at: Infinity, until: Infinity }));
+  const links = [...named.past, ...live];
+  /** Do kdy nejdéle vedla cesta ze jména na starou adresu. Trhá se tam, kde skončí první z přezdívek na ní. */
+  const reach = (from, end, been = [from]) => Math.max(-Infinity, ...links.filter((one) => one.name === from).map((one) => {
+    if (one.type !== 'CNAME') return old.includes(one.data) ? one[end] : -Infinity;
+    return been.includes(targetOf(one)) ? -Infinity : Math.min(one[end], reach(targetOf(one), end, [...been, targetOf(one)]));
+  }));
+  const until = reach(name, 'until');
+  return until === -Infinity ? null : until - reach(name, 'at');
 }
 /** Do kdy si nejpozději někdo nechá odpověď, která už neplatí. */
-export const staleUntil = (host, name) => Math.max(0, ...host.named.past.filter((one) => one.key === `${name} A`).map(({ until }) => until));
+export const staleUntil = (host, name) => Math.max(0, ...host.named.past.filter((one) => one.name === name && one.type === 'A').map(({ until }) => until));
 
 // ---------------------------------------------------------------- jména očima počítače
 
@@ -351,14 +363,14 @@ export function hostsRows(host, name) {
   return rows.map(([ip, ...names]) => ({ ip, names })).filter(({ ip, names }) => /^[\d.]+$|:/.test(ip) && names.some((one) => one.toLowerCase() === name));
 }
 const clean = (name) => name.toLowerCase().replace(/\.$/, '');
-/** Adresy jména tak, jak je dostane každý program: nejdřív /etc/hosts, potom DNS. Vrací [{ ip, names }]. */
+/** Adresy jména tak, jak je dostane každý program: nejdřív /etc/hosts, potom DNS. Vrací [{ ip, names, from }], `from` je server, který je dal. */
 function lookup(ctx, text, type) {
   const name = clean(text);
   const rows = hostsRows(ctx.H, name);
   if (rows.length) return rows.filter(({ ip }) => ip.includes(':') === (type === 'AAAA'));
   const server = serverOf(ctx.H);
-  const { answer = [] } = nameTrouble(name) ? {} : (server === STUB ? recursive(ctx.S, RESOLVER, name, type) : ask(ctx, server, name, type));
-  return answer.filter((one) => one.type === type).map((row) => ({ ip: row.data, names: [row.name] }));
+  const { answer = [], from } = nameTrouble(name) ? {} : (server === STUB ? { from: RESOLVER, ...recursive(ctx.S, RESOLVER, name, type) } : ask(ctx, server, name, type));
+  return answer.filter((one) => one.type === type).map((row) => ({ ip: row.data, names: [row.name], from }));
 }
 export const addressOf = (ctx, name) => lookup(ctx, name, 'A')[0]?.ip ?? null;
 /** Server z /etc/resolv.conf, kterého se počítač ptá. */
@@ -459,13 +471,16 @@ function sizeOf(name, rows, cookie) {
     for (let rest = text.replace(/\.$/, ''); rest; rest = rest.split('.').slice(1).join('.')) {
       if (known.has(rest)) return bytes + 2;
       known.add(rest);
-      bytes += rest.split('.')[0].length + 1;
+      bytes += bytesOf(rest.split('.')[0]) + 1;
     }
     return bytes + 1;
   };
-  const data = { A: () => 4, AAAA: () => 16, CNAME: size, NS: size, MX: (text) => 2 + size(text.split(' ')[1]), SOA: (text) => size(text.split(' ')[0]) + size(text.split(' ')[1]) + 20, TXT: (text) => text.length - 1 };
+  const data = { A: () => 4, AAAA: () => 16, CNAME: size, NS: size, MX: (text) => 2 + size(text.split(' ')[1]), SOA: (text) => size(text.split(' ')[0]) + size(text.split(' ')[1]) + 20, TXT: (text) => bytesOf(text) - 1 };
   return 12 + size(name) + 4 + rows.reduce((sum, row) => sum + size(row.name) + 10 + data[row.type](row.data), 0) + 11 + (cookie ? 28 : 0);
 }
+
+/** Části odpovědi, které má dig ukázat. */
+const sectionsOf = (reply, show) => [['answer', 'ANSWER', reply.answer], ['authority', 'AUTHORITY', reply.authority], ['additional', 'ADDITIONAL', reply.extra]].filter(([part, , rows]) => show[part] && rows.length);
 
 const digest = (text) => [...sha256(new TextEncoder().encode(text))];
 
@@ -476,7 +491,6 @@ function digText(ctx, reply, { name, type, target }, show) {
   const text = [];
   const noted = [];
   const add = (line, quiet = false) => { text.push(line); if (!quiet) noted.push(line); };
-  const sections = [['answer', 'ANSWER', reply.answer], ['authority', 'AUTHORITY', reply.authority], ['additional', 'ADDITIONAL', reply.extra]];
   if (show.comments) {
     add(';; Got answer:', true);
     add(`;; ->>HEADER<<- opcode: QUERY, status: ${reply.status}, id: ${seed[0] * 256 + seed[1]}`, true);
@@ -491,8 +505,7 @@ function digText(ctx, reply, { name, type, target }, show) {
     text.push(`;${columns([`${name}.`, 0], ['IN', 32], [type, 40])}`);
     if (show.comments) text.push('');
   }
-  for (const [part, title, rows] of sections) {
-    if (!show[part] || !rows.length) continue;
+  for (const [, title, rows] of sectionsOf(reply, show)) {
     if (show.comments) add(`;; ${title} SECTION:`, true);
     for (const row of rows) add(rowText(row));
     if (show.comments) text.push('');
@@ -501,7 +514,7 @@ function digText(ctx, reply, { name, type, target }, show) {
     const day = new Date(S.clock * 1000);
     text.push(`;; Query time: ${reply.ms} msec`);
     add(`;; SERVER: ${reply.stub ? STUB : target.ip}#53(${reply.stub ? STUB : target.word}) (UDP)`);
-    text.push(`;; WHEN: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day.getUTCDay()]} ${stamp(S.clock)} UTC ${day.getUTCFullYear()}`, `;; MSG SIZE  rcvd: ${sizeOf(name, sections.flatMap(([, , rows]) => rows), !reply.stub)}`, '');
+    text.push(`;; WHEN: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day.getUTCDay()]} ${stamp(S.clock)} UTC ${day.getUTCFullYear()}`, `;; MSG SIZE  rcvd: ${sizeOf(name, [...reply.answer, ...reply.authority, ...reply.extra], !reply.stub)}`, '');
   }
   return { text: text.map((line) => `${line}\n`).join(''), noted: noted.join('\n') };
 }
@@ -537,12 +550,13 @@ export function dig(ctx, args) {
   }
   const { text, noted } = short ? { text: reply.answer.map(({ data }) => `${data}\n`).join('') } : digText(ctx, reply, { name, type, target: { ip, word } }, show);
   noteSeen(S, seenKey(S, reply.from, name, type), noted ?? text);
-  S.facts[answerKey(reply.from, name, type)] = [...reply.answer, ...reply.authority, ...reply.extra].map(rowText).join('\n');
+  answeredBy(S, reply.from, name, type, sectionsOf(reply, short ? { answer: true } : show).flatMap(([, , rows]) => rows));
   ctx.out(title + text);
   return 0;
 }
-/** Co hráči naposledy odpověděl který server, ať to skončilo na obrazovce, nebo v souboru. */
+/** Co hráči naposledy odpověděl který server, ať to skončilo na obrazovce, nebo v souboru. Každý záznam je řádek „jméno typ data“. */
 export const answerKey = (from, name, type) => `answer:${from}:${name}:${type}`;
+const answeredBy = (S, from, name, type, rows) => { S.facts[answerKey(from, name, type)] = rows.map((row) => `${row.name} ${row.type} ${row.data}`).join('\n'); };
 /** Pod čím si kurz pamatuje, co hráč viděl: krok lekce, kdo odpověděl, jméno a typ. */
 export const seenKey = (S, from, name, type) => `dig:${S.course?.step}:${from}:${name}:${type}`;
 
@@ -564,6 +578,8 @@ export function getent(ctx, args) {
     else {
       const text = found.map(({ ip, names: all }, at) => (database === 'hosts' ? `${ip.padEnd(15)} ${all.join(' ')}\n` : ['STREAM', 'DGRAM ', 'RAW   '].map((kind, i) => `${ip.padEnd(15)} ${kind} ${at || i ? '' : all[0]}\n`).join(''))).join('');
       noteSeen(ctx.S, `getent:${ctx.S.course?.step}:${ctx.host}:${clean(name)}`, text);
+      const type = found[0].ip.includes(':') ? 'AAAA' : 'A';
+      if (found[0].from) answeredBy(ctx.S, found[0].from, clean(name), type, found.map(({ ip, names: [own] }) => ({ name: own, type, data: ip })));
       ctx.out(text);
     }
   }
@@ -586,7 +602,7 @@ export function resolvectl(ctx, args) {
 /** Dá na server zóny tak, jak je potřebuje další úkol, jako kdyby tam ležely odjakživa. Resolvery zapomenou, co znaly. */
 export function publish(S, host, zones) {
   for (const [name, text] of Object.entries(zones)) host.fs[host.named.files[name] ?? `/etc/bind/db.${name}`] = vfs.file(text);
-  Object.assign(host.named, { zones: {}, last: {}, past: [] });
+  Object.assign(host.named, { zones: {}, copies: {}, past: [] });
   restart(S, host);
   for (const ip of Object.keys(S.dns.cache)) S.dns.cache[ip] = {};
 }

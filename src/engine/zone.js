@@ -22,8 +22,13 @@ export const targetOf = ({ data }) => data.split(' ').at(-1).slice(0, -1);
 /** Čísla ze SOA: serial, refresh, retry, expire, minimum. */
 export const numbersOf = ({ data }) => data.split(' ').slice(2).map(Number);
 
+/** Text v podobě, jakou BIND vypisuje i ukládá: co není běžný znak ASCII, je zapsané jako bajty. Ve jménech je to i mezera. */
+const shown = (text, lowest = 33) => [...new TextEncoder().encode(text)].map((byte) => (byte > 126 || byte < lowest ? `\\${String(byte).padStart(3, '0')}` : String.fromCharCode(byte))).join('');
+/** Kolik bajtů má takový text ve skutečnosti. */
+export const bytesOf = (text) => text.replace(/\\\d{3}/g, '?').length;
 /** Co je na jménu špatně, nebo null. */
-export const nameTrouble = (name) => (name.split('.').some((label) => !label) ? 'empty label' : name.split('.').some((label) => label.length > 63) ? 'label too long' : null);
+export const nameTrouble = (name) => (name.split('.').some((label) => !label) ? 'empty label' : name.split('.').some((label) => bytesOf(label) > 63) ? 'label too long' : null);
+const isHostname = (name) => name.split('.').every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i.test(label));
 const isIPv4 = (text) => /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
 /** Zkrácený zápis IPv6 adresy, nebo null. */
 function shortIPv6(text) {
@@ -71,19 +76,24 @@ class RdataError extends Error {
 }
 
 /** Přečte data záznamu a vrátí je v podobě, v jaké je vypisuje dig. */
-function rdata(type, row, words, absolute, warn) {
+function rdata(type, row, words, { absolute, warn, strict }) {
   const next = () => {
     if (!words.length) throw row.broken ? new RdataError(row.broken.at, '', row.broken.why) : new RdataError(row.end, null, 'unexpected end of input');
     return words.shift();
   };
   const wrong = ({ at, v }, why) => { throw new RdataError(at, v, why); };
-  const name = () => {
+  const name = (fits = () => true) => {
     const word = next();
     const full = absolute(word.v);
     const trouble = nameTrouble(full);
     if (trouble) wrong(word, trouble);
+    if (!fits(full)) {
+      if (strict) wrong(word, 'bad name (check-names)');
+      warn(`warning: ${full}: bad name (check-names)`);
+    }
     return `${full}.`;
   };
+  const isMailbox = (full) => !full.split('.')[0].includes('\\') && isHostname(full.split('.').slice(1).join('.'));
   const number = (limit) => {
     const word = next();
     if (!/^\d+$/.test(word.v)) wrong(word, 'not a valid number');
@@ -97,23 +107,19 @@ function rdata(type, row, words, absolute, warn) {
   const time = () => { const word = next(); return seconds(word.v) ?? wrong(word, 'syntax error'); };
   const strings = () => {
     const all = [next(), ...words.splice(0)];
-    return all.map(({ v }) => `"${v}"`).join(' ');
+    return all.map(({ v }) => `"${shown(v, 32)}"`).join(' ');
   };
   const read = {
-    A: address, AAAA: address, CNAME: name, TXT: strings,
-    NS: () => { if (isIPv4(words[0]?.v ?? '')) warn(`NS record '${words[0].v}' appears to be an address`); return name(); },
-    MX: () => { const level = number(65535); if (isIPv4(words[0]?.v ?? '')) warn(`warning: '${words[0].v}': MX is an address`); return `${level} ${name()}`; },
-    SOA: () => [name(), name(), number(4294967295), time(), time(), time(), time()].join(' '),
+    A: address, AAAA: address, CNAME: () => name(), TXT: strings,
+    NS: () => { if (isIPv4(words[0]?.v ?? '')) warn(`NS record '${words[0].v}' appears to be an address`); return name(isHostname); },
+    MX: () => { const level = number(65535); if (isIPv4(words[0]?.v ?? '')) warn(`warning: '${words[0].v}': MX is an address`); return `${level} ${name(isHostname)}`; },
+    SOA: () => [name(isHostname), name(isMailbox), number(4294967295), time(), time(), time(), time()].join(' '),
   };
   const data = read[type]();
   if (words.length) wrong(words[0], 'extra input text');
   if (row.broken) throw new RdataError(row.broken.at, '', row.broken.why);
   return data;
 }
-
-/** Písmena, která do jména stroje nepatří, ukazuje BIND jako bajty. */
-const shown = (name) => [...new TextEncoder().encode(name)].map((byte) => (byte > 126 || byte < 33 ? `\\${String(byte).padStart(3, '0')}` : String.fromCharCode(byte))).join('');
-const isHostname = (name) => name.split('.').every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i.test(label));
 
 /**
  * Přečte zónový soubor. Vrací { zone, log, error, unable }: `zone` je { serial, records } nebo null, `log` jsou hlášky BINDu, `unable` věc, kterou simulátor neumí.
@@ -125,7 +131,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
   const kinds = new Map(); // jméno → typy, které už v zóně má
   let [error, unable, owner, ttl, lastTtl, group, skip] = [null, null, null, null, null, [], false];
   let base = origin;
-  const absolute = (word) => (word === '@' ? base : word.endsWith('.') ? word.slice(0, -1) : `${word}${base ? `.${base}` : ''}`).toLowerCase();
+  const absolute = (word) => shown((word === '@' ? base : word.endsWith('.') ? word.slice(0, -1) : `${word}${base ? `.${base}` : ''}`).toLowerCase());
   const fail = (why, line) => { error ??= why; if (line) log.push(line); };
   const loader = (line, what) => `dns_master_load: ${path}:${line}: ${what}`;
   const capped = (time, line) => { if (time <= MAX_TTL) return time; log.push(loader(line, `$TTL ${time} > MAXTTL, setting $TTL to 0`)); return 0; };
@@ -148,6 +154,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     const words = [...row.words];
     const warn = (what) => log.push(`${path}:${row.line}: ${what}`);
     if (skip || (!words.length && !row.broken)) { skip = false; continue; }
+    if (words.some(({ v }) => v.includes('\\'))) { unable ??= 'zpětné lomítko'; continue; }
     if (!row.lead && words[0]?.v.startsWith('$')) {
       const [{ v: order }, value] = words;
       if (/^\$ttl$/i.test(order) && value) {
@@ -188,7 +195,7 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     if (!TYPES.includes(type)) { fail('unknown class/type', `${path}:${row.line}: unknown RR type '${word}'`); continue; }
     let data;
     try {
-      data = rdata(type, row, words, absolute, warn);
+      data = rdata(type, row, words, { absolute, warn, strict });
     } catch (trouble) {
       if (!(trouble instanceof RdataError)) throw trouble;
       fail(trouble.why, `dns_rdata_fromtext: ${path}:${trouble.message}`);
@@ -201,12 +208,12 @@ export function parseZone(text, origin, path, { strict = false } = {}) {
     lastTtl = own ?? lastTtl;
     const lasts = own ?? ttl ?? lastTtl;
     if (lasts === null) { fail('no ttl', `${path}:${row.line}: no TTL specified; zone rejected`); continue; }
-    if (!within(owner, origin)) { warn(`ignoring out-of-zone data (${shown(owner)})`); continue; }
+    if (!within(owner, origin)) { warn(`ignoring out-of-zone data (${owner})`); continue; }
     if (owner.split('.').includes('*')) { unable ??= 'hvězdičku ve jméně'; continue; }
     if (type === 'NS' && owner !== origin) { unable ??= 'předání poddomény jinému serveru'; continue; }
-    if (type === 'SOA' && owner !== origin) { fail('not at top of zone', `${path}:${row.line}: SOA record not at top of zone (${shown(owner)})`); cut(row); break; }
+    if (type === 'SOA' && owner !== origin) { fail('not at top of zone', `${path}:${row.line}: SOA record not at top of zone (${owner})`); cut(row); break; }
     if (['A', 'AAAA', 'MX'].includes(type) && !isHostname(owner)) {
-      warn(`${shown(owner)}: bad owner name (check-names)`);
+      warn(`${owner}: bad owner name (check-names)`);
       if (strict) { fail('bad owner name (check-names)'); continue; }
     }
     const same = records.filter((one) => one.name === owner && one.type === type);

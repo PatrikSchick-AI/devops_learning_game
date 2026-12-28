@@ -2,7 +2,7 @@
 // Výpisy v textech odpovídají dig a BIND 9.18 z Ubuntu 24.04, jména končí na .example a adresy jsou z rozsahů pro dokumentaci (RFC 2606 a RFC 5737).
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { MOBILE, RESOLVER, addressOf, answerKey, checkzone, dig, getent, hostsRows, peek, publish, resolvectl, rndc, seenKey, services, staleUntil, startDns, startNamed, startTrouble, stragglers, warm, whole } from '../engine/dns.js';
+import { MOBILE, RESOLVER, addressOf, answerKey, checkzone, configured, dig, getent, hostsRows, peek, publish, resolvectl, rndc, sameZone, seenKey, services, staleUntil, startDns, startNamed, startTrouble, stragglers, warm, whole } from '../engine/dns.js';
 import { parseZone, targetOf } from '../engine/zone.js';
 import { explain } from './course-errors.js';
 
@@ -58,13 +58,15 @@ function world(seed, { zones = { [KRYPTA]: KRYPTA_1 }, foreign = {} } = {}) {
 const here = (S) => S.shell.at(-1).host;
 const ns1 = (S) => S.hosts.ns1;
 const text = (S, name, path) => vfs.textAt(S.hosts[name].fs, path) ?? '';
+/** Adresy, které si hráč zapsal do souboru na notebooku, ať je mezi nimi cokoliv. */
+const noted = (S, path) => text(S, 'notebook', path).match(/\d+(\.\d+){3}/g) ?? [];
 /** Co měl hráč v tomhle kroku na obrazovce z odpovědí serveru `from` na daný dotaz. */
 const told = (S, from, name, type = 'A') => S.facts[seenKey(S, from, name, type)] ?? '';
 const saw = (S, from, name, type, ...pieces) => pieces.every((piece) => told(S, from, name, type).includes(piece));
 /** Co hráči server naposledy odpověděl, i když si výpis poslal do souboru. */
-const answered = (S, from, name, piece, type = 'A') => (S.facts[answerKey(from, name, type)] ?? '').includes(piece);
-/** Totéž od kohokoliv a na cokoliv. */
-const learned = (S, piece) => Object.entries(S.facts).some(([key, rows]) => key.startsWith('answer:') && String(rows).includes(piece));
+const answered = (S, from, name, address) => String(S.facts[answerKey(from, name, 'A')] ?? '').split('\n').some((row) => row.endsWith(` A ${address}`));
+/** Dozvěděl se hráč z nějaké odpovědi, že doménu spravuje `server`? Říká to záznam NS i začátek SOA. */
+const learned = (S, domain, server) => Object.entries(S.facts).some(([key, rows]) => key.startsWith('answer:') && String(rows).split('\n').some((row) => row === `${domain} NS ${server}.` || row.startsWith(`${domain} SOA ${server}. `)));
 const got = (S, name) => S.facts[`getent:${S.course.step}:notebook:${name}`] ?? '';
 const web = (S, name) => S.facts[`web:notebook:${name}`] ?? '';
 const read = (S, name, path, ...pieces) => pieces.every((piece) => (S.facts[`read:${name}:${path}`] ?? '').includes(piece));
@@ -72,15 +74,19 @@ const checked = (S, domain, piece) => (S.facts[`check:${domain}`] ?? '').include
 
 /** Všechny záznamy téhož jména a typu jako jeden. Když jich je víc, nerovná se žádné samotné adrese. */
 const together = (rows) => (rows.length ? { ...rows[0], data: rows.map(({ data }) => data).join(' a ') } : null);
-const rowIn = (reply, type = 'A') => (reply?.status === 'NOERROR' ? together(reply.answer.filter((one) => one.type === type)) : null);
+/** Všechny adresy jména, IPv4 i IPv6, jak je dává `server`. */
+const addressesFrom = (S, server, name) => together(['A', 'AAAA'].flatMap((type) => { const reply = peek(S, server, name, type); return reply?.status === 'NOERROR' ? reply.answer.filter((one) => one.type === type) : []; }));
 /** Co teď o jméně říká ns1 a co resolver operátora. */
-const served = (S, name, type) => rowIn(peek(S, IP.ns1, name, type), type);
-const resolved = (S, name) => rowIn(peek(S, RESOLVER, name));
+const served = (S, name) => addressesFrom(S, IP.ns1, name);
+const resolved = (S, name) => addressesFrom(S, RESOLVER, name);
 const loaded = (S, domain = KRYPTA) => (ns1(S).named.active ? ns1(S).named.zones[domain] ?? null : null);
 const draft = (S, path = FILE, domain = KRYPTA) => parseZone(text(S, 'ns1', path), domain, path, { strict: path.startsWith('/etc/') });
 const find = (zone, name, type = 'A') => together(zone?.records.filter((one) => one.name === name && one.type === type) ?? []);
+/** Zóna, kterou mají záložní servery. Změnu bez vyššího serialu neuvidí. */
+const copy = (S, domain = KRYPTA) => ns1(S).named.copies[domain] ?? null;
+const spread = (S, domain = KRYPTA) => sameZone(loaded(S, domain), copy(S, domain));
 /** Změna je načtená a serial se s ní zvedl. */
-const live = (S, name, address, fits = () => true) => { const row = served(S, name); return row?.data === address && fits(row) && Boolean(loaded(S).raised); };
+const live = (S, name, address, fits = () => true) => { const row = served(S, name); return row?.data === address && fits(row) && spread(S); };
 /** Nejkratší TTL, které hráč v odpovědích resolveru viděl. */
 const lowest = (S, name) => Math.min(...[...told(S, RESOLVER, name).matchAll(/\t(\d+)\tIN\tA\t/g)].map((one) => Number(one[1])));
 const minutes = (seconds) => { const n = Math.ceil(seconds / 60); return `${n} ${n === 1 ? 'minutu' : n < 5 ? 'minuty' : 'minut'}`; };
@@ -130,14 +136,17 @@ function advice(S, step, output) {
 /** Co brání tomu, aby platilo, co má hráč v zónovém souboru. Null, když je načtený a v pořádku. */
 function zoneTrouble(S, domain = KRYPTA) {
   const path = domain === KRYPTA ? FILE : LIGA_FILE;
+  const unset = (from) => { const files = configured(ns1(from)); return Boolean(files) && files[domain] !== path; };
+  if (unset(S)) return `V \`/etc/bind/named.conf.local\` na ns1 chybí blok zóny ${domain} se souborem \`${path}\`, takže ji server nemá odkud vzít. ${wayBack(S, unset)}`;
   if (missingFile(path)(S)) return `Zónový soubor \`${path}\` na ns1 není, nebo ho BIND nesmí číst. ${wayBack(S, missingFile(path))}`;
   const { zone, log, error, unable } = draft(S, path, domain);
   if (unable) return `Simulátor v zónovém souboru neumí ${unable}, kurz to nepotřebuje. Smaž ten řádek.`;
   if (error) return `V \`${path}\` je chyba a server ho v téhle podobě nenačte: \`${log.find((line) => !line.includes('does not end')) ?? error}\`. Číslo za jménem souboru je řádek.`;
   const now = loaded(S, domain);
-  if (now?.text === text(S, 'ns1', path)) return now.raised ? null : 'Zóna je načtená, ale serial zůstal stejný. Tvému serveru to nevadí, záložní servery by si ale změny nevšimly. Zvedni ho a načti zónu znovu.';
-  if (now && zone.serial <= now.serial && now.raised) return `Serial v souboru je ${zone.serial}, ale server už má ${now.serial}. Zvedni ho nad to, jinak si změny nevšimnou záložní servery.`;
-  return `Soubor je v pořádku, ale server ho ještě nenačetl: \`sudo rndc reload ${domain}\`.`;
+  const theirs = copy(S, domain);
+  if (now?.text === text(S, 'ns1', path)) return spread(S, domain) ? null : `Zóna je načtená, ale serial ${now.serial === theirs.serial ? 'zůstal stejný' : `${now.serial} je nižší než ${theirs.serial}, který už měla`}. Tvému serveru to nevadí, záložní servery by si ale změny nevšimly. Zvedni ho${now.serial === theirs.serial ? '' : ' nad to'} a načti zónu znovu.`;
+  if (now && zone.serial <= theirs.serial && !sameZone(zone, theirs)) return `Serial v souboru je ${zone.serial}, ale server už měl ${theirs.serial}. Zvedni ho nad to, jinak si změny nevšimnou záložní servery.`;
+  return `Soubor je v pořádku, ale server ho ještě nenačetl: \`sudo rndc reload${ns1(S).named.files[domain] === path ? ` ${domain}` : ''}\`.`;
 }
 /** Záznam, u kterého chybí tečka na konci: BIND za něj připsal doménu ještě jednou. */
 const undotted = (zone) => zone?.records.find((one) => ['CNAME', 'MX'].includes(one.type) && one.data.endsWith(`.${KRYPTA}.${KRYPTA}.`)) ?? null;
@@ -147,7 +156,7 @@ const edit = (S) => { const dot = undotted(draft(S).zone); return dot ? DOT(dot)
 const wrongServer = (S, from, name, type) => (!told(S, from, name, type) && [RESOLVER, 'hosts', MOBILE, IP.ns1, PARENT].some((one) => told(S, one, name, type)) ? `Odpověděl ti jiný server, než chce tenhle krok. Koho se \`dig\` ptá, určuje část za zavináčem.` : null);
 /** Úkol počítá se zónou z kroků. Když ji má hráč jinou, vrátí se do té podoby. */
 function asInSteps(S, wanted, mark) {
-  const same = loaded(S)?.text === wanted && text(S, 'ns1', FILE) === wanted;
+  const same = loaded(S)?.text === wanted && text(S, 'ns1', FILE) === wanted && spread(S);
   if (!same) publish(S, ns1(S), { [KRYPTA]: wanted });
   mark?.();
   return same ? null : `Kurz vrátil zónu ${KRYPTA} na ns1 do podoby z kroků, úkol s ní počítá.`;
@@ -237,7 +246,7 @@ const l1 = {
       goals: [
         { text: `Na notebooku vede ${PLAY} zase tam, kam ho posílá DNS.`, check: (S) => !hostsRows(S.hosts.notebook, PLAY).length && onNotebook(S, PLAY) === resolved(S, PLAY)?.data },
         { text: `Jméno ${TEST} vede na notebooku na vps-02.`, check: (S) => onNotebook(S, TEST) === IP['vps-02'] },
-        { text: `V souboru ~/posta.txt je adresa, na kterou vede mail.${KRYPTA}.`, check: (S) => text(S, 'notebook', POST).split(/\s+/).includes(served(S, `mail.${KRYPTA}`)?.data) },
+        { text: `V souboru ~/posta.txt je adresa, na kterou vede mail.${KRYPTA}.`, check: (S) => noted(S, POST).includes(served(S, `mail.${KRYPTA}`)?.data) },
       ],
       help: [['sudo nano /etc/hosts', `Zkušební řádek uprav na jméno ${TEST}. V souboru má být:\n127.0.0.1 localhost\n127.0.1.1 notebook\n${IP['vps-02']} ${TEST}\n`], [`dig +short mail.${KRYPTA} > ~/posta.txt`, 'Samotnou adresu rovnou zapiš do souboru.'], [`getent hosts ${PLAY} ${TEST}`, 'Kontrola: první jméno z DNS, druhé ze souboru.']],
       result: 'Teď rozlišíš, co ví DNS a co jen tvůj počítač. Co dostanou programy, ukáže `getent`. Co říká samotné DNS, ukáže `dig` se zavináčem. Bez něj se ptá tvého počítače a ten čte i `/etc/hosts`.',
@@ -329,9 +338,9 @@ const l2 = {
       id: 'sam', title: 'Teď sám: komu věřit', on: 'notebook',
       why: `Kamarádka před chvílí přestěhovala \`www.${ARENA}\` na nový server a tobě se pořád otevírá starý. Zjisti, která adresa platí doopravdy, a zapiš si ji.`,
       goals: [
-        { text: `Víš, který server je pro ${ARENA} autoritativní.`, check: (S) => learned(S, `dns.${ARENA}.`) },
+        { text: `Víš, který server je pro ${ARENA} autoritativní.`, check: (S) => learned(S, ARENA, `dns.${ARENA}`) },
         { text: `Na www.${ARENA} ti odpověděl přímo on.`, check: (S) => answered(S, ARENA_NS, `www.${ARENA}`, ARENA_WEB) },
-        { text: 'Adresa, která platí, je v souboru ~/arena.txt.', check: (S) => { const words = text(S, 'notebook', ARENA_FILE).split(/[\s,;]+/); return words.includes(ARENA_WEB) && !words.includes('192.0.2.79'); } },
+        { text: 'Adresa, která platí, je v souboru ~/arena.txt.', check: (S) => noted(S, ARENA_FILE).includes(ARENA_WEB) && !noted(S, ARENA_FILE).includes('192.0.2.79') },
       ],
       help: [[`dig NS ${ARENA}`, 'Kdo o doméně rozhoduje.'], [`dig @dns.${ARENA} www.${ARENA}`, 'Zeptej se přímo jeho, v příznacích je `aa`.'], [`dig +short @dns.${ARENA} www.${ARENA} > ~/arena.txt`, 'Tutéž odpověď ulož do souboru.']],
       result: 'Kamarádka měla pravdu a resolver taky nelhal, jen si pamatoval starší odpověď. Proč si ji nechal a jak dlouho, je v lekci o TTL.',
@@ -467,14 +476,14 @@ const l4 = {
       why: `Mění se dva řádky. U \`play\` přepiš adresu na ${IP['vps-02']} a nahoře zvedni serial o jedničku. Bez vyššího serialu by si záložní servery změny nevšimly.`,
       command: `sudo nano ${FILE}`, parts: [['sudo nano', 'soubor v /etc smí měnit jen root'], [FILE, `zóna ${KRYPTA}`]],
       then: ['Uprav oba řádky, soubor ulož a editor zavři. Celý má vypadat jako níž.'], file: [FILE, L4_DONE],
-      check: (S) => { const { zone } = draft(S); return live(S, PLAY, IP['vps-02']) || (find(zone, PLAY)?.data === IP['vps-02'] && zone.serial > (loaded(S)?.serial ?? 0)); }, shows: [(S) => served(S, PLAY)?.data === IP['vps-01']], done: 'v souboru je nová adresa a vyšší serial',
+      check: (S) => { const { zone } = draft(S); return live(S, PLAY, IP['vps-02']) || (find(zone, PLAY)?.data === IP['vps-02'] && zone.serial > (copy(S)?.serial ?? 0)); }, shows: [(S) => served(S, PLAY)?.data === IP['vps-01']], done: 'v souboru je nová adresa a vyšší serial',
       result: 'Soubor na disku je nový. BIND má ale v paměti pořád starou verzi a odpovídá podle ní.',
       link: ['RFC 1912: serial v záznamu SOA', rfc(1912, '2.2')],
       advice(S) {
         const { zone, error } = draft(S);
         if (!zone || error) return zoneTrouble(S);
         const data = find(zone, PLAY)?.data;
-        return data === IP['vps-02'] ? zoneTrouble(S) : zone.serial > loaded(S).serial ? `Serial máš, ale \`play\` má v souboru pořád ${data ? `adresu ${data}` : 'něco jiného než adresu'}.` : null;
+        return data === IP['vps-02'] ? zoneTrouble(S) : zone.serial > copy(S).serial ? `Serial máš, ale \`play\` má v souboru pořád ${data ? `adresu ${data}` : 'něco jiného než adresu'}.` : null;
       },
     },
     {
@@ -543,7 +552,7 @@ const l4 = {
       result: 'Prošel jsi celou cestu změny: soubor, kontrola, načtení, ověření u autority a čekání na TTL. A když bude jiný resolver chvíli tvrdit něco jiného, víš proč.',
       link: ['RFC 1034: TTL a cache', rfc(1034, '3.6')],
       advice(S) {
-        if (served(S, MAIL)?.data !== SPARE || !loaded(S)?.raised) return text(S, 'ns1', FILE) === L4_DONE ? null : edit(S);
+        if (served(S, MAIL)?.data !== SPARE || !spread(S)) return text(S, 'ns1', FILE) === L4_DONE ? null : edit(S);
         const old = resolved(S, MAIL);
         return old?.data !== SPARE ? `ns1 už novou adresu dává, resolver si ale starou nechá ještě ${minutes(old?.ttl ?? 0)}.` : 'Resolver už novou adresu má. Zeptej se ho.';
       },
@@ -558,10 +567,11 @@ const WIKI = `wiki.${KRYPTA}`;
 const L5 = (revision, address, ttl, wiki = IP['vps-01'], wikiTtl) => zoneText(revision, { play: ['A', address, ttl], wiki: ['A', wiki, wikiTtl] });
 const [OLD, NOW] = [IP['vps-01'], IP['vps-02']];
 const SHORT = 300;
+const BEFORE = [OLD, V6]; // adresy vps-01, IPv4 i IPv6
 const EDIT = `sudo nano ${FILE}\n${LOAD}`;
 /** Kdo mění adresu dřív, než vyprší staré TTL. */
-const early = (S, name) => { const late = stragglers(ns1(S), name, OLD); const now = served(S, name)?.data; return now?.includes(NOW) && now.includes(OLD) ? `\`${name}\` má na ns1 dvě adresy, ${now}, takže část lidí dostane pořád tu starou. Nech v zóně jen jednu.` : now === NOW && late > SHORT ? `Adresu jsi změnil moc brzy. Kdo se na \`${name}\` zeptal těsně před tím, má starou v paměti až ${minutes(late)} po změně. Vrať adresu na ${OLD}, nech krátké TTL, počkej celé původní TTL a teprve potom ji změň.` : null; };
-const moved = (S, name) => { const late = stragglers(ns1(S), name, OLD); return served(S, name)?.data === NOW && late !== null && late <= SHORT; };
+const early = (S, name) => { const late = stragglers(ns1(S), name, BEFORE); const now = served(S, name)?.data; return now?.includes(NOW) && BEFORE.some((one) => now.includes(one)) ? `\`${name}\` má na ns1 dvě adresy, ${now}, takže část lidí dostane pořád tu starou. Nech v zóně jen jednu.` : now === NOW && late > SHORT ? `Adresu jsi změnil moc brzy. Kdo se na \`${name}\` zeptal těsně před tím, má starou v paměti až ${minutes(late)} po změně. Vrať adresu na ${OLD}, nech krátké TTL, počkej celé původní TTL a teprve potom ji změň.` : null; };
+const moved = (S, name) => { const late = stragglers(ns1(S), name, BEFORE); return served(S, name)?.data === NOW && late !== null && late <= SHORT; };
 const editAdvice = (S, output) => (S.mode ? null : /^\s*(sudo\s+)?(named-checkzone|rndc|nano)\b/.test(S.history.at(-1) ?? '') || output.includes('named') ? edit(S) : null);
 const l5 = {
   id: 'stehovani', title: 'Stěhování bez výpadku', about: 'Nejdřív snížit TTL, vyčkat to původní, změnit adresu, ověřit a TTL vrátit.',
@@ -716,7 +726,7 @@ const l6 = {
       check: (S) => served(S, FORUM)?.name === PLAY && live(S, FOTO, NOW), shows: ['OK', 'zone reload queued'], done: 'ns1 zná fotky a fórum vede k adrese',
       result: 'U zdroje je obojí v pořádku. Jestli to vidí i ostatní, je jiná otázka.',
       link: RELOAD_LINK,
-      advice: (S, output) => (served(S, FORUM)?.name === PLAY && loaded(S)?.raised ? `Fórum je opravené, ještě přidej \`foto\` s adresou ${NOW}.` : editAdvice(S, output)),
+      advice: (S, output) => (served(S, FORUM)?.name === PLAY && spread(S) ? `Fórum je opravené, ještě přidej \`foto\` s adresou ${NOW}.` : editAdvice(S, output)),
     },
     {
       id: 'pamatuje', title: 'Resolver si pamatuje i „neexistuje“', on: null,
@@ -772,7 +782,7 @@ const l6 = {
       goals: [
         { text: `${API} vede na ${NOW} i podle resolveru tvého operátora.`, check: (S) => resolved(S, API)?.data === NOW },
         { text: `${STATS} je přezdívka a dojde až k adrese ${PLAY}.`, check: (S) => find(loaded(S), STATS, 'CNAME')?.data === `${PLAY}.` && Boolean(served(S, STATS)) },
-        { text: `www.${LIGA} zase odpovídá.`, check: (S) => Boolean(resolved(S, `www.${LIGA}`)) },
+        { text: `www.${LIGA} zase vede na ${NOW}, kde běží web ligy.`, check: (S) => resolved(S, `www.${LIGA}`)?.data === NOW },
         { text: `${PLAY} vede na vps-02 a starou adresu si po změně nikdo nemohl nechat déle než pět minut.`, check: (S) => moved(S, PLAY) },
       ],
       help: [

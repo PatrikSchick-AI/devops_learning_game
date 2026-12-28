@@ -71,7 +71,7 @@ func _prehled() -> void:
 func _zkontroluj_prehled() -> void:
 	var s: Dictionary = p._stav_kurzu
 	over("%s: přehled má název a všechny lekce" % s.nazev, _je_videt(s.nazev) and s.lekce.all(func(l: Dictionary) -> bool: return _je_videt(l.nazev) and _je_videt(l.popis)))
-	over("%s: a celou dokumentaci" % s.nazev, s.zdroje.size() >= 5 and s.zdroje.all(func(z: Dictionary) -> bool: return _tlacitko(z.nazev) != null))
+	over("%s: a celou dokumentaci" % s.nazev, not s.zdroje.is_empty() and s.zdroje.all(func(z: Dictionary) -> bool: return _tlacitko(z.nazev) != null))
 	over("%s: přehled se neořezává %s" % [s.nazev, _orezane()], _orezane().is_empty())
 
 

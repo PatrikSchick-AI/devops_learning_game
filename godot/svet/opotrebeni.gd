@@ -10,6 +10,8 @@ const DREVO := {"spina": 0.7, "prach": 0.55, "odreni": 0.75, "pod_povrchem": Vec
 const DVERE := {"spina": 0.8, "prach": 0.2, "odreni": 0.45, "pod_povrchem": Vector3(0.14, 0.075, 0.035), "drsnost_pod": 0.75, "seslapani": -0.6, "skvrny_lesku": 0.3, "otisky": 0.4, "skrabance": 0.5}
 const LATKA := {"spina": 0.35, "prach": 0.12, "skvrny_lesku": 0.12}
 const SMALT := {"spina": 0.65, "prach": 0.95, "odreni": 0.55, "pod_povrchem": Vector3(0.16, 0.10, 0.07), "skvrny_lesku": 0.5, "otisky": 0.9, "skrabance": 0.35}
+const LEDNICE := {"spina": 0.65, "prach": 2.6, "odreni": 0.55, "pod_povrchem": Vector3(0.16, 0.10, 0.07), "skvrny_lesku": 0.5, "otisky": 0.9, "skrabance": 0.35}
+const OKNO := {"spina": 0.55, "prach": 0.15, "odreni": 0.75, "pod_povrchem": Vector3(0.24, 0.235, 0.225), "drsnost_pod": 0.38, "skvrny_lesku": 0.4, "otisky": 0.5, "skrabance": 0.5}
 const PLAST := {"spina": 0.55, "prach": 0.5, "odreni": 0.4, "pod_povrchem": Vector3(0.09, 0.09, 0.09), "drsnost_pod": 0.32, "seslapani": -0.4, "skvrny_lesku": 0.35, "otisky": 0.6, "skrabance": 0.4}
 const KOV := {"spina": 0.5, "prach": 0.6, "skvrny_lesku": 0.55, "otisky": 0.9, "skrabance": 0.6}
 const KLAVESY := {"spina": 0.4, "prach": 0.4, "seslapani": -0.8, "skvrny_lesku": 0.4, "otisky": 0.4}
@@ -28,10 +30,12 @@ const TRIDY: Array[Array] = [
 	[ZED, ["omítka", "spodní omítka", "chodba"]],
 	[SKLO, ["sklenice", "láhev", "wine_bottles_01_glass", "wine_bottles_01_wine", "alarm_clock_01_Glass", "electric_stove_glass", "svítí"]],
 	[KERAMIKA, ["kachle", "hrnek", "talíř", "dlažba", "jug", "planter_pot", "potted_plant_02_pot"]],
-	[SMALT, ["lednice", "radiátor", "trubky", "electric_stove", "pot_enamel", "skříň PC"]],
+	[LEDNICE, ["lednice"]],
+	[SMALT, ["radiátor", "trubky", "electric_stove", "pot_enamel", "skříň PC"]],
 	[{"spina": 0.3, "prach": 0.15, "skvrny_lesku": 0.4, "otisky": 0.7, "skrabance": 0.6}, ["vinyl"]],
 	[KOV, ["chrom", "mosaz", "nerez", "brass_pan", "hliník"]],
-	[KOV_LAKOVANY, ["ocelové nohy", "ocel okna", "desk_lamp"]],
+	[KOV_LAKOVANY, ["ocelové nohy", "desk_lamp"]],
+	[OKNO, ["ocel okna"]],
 	[DVERE, ["dveře"]],
 	[DREVO, ["lišta", "stůl", "stolek", "rám postele", "knihovna", "kuchyň", "gramofon", "miska", "nožka", "painted_wooden", "wooden_", "Ukulele"]],
 	[LATKA, ["peřina", "prostěradlo", "povlak", "gauč", "deka", "polštář", "batoh", "koberec", "třásně", "utěrka", "ponožka", "rohožka", "potah", "teniska", "podložka", "kůže"]],

@@ -63,9 +63,11 @@ void opotrebuj(vec4 kde, inout vec3 zaklad, inout float m, inout float r) {
 	zaklad = mix(zaklad, mix(zaklad * 1.9 + 0.01, pod_povrchem, 0.45), o);
 	r = mix(r, drsnost_pod, o);
 
-	// Prach leží měkce, bez ostrých okrajů.
+	// Prach leží měkce, bez ostrých okrajů. Bere na sebe odstín toho, na čem leží, a na tmavé věci u okna nesmí svítit.
 	float q = kde.b * (0.62 + 0.45 * skvrna + 0.18 * (k.g - 0.5)) * prach * opotrebeni.x;
-	zaklad = mix(zaklad, BARVA_PRACHU, q * 0.36);
+	float jas = dot(zaklad, vec3(0.3, 0.5, 0.2));
+	vec3 zaprasene = mix(BARVA_PRACHU, zaklad * 0.24 / max(jas, 0.004), 0.5);
+	zaklad = mix(zaklad, zaprasene, min(q * 0.36 * mix(0.4, 1.0, smoothstep(0.0, 0.25, jas)), 0.6));
 	r = mix(r, max(r, 0.88), min(q * 1.1, 1.0));
 	m *= 1.0 - q * 0.7;
 

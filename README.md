@@ -139,7 +139,7 @@ godot --headless --path godot -s res://nastroje/prekazky.gd                     
 
 ### Opotřebení povrchů
 
-`opotrebeni.py` nic nestahuje, vše spočítá ze scény za několik minut. Pro atlasy světla a, b, c (a malý atlas d pro dveře) změří kouty, hrany a vodorovné plochy, přidá místa, kde se vaří, šlape a sahá, a uloží je do masek `opotrebeni_*.png`: R špína, G odřené hrany, B prach, A ohmat. K nim vyrobí `kresba.png`, opakovatelné skvrny, zrno, otisky a škrábance. Rozložení masek je stejné jako u světla, takže se kvůli nim světlo znovu nepeče. Když se změní scéna, spusť po `bake.py` i tohle; samotnou jednu masku přepočítá třeba `-- 48 c`, kresbu `-- 48 kresba`.
+`opotrebeni.py` nic nestahuje, vše spočítá ze scény asi za deset minut. Pro atlasy světla a, b, c (a malý atlas d pro dveře) změří kouty, hrany a vodorovné plochy, přidá místa, kde se vaří, šlape a sahá, a uloží je do masek `opotrebeni_*.png`: R špína, G odřené hrany, B prach, A ohmat. K nim vyrobí `kresba.png`, opakovatelné skvrny, zrno, otisky a škrábance. Rozložení masek je stejné jako u světla, takže se kvůli nim světlo znovu nepeče. Když se změní scéna, spusť po `bake.py` i tohle; samotnou jednu masku přepočítá třeba `-- 48 c`, kresbu `-- 48 kresba`.
 
 Kolik toho který povrch snese, je v `godot/svet/opotrebeni.gd`, jak to vypadá, v `godot/svet/opotrebeni.gdshaderinc`. Vypíná se to globálním parametrem shaderů `opotrebeni` v `godot/project.godot`: `Vector2(0, 0)` je byt jako nový, první číslo řídí špínu, prach a odření, druhé nerovný lesk.
 

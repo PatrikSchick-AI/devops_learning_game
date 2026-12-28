@@ -178,7 +178,7 @@ test('zkratka, po které by zůstal výpadek nebo stará odpověď, se nepočít
   assert.deepEqual(met(planned), [true, false, true, true]);
   type(planned, "echo 'mail IN AAAA 2001:db8::11' >> nova.zone");
   assert.deepEqual(met(planned), [false, false, true, true], 'mail má v nové zóně i cizí adresu');
-  assert.match(planned.course.advice, /v novém souboru chybí nebo má jiné záznamy/);
+  assert.match(planned.course.advice, /U `mail.krypta.example` je v novém souboru něco jiného než v dnešní zóně/);
   // Opravené jméno, o kterém si resolver ještě pamatuje, že neexistuje.
   const monday = (await atTask('kdyz-jmeno-nefunguje')).box.S;
   if (monday.shell.at(-1).host === 'ns1') type(monday, 'exit');
@@ -271,8 +271,8 @@ test('starou adresu má někdo v paměti i přes přezdívku, po IPv6 a po výpa
     [[['wiki 60 CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', ['wiki CNAME play']], null],
     [[[`wiki 60 ${OLD}`], 'sleep 3600', failed.replace(`; ${RELOAD}`, ''), [`wiki ${NOW}`]], null],
     [[[`wiki 60 ${OLD}`], 'sleep 3600', ['wiki 60 CNAME play']], [true, true, false], /^/],
-    [[['wiki CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /nefunkční odpověď až 60 minut/],
-    [[[`wiki 60 ${OLD}`], 'sleep 3600', [], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /nefunkční odpověď až 66 minut/],
+    [[['wiki CNAME pom', `pom 60 ${OLD}`], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /moc brzy.*Ještě 60 minut po změně/],
+    [[[`wiki 60 ${OLD}`], 'sleep 3600', [], 'sleep 3600', [`wiki ${NOW}`]], [true, false, true], /moc brzy.*Ještě 66 minut po změně/],
   ]) {
     const { S } = (await atTask('stehovani')).box;
     if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
@@ -307,9 +307,9 @@ test('změna bez vyššího serialu se nepočítá ani při stěhování, zálo�
   for (const [lines, goals, advice] of [
     // Krátké TTL nemá vyšší serial, takže záložní servery dávají starou adresu pořád na hodinu.
     [[remote('s/^wiki  */&60 /'), 'sleep 3600'], [false, false, false], /serial zůstal stejný/],
-    [[remote('s/^wiki  */&60 /'), 'sleep 3600', remote('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/')], [true, false, true], /moc brzy.* až 60 minut po změně.*zvedni serial/],
+    [[remote('s/^wiki  */&60 /'), 'sleep 3600', remote('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/')], [true, false, true], /moc brzy.*Ještě 60 minut po změně.*zvedni serial/],
     // Nová adresa nemá vyšší serial a záložní servery se ji dozvěděly pozdě, nebo vůbec.
-    [[remote('s/^wiki  */&60 /', 's/2027010804/2027010805/'), 'sleep 3600', remote('s/^wiki .*/wiki A 203.0.113.12/')], [true, false, false], /záložní servery pořád tu starou/],
+    [[remote('s/^wiki  */&60 /', 's/2027010804/2027010805/'), 'sleep 3600', remote('s/^wiki .*/wiki A 203.0.113.12/')], [true, false, false], /serial zůstal stejný.*záložní servery/],
     [[remote('s/^wiki  */&60 /', 's/2027010804/2027010805/'), 'sleep 3600', remote('s/^wiki .*/wiki A 203.0.113.12/'), 'sleep 3600', remote('s/2027010805/2027010806/')], [true, false, true], /moc brzy/],
   ]) {
     const { S } = (await atTask('stehovani')).box;
@@ -340,7 +340,7 @@ test('úkol se zónou neprojde, když cestou zmizel nebo se změnil jiný zázna
     if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
     type(S, `ssh ns1 "${sed(harm)}"`, ...lines);
     assert.equal(S.course.finished, false, `${id}: ${harm[0]}`);
-    assert.ok(S.course.advice.includes(`Se jménem \`${name}\` bylo na začátku úkolu všechno v pořádku`), `${id}: ${S.course.advice}`);
+    assert.ok(S.course.advice.includes(`U \`${name}\` je teď v zóně něco jiného než na začátku úkolu`), `${id}: ${S.course.advice}`);
     const add = repair ? `echo '${repair}' | sudo tee -a ${FILE}` : sed(['/MX 5/d', 's/^@ A .*/@ A 203.0.113.11/', 's/^foto .*/foto A 203.0.113.12/']);
     type(S, `ssh ns1 "${add}; ${sed(['s/20270108../2027010820/'])}; ${RELOAD}"`);
     assert.ok(S.course.finished, `${id}: ${harm[0]}: ${S.course.advice}`);
@@ -526,4 +526,64 @@ test('mise 03 má dál vlastní DNS a hra uložená před kurzem o DNS jde dohr�
   assert.match(said(S, 'named-checkzone krypta.example x'), /command not found/);
   finish(S, 'boss');
   assert.equal(S.stage, 'done');
+});
+
+test('úkol neuzná stav, který se rozpadne, a rada z nejčastějších chyb opravdu vede ven', async () => {
+  const met = (S) => course.view(S).step?.goals.map((goal) => goal.met) ?? 'hotovo';
+  const LIGA = '/etc/bind/db.liga.example';
+  const RELIGA = 'sudo rndc reload liga.example';
+  const move = (...changes) => `${sed(changes)} && ${RELOAD}`;
+  const [short, done] = [move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010804/2027010805/'), move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010805/2027010806/')];
+  const post = move('s/203.0.113.25/203.0.113.26/', 's/2027010802/2027010803/');
+  const hosts = "sudo sed -i 's/ play/ test/' /etc/hosts";
+  // [úkol, příkazy na stroji z úkolu, splněné cíle, rada], po dvojicích: chyba a co s ní podle rady
+  for (const [id, ...rounds] of [
+    // Nepovedené načtení neschová chybu, kterou server dál rozdává.
+    ['ttl-a-cache', [[move('s/^mail .*/mail CNAME zaloha\\nzaloha A 203.0.113.26/', 's/2027010802/2027010803/'), 'sleep 3600', move('s/^mail .*/mail A 203.0.113.300/', 's/2027010803/2027010804/')], [false, true], /bad dotted quad/], [[move('s/203.0.113.300/203.0.113.26/')], 'hotovo']],
+    // Bez souboru by změna nepřežila restart.
+    ['ttl-a-cache', [[post, `sudo mv ${FILE} /root/`, 'sleep 3600'], [false, true], /Zónový soubor .* není/], [[`sudo mv /root/db.krypta.example ${FILE}`], 'hotovo']],
+    // Resolver nedrží starou adresu, ale „neexistuje“.
+    ['ttl-a-cache', [[move('s/^mail .*/mial A 203.0.113.26/', 's/2027010802/2027010803/'), 'sleep 3600', 'dig mail.krypta.example', move('s/^mial/mail/', 's/2027010803/2027010804/')], [true, false], /ještě 5 minut pamatuje, že neexistuje/], [['sleep 300'], 'hotovo']],
+    // Zkrácené TTL celé zóny se má vrátit.
+    ['stehovani', [[move('s/3600/60/', 's/2027010804/2027010805/'), 'sleep 3600', move('s/^wiki .*/wiki 3600 A 203.0.113.12/', 's/2027010805/2027010806/')], [true, true, false], /U `krypta.example` je teď .*kratší TTL/], [[move('s/TTL 60/TTL 3600/', 's/2027010806/2027010807/')], 'hotovo']],
+    // Den bez odpovědí hned po změně není stěhování bez výpadku.
+    ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki 60 A 203.0.113.12/', 's/2027010805/2027010806/'), 'sudo systemctl stop named', 'sleep 86400', 'sudo systemctl start named'], [true, false, false], /ns1 potom neodpovídal/], [[move('s/^wiki .*/wiki 60 A 203.0.113.11/', 's/2027010806/2027010807/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010807/2027010808/')], 'hotovo']],
+    ['stehovani', [[short, 'sleep 3600', done, 'sudo systemctl restart named'], 'hotovo']],
+    // Adresa změněná bez krátkého TTL: rada krátké TTL chce a s ním to vyjde.
+    ['stehovani', [[move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010804/2027010805/')], [true, false, true], /TTL nejvýš 300.*počkej celé původní TTL/], [[move('s/^wiki .*/wiki 300 A 203.0.113.11/', 's/2027010805/2027010806/'), 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/', 's/2027010806/2027010807/')], 'hotovo']],
+    ['stehovani', [[move('s/^wiki .*/wiki 600 A 203.0.113.11/', 's/2027010804/2027010805/')], [false, false, false], /má TTL 600.*nejvýš na 300/]],
+    // Zapomenutý serial u změny adresy stačí hned zvednout.
+    ['stehovani', [[short, 'sleep 3600', move('s/^wiki .*/wiki A 203.0.113.12/')], [true, false, false], /Napiš 2027010806/], [[move('s/2027010805/2027010806/')], 'hotovo']],
+    // V nové zóně má být všechno z dnešní, i když si ji hráč mezitím změnil.
+    ['druhy-zaznamu', [[move('/^www/d', 's/2027010801/2027010802/'), `cp ${FILE} nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone", "sed -i 's/2027010802/2027010803/' nova.zone"], [false, true, true, true], /zatím jen připravit.*Začít úkol znovu/]],
+    ['druhy-zaznamu', [[`sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone && chmod 000 nova.zone"], [false, false, false, false], /chmod 644/], [['chmod 644 ~/nova.zone'], 'hotovo']],
+    // Seznam adres na zkoušku není odpověď, opsaný výpis ano. Jméno za zavináčem je pořád jméno.
+    ['jmeno-a-adresa', [[hosts, 'echo 203.0.113.{1..254} > posta.txt'], [true, true, false], null], [['dig mail.krypta.example > posta.txt'], 'hotovo']],
+    ['jmeno-a-adresa', [[hosts, 'dig +short play.krypta.example > posta.txt', 'dig +short mail.krypta.example >> posta.txt'], [true, true, false], null]],
+    ['kdo-odpovida', [['dig @dns.arena.example www.arena.example > arena.txt'], 'hotovo']],
+    // Chybějící tečka v zóně ligy a chyba v jejím souboru, i když je stará podoba načtená.
+    ['kdyz-jmeno-nefunguje', [[`sudo sed -i -e '/^info .* A /d' -e 's/^info .*/info CNAME www.liga.example/' -e 's/2027010803/2027010804/' ${LIGA}; ${RELIGA}`], [false, false, false, false], /U `info.liga.example` chybí tečka/], [[`echo 'info A 203.0.113.12' | sudo tee -a ${LIGA}; ${RELIGA}`], [false, false, false, false], /db.liga.example` je chyba.*CNAME and other data/]],
+  ]) {
+    const { S } = (await atTask(id)).box;
+    if (id !== 'jmeno-a-adresa' && id !== 'kdo-odpovida' && S.shell.at(-1).host !== 'ns1') type(S, 'ssh ns1');
+    for (const [lines, goals, advice] of rounds) {
+      type(S, ...lines);
+      assert.deepEqual(met(S), goals, `${id}: ${lines.join(' | ')}: ${S.course.advice}`);
+      if (advice) assert.match(S.course.advice, advice);
+    }
+  }
+  // Soubor, který smí číst jen root, programům nic neřekne.
+  const { S } = (await atTask('jmeno-a-adresa')).box;
+  type(S, hosts, 'sudo chmod 600 /etc/hosts', 'cat /etc/hosts');
+  assert.deepEqual(met(S), [true, false, false]);
+  assert.match(S.course.advice, /sudo chmod 644 \/etc\/hosts/);
+  // Kdo vejde do úkolu se zastaveným serverem, dokončí ho po jeho startu.
+  const late = await atStep('druhy-zaznamu', 'hola-domena');
+  type(late, 'sudo systemctl stop named', `cp ${FILE} pokus.zone; echo '@ IN CNAME play' >> pokus.zone`, 'named-checkzone krypta.example pokus.zone');
+  assert.ok(course.isTask(late));
+  type(late, `sed 's/2027010801/2027010802/' ${FILE} > nova.zone`, "printf 'chat CNAME play\\nzaloha A 203.0.113.26\\n@ MX 20 zaloha\\n' >> nova.zone");
+  assert.deepEqual(met(late), [false, false, true, true]);
+  assert.match(late.course.advice, /neběží.*sudo systemctl start named/);
+  type(late, 'sudo systemctl start named');
+  assert.ok(late.course.finished);
 });

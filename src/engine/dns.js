@@ -96,6 +96,9 @@ function load(S, host, name, path, fresh = false) {
     named.copies[name] = zone;
   }
   forget(named, 'zones', old, zone, S.clock);
+  // Zónu server znal a pak ji přestal dávat. Pár vteřin restartu nikdo nepozná, delší výpadek ano.
+  const silent = old ? 0 : S.clock - Math.max(...named.past.zones.filter((one) => within(one.name, name)).map(({ at }) => at), -Infinity);
+  if (silent > 60 && silent < Infinity) gone(named.past.zones, zone.records, 0, S.clock);
   return { error: null, was: old };
 }
 
@@ -106,14 +109,18 @@ function load(S, host, name, path, fresh = false) {
 function forget({ past }, whose, old, now, clock) {
   const kept = (one) => now?.records.some((other) => ['name', 'type', 'data', 'ttl'].every((key) => one[key] === other[key]));
   const soa = old?.records.find(({ type }) => type === 'SOA');
-  const added = soa ? new Set(now?.records.map(({ name }) => name).filter((name) => !old.records.some((one) => one.name === name))) : [];
-  const missing = [...added].map((name) => ({ name, type: 'A', data: '', ttl: Math.min(soa.ttl, numbersOf(soa)[4]) }));
-  for (const { name, type, data, ttl } of [...missing, ...(old?.records.filter((one) => ['A', 'AAAA', 'CNAME'].includes(one.type) && !kept(one)) ?? [])]) {
-    const same = (one) => one.name === name && one.type === type && one.data === data;
-    const until = Math.max(clock + ttl, past[whose].find(same)?.until ?? 0);
-    past[whose] = [...past[whose].filter((one) => !same(one)), { name, type, data, at: clock, until }];
-  }
+  const added = soa ? now?.records.filter(({ name }) => !old.records.some((one) => one.name === name)) ?? [] : [];
+  gone(past[whose], added, soa && Math.min(soa.ttl, numbersOf(soa)[4]), clock);
+  for (const one of old?.records.filter(({ type }) => ['A', 'AAAA', 'CNAME'].includes(type)) ?? []) if (!kept(one)) recall(past[whose], one, clock);
 }
+/** Přidá do historie odpověď, která právě přestala platit. Stejná tam je jen jednou, s nejdelší platností. */
+function recall(list, { name, type, data, ttl }, clock) {
+  const at = list.findIndex((one) => one.name === name && one.type === type && one.data === data);
+  const [before] = at < 0 ? [] : list.splice(at, 1);
+  list.push({ name, type, data, at: clock, until: Math.max(clock + ttl, before?.until ?? 0) });
+}
+/** Totéž pro jména, na která se do téhle chvíle odpovědět nedalo. */
+const gone = (list, records, ttl, clock) => { for (const name of new Set(records.map((one) => one.name))) recall(list, { name, type: 'A', data: '', ttl }, clock); };
 
 /** Proč simulátor nastavení nenačte, nebo null. Ptá se dřív, než se cokoliv změní. */
 function beyond(host, files, chosen = Object.keys(files ?? {})) {
@@ -376,6 +383,7 @@ export const staleUntil = (host, name) => Math.max(0, ...Object.values(host.name
 
 /** Řádky z /etc/hosts, které patří jménu: [{ ip, names }]. */
 export function hostsRows(host, name) {
+  if (!vfs.readable(host.fs, HOSTS, 'nobody')) return []; // programy ani systemd-resolved neběží jako root
   const rows = (vfs.textAt(host.fs, HOSTS) ?? '').split('\n').map((line) => line.replace(/#.*/, '').trim().split(/\s+/)).filter((words) => words.length > 1);
   return rows.map(([ip, ...names]) => ({ ip, names })).filter(({ ip, names }) => /^[\d.]+$|:/.test(ip) && names.some((one) => one.toLowerCase() === name));
 }

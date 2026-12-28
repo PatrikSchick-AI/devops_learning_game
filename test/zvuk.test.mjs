@@ -62,10 +62,11 @@ test('zvuk o sobě ostatním částem hry nic neříká, události chodí jen si
   // Hlavní scéna uzel vytvoří a předá mu ostatní části, tím to končí.
   const volani = skripty.flatMap((s) => [...readFileSync(new URL(`godot/${s}`, koren), 'utf8').matchAll(/\bzvuk\.\w+|\bZvuk\.\w+/g)].map((n) => n[0]));
   assert.deepEqual([...new Set(volani)].toSorted(), ['Zvuk.new', 'zvuk.set']);
-  // Co si zvuk z režie čte sám: hodinu a jen při startu režim. Zbytek jsou signály.
+  // Co si zvuk z režie čte sám: hodinu kdykoli a režim jen při startu. Zbytek jsou signály.
   const cteni = readFileSync(new URL('godot/zvuk/zvuk.gd', koren), 'utf8').split(/^func /m)
-    .flatMap((f) => [...f.matchAll(/\brezie\.(\w+)(?!\w|\.connect)/g)].map((c) => `${f.split('(')[0]}: ${c[1]}`));
-  assert.deepEqual(cteni.toSorted(), ['_process: cas', '_ready: rezim', '_zvoni_kuryr: cas']);
+    .flatMap((f) => [...f.matchAll(/\brezie\.(\w+)(?!\w|\.connect)/g)].map((c) => ({ funkce: f.split('(')[0], co: c[1] })));
+  assert.deepEqual([...new Set(cteni.map((c) => c.co))].toSorted(), ['cas', 'rezim']);
+  assert.deepEqual(cteni.filter((c) => c.co === 'rezim').map((c) => c.funkce), ['_ready']);
 });
 
 test('hudba na disku je ta, kterou zná hra i výrobní skript', () => {

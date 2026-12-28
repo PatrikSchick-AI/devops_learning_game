@@ -51,7 +51,8 @@ func _process(delta: float) -> void:
 	if not ticho and _ma_se_vystridat(): _dalsi()
 
 
-## Zapíše jen změnu. Hlasitost přepisovaná v každém snímku dokáže v Godotu 4.8 shodit vlákno, které míchá zvuk.
+## Zapíše jen změnu. Hlasitost přepisovaná v každém snímku dokáže v Godotu 4.8 shodit vlákno, které míchá zvuk:
+## v pokusu mimo hru spadly 2 běhy ze 13, se zápisem jen při změně žádný (LIN-366, checkpoint 3).
 static func zesil(p: AudioStreamPlayer, sila_zvuku: float) -> void:
 	if not is_equal_approx(p.volume_linear, sila_zvuku): p.volume_linear = sila_zvuku
 

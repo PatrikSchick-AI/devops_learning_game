@@ -151,7 +151,18 @@ func _kurz() -> void:
 	(pocitac._kurz.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Začít")[0] as Button).pressed.emit()
 	await az(pocitac._v_lekci)
 	await create_timer(1.5).timeout
-	for radek: String in ["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes", "vlak-mlha-42", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "exit", "cat ~/.ssh/known_hosts", "ssh deploy@203.0.113.11", "vlak-mlha-42",
+	# Vložené řádky dokončí víc kroků najednou, rychleji než zní znělka. Po posledním se ozve hned, ne až po frontě starších.
+	var zacatek := cas
+	var naposled := 0.0
+	for i in 3:
+		await napis(["cat poznamky.txt", "ssh deploy@203.0.113.11", "yes"][i])
+		await klavesa(KEY_ENTER)
+		await az(func() -> bool: return pocitac._kurz._poradi(pocitac._stav_kurzu) == i + 1, 5.0)
+		naposled = cas
+	await ozve_se("po rychlých krocích", &"krok_splnen", naposled - 0.05, Zvuk.ODSTUP_ZNELEK + 0.1)
+	await create_timer(1.5).timeout
+	over("a pak je ticho", kolikrat(&"krok_splnen", zacatek) in [1, 2, 3] and kolikrat(&"krok_splnen", naposled + 0.7) == 0, zaznelo.slice(-4))
+	for radek: String in ["vlak-mlha-42", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "exit", "cat ~/.ssh/known_hosts", "ssh deploy@203.0.113.11", "vlak-mlha-42",
 			"exit", "ssh deploy@203.0.113.12", "yes", "pes-okno-17", "exit"]:
 		var od := cas
 		var hotovo: int = pocitac._kurz._poradi(pocitac._stav_kurzu)
@@ -161,12 +172,11 @@ func _kurz() -> void:
 		var odeslano := cas
 		await klavesa(KEY_ENTER)
 		await az(func() -> bool: return not is_same(pocitac._stav_kurzu, pred))
-		if pocitac._stav_kurzu.hotova: break
-		if pocitac._kurz._poradi(pocitac._stav_kurzu) > hotovo: await ozve_se("krok kurzu je hotový", &"krok_splnen", odeslano, 0.5)
+		if pocitac._kurz._poradi(pocitac._stav_kurzu) > hotovo: await ozve_se("krok kurzu je hotový", &"krok_splnen", odeslano, Zvuk.ODSTUP_ZNELEK + 0.2)
 		await create_timer(0.7).timeout
 		over("a zazní jednou", kolikrat(&"krok_splnen", od) == pocitac._kurz._poradi(pocitac._stav_kurzu) - hotovo, zaznelo.slice(-4))
-	over("první lekce je hotová", pocitac._stav_kurzu.hotova, pocitac._stav_kurzu.krok)
-	await ozve_se("hotová lekce zní jako splněná mise", &"mise_splnena", cas - 0.2, 0.7)
+		if pocitac._stav_kurzu.hotova: over("hotová lekce zní jako splněná mise, ještě před krokem", po(&"mise_splnena", odeslano) >= 0.0 and po(&"mise_splnena", odeslano) < po(&"krok_splnen", odeslano), zaznelo.slice(-4))
+	over("první lekce je hotová a zazněla jednou", pocitac._stav_kurzu.hotova and kolikrat(&"mise_splnena", zacatek) == 1, pocitac._stav_kurzu.krok)
 	await create_timer(1.5).timeout
 
 

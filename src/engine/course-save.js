@@ -23,10 +23,13 @@ const HOLD = (mode) => mode?.type === 'hold' && fits({ host: 'string', forwards:
 const ASK = { prompt: 'string', kind: 'string', text: 'string', answers: ['string'], about: nullable(each('string')) };
 const WINDOW = { shell: [FRAME], term: [ROW], history: ['string'] };
 const CONF = { passwordauthentication: 'string', pubkeyauthentication: 'string', kbdinteractiveauthentication: 'string', permitrootlogin: 'string' };
+const RECORD = { name: 'string', ttl: 'number', type: 'string', data: 'string' };
+const ZONE = nullable({ serial: 'number', records: (rows) => fits([RECORD], rows) && rows.some(({ type }) => type === 'SOA') });
+const NAMED = { active: 'boolean', pid: 'number', zones: each(ZONE), files: each('string'), past: [{ key: 'string', data: ['string'], at: 'number', until: 'number' }] };
 const HOST = {
   name: 'string', up: 'boolean', ip: 'string', fs: each(NODE), procs: [isObject], units: isObject, git: isObject, journal: [{ unit: 'string', t: 'number', text: 'string' }],
   nextPid: optional('number'), hostKey: optional(isBlob), web: optional([{ port: 'number', bind: 'string', name: 'string', body: 'string' }]),
-  accounts: optional(each(nullable('string'))), sshd: optional({ active: 'boolean', conf: CONF, loadedAt: optional('number') }), keys: optional([{ id: 'number', title: 'string', blob: isBlob, added: 'string' }]),
+  accounts: optional(each(nullable('string'))), sshd: optional({ active: 'boolean', conf: CONF, loadedAt: optional('number') }), named: optional(NAMED), keys: optional([{ id: 'number', title: 'string', blob: isBlob, added: 'string' }]),
 };
 const CALL = nullable({ target: 'string', options: isObject, identities: ['string'] });
 const LOGIN = { n: 'number', host: 'string', user: 'string', how: 'string', blob: nullable(isBlob), from: 'string', said: 'string', call: CALL, cwd: 'string' };
@@ -36,7 +39,9 @@ const COURSE = {
   windows: [nullable({ ...WINDOW, mode: nullable(HOLD) })], logins: [LOGIN], refusals: [REFUSAL], agents: each(AGENT), just: ['string'], apart: optional(['string']),
   results: each({ helped: 'boolean' }), advice: nullable('string'), topic: optional(nullable('string')),
 };
-const WORLD = { ...WINDOW, hosts: each(HOST), dns: { records: each(isObject), cache: isObject }, facts: isObject, course: COURSE };
+/** Resolvery a cizí servery mají jen lekce o DNS. */
+const DNS = (dns) => fits({ records: each(isObject), cache: isObject }, dns) && (!dns.foreign || fits({ cache: each(each({ until: 'number', rows: [RECORD], soa: optional(RECORD) })) }, dns));
+const WORLD = { ...WINDOW, hosts: each(HOST), dns: DNS, facts: isObject, course: COURSE };
 
 export const isResults = each({ helped: 'boolean' });
 
@@ -45,7 +50,9 @@ const alike = (model, saved) => Object.keys(model).every((key) => model[key] ===
 
 /** Dá se s uloženým světem hrát? `model` je čerstvý začátek stejné lekce. Stejně se projde i svět schovaný pod dotazem a pod závěrečným úkolem. */
 export function isWhole(S, model) {
-  if (!fits(WORLD, S) || !alike(model, S) || !alike(model.course, S.course)) return false;
+  if (!fits(WORLD, S) || !alike(model, S) || !alike(model.course, S.course) || !alike(model.dns, S.dns)) return false;
+  // Cizí servery se během lekce nemění a každý resolver má svoji paměť.
+  if (model.dns.foreign && (!alike(model.dns.cache, S.dns.cache) || JSON.stringify(model.dns.foreign) !== JSON.stringify(S.dns.foreign))) return false;
   const { hosts, mode, course: { windows, window, backup } } = S;
   const frames = [S.shell, ...windows.filter(Boolean).map(({ shell }) => shell)];
   const known = (name) => Object.hasOwn(hosts, name);

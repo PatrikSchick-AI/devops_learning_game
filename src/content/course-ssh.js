@@ -440,7 +440,7 @@ const l1 = {
       command: 'cat poznamky.txt', parts: [['cat', 'vypíše obsah souboru'], ['poznamky.txt', 'soubor s údaji od poskytovatele, leží v tvé domovské složce']],
       check: (S) => read(S, `read:notebook:${HOME}/poznamky.txt`, IP['vps-01'], L1_PASSWORD['vps-01'], fingerprint(S.hosts['vps-01'].hostKey)), shows: ['adresa:', 'uživatel:', 'heslo:', 'otisk:'], done: 'máš na obrazovce adresu, heslo i otisk serveru vps-01',
       result: 'U každého serveru jsou čtyři věci. Adresa říká kam, uživatel za koho a heslo je tvůj důkaz, že jsi to ty. Otisk je důkaz obráceným směrem: podle něj za chvíli poznáš, že mluvíš opravdu se svým serverem.',
-      link: ['RFC 4251: jak je SSH postavené', 'https://www.rfc-editor.org/rfc/rfc4251'],
+      link: ['RFC 4251: jak je SSH postavené', 'https://www.rfc-editor.org/rfc/rfc4251.html'],
     },
     {
       id: 'zavolej', title: 'Zavolej server', on: 'notebook',
@@ -1074,7 +1074,7 @@ const l6 = {
       command: 'cat zprava.txt', parts: [['cat zprava.txt', 'zpráva od poskytovatele, přišla mimo SSH']],
       check: (S) => read(S, `read:notebook:${HOME}/zprava.txt`, fingerprint(S.hosts['vps-01'].hostKey)), shows: ['přeinstalovali'], done: 'přečetl sis zprávu od poskytovatele',
       result: 'Přeinstalace vysvětluje, proč se klíč změnil. Porovnej otisk u vps-01 ve zprávě s tím, který ti ukázalo varování. Sedí, takže je to opravdu tvůj server. Kdyby žádná zpráva nebyla, tady bys skončil a volal správci.',
-      link: ['RFC 4251: útok s podvrženým serverem', 'https://www.rfc-editor.org/rfc/rfc4251#section-9.3.4'],
+      link: ['RFC 4251: útok s podvrženým serverem', 'https://www.rfc-editor.org/rfc/rfc4251.html#section-9.3.4'],
     },
     {
       id: 'stary', title: 'Podívej se, co si notebook pamatuje', on: 'notebook', begin: (S) => asAtStart(S, l6, 'vps-01'),
@@ -1474,7 +1474,7 @@ const l9 = {
         [`sudo nano ${DROP}`, `Obsah:\n${HARDEN}`], ['sudo sshd -t', 'Kontrola zápisu.'], ['sudo systemctl reload ssh', 'Načtení.'], ['ssh vps-03', 'V druhém okně: nové spojení po zamčení. Kdyby neprošlo, opravíš to z prvního.'],
       ],
       result: 'Umíš si vyrobit klíč, dostat ho na server, poznat server podle otisku, zamknout ho a klíč zase odebrat. To je SSH, jak se používá v práci.',
-      link: ['OpenSSH: manuály', 'https://www.openssh.com/manual.html'],
+      link: ['OpenSSH: manuály', 'https://www.openssh.org/manual.html'],
       advice(S, output) {
         const host = S.hosts['vps-03'];
         if (shutOut(S, 'vps-02')) return shutOut(S, 'vps-02');
@@ -1515,8 +1515,8 @@ export const SSH_COURSE = {
   overview: 'Servery i klíče jsou simulované, na tvůj skutečný ~/.ssh hra nesahá.', pretend: 'Servery i klíče jsou jen jako, ke skutečným se nic nedostane.',
   lessons: [l1, l2, l3, l4, l5, l6, l7, l8, l9],
   sources: [
-    ['OpenSSH: všechny manuály', 'https://www.openssh.com/manual.html'], ['ssh(1): klient', man('ssh')], ['ssh_config(5): nastavení klienta', man('ssh_config')], ['ssh-keygen(1): klíče', man('ssh-keygen')],
+    ['OpenSSH: všechny manuály', 'https://www.openssh.org/manual.html'], ['ssh(1): klient', man('ssh')], ['ssh_config(5): nastavení klienta', man('ssh_config')], ['ssh-keygen(1): klíče', man('ssh-keygen')],
     ['ssh-copy-id(1): klíč na server', COPY_ID], ['ssh-agent(1): agent', man('ssh-agent')], ['ssh-add(1): klíče v agentovi', man('ssh-add')], ['sshd(8): server', man('sshd')], ['sshd_config(5): nastavení serveru', man('sshd_config')],
-    ['scp(1): kopírování', man('scp')], ['Ubuntu Server: OpenSSH', 'https://ubuntu.com/server/docs/how-to/security/openssh-server/'], ['GitHub: připojení přes SSH', `${GITHUB}/connecting-to-github-with-ssh`], ['RFC 4251: architektura SSH', 'https://www.rfc-editor.org/rfc/rfc4251'],
+    ['scp(1): kopírování', man('scp')], ['Ubuntu Server: OpenSSH', 'https://ubuntu.com/server/docs/how-to/security/openssh-server/'], ['GitHub: připojení přes SSH', `${GITHUB}/connecting-to-github-with-ssh`], ['RFC 4251: architektura SSH', 'https://www.rfc-editor.org/rfc/rfc4251.html'],
   ],
 };

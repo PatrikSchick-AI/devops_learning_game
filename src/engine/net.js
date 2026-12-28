@@ -4,6 +4,8 @@ import { Exit, makeContext, runText } from './shell.js';
 import { PORT, ZONE, DOMAIN, appOf, balancerBackends, diskFull, hears, hostByAddress, inTurn, listening, listensOutside, noteSeen, resolveName, siteOn, stamp } from './world.js';
 import { hangup, noteLog, reboot } from './services.js';
 import { tunnels } from './openssh.js';
+import { duration } from './zone.js';
+import { addressOf } from './dns.js';
 
 /** Nastavení z ~/.ssh/config: první nalezená hodnota platí, jako u skutečného ssh. */
 export function sshConfig(S, name) {
@@ -214,8 +216,9 @@ function reach(ctx, name) {
   const numeric = /^\d+\.\d+\.\d+\.\d+$/.test(name);
   // V misích jsou zkratky serverů pro pohodlí i jména v síti. Kurz učí, že ~/.ssh/config zná jen SSH, takže tam curl ani ping neuspějí.
   const alias = ctx.host !== 'notebook' ? hostByAddress(S, name)?.priv : S.course ? null : sshConfig(S, name).hostname;
-  const ip = numeric ? name : resolveName(S, name)?.ip ?? alias;
+  const ip = numeric ? name : S.dns.foreign ? addressOf(ctx, name) : resolveName(S, name)?.ip ?? alias; // lekce o DNS mají vlastní servery a cache
   if (!ip) return { fail: 'dns' };
+  if (S.dns.foreign && ip.startsWith('127.')) return { host: ctx.H, local: true, ip: '127.0.0.1' };
   const host = hostByAddress(S, ip);
   if (!host || !host.up || (ip === host.priv && ctx.host === 'notebook')) return { fail: 'timeout', ip };
   return { host, ip, local: host === ctx.H };
@@ -306,8 +309,10 @@ export function curl(ctx, args) {
   const head = `HTTP/1.1 ${got.code} ${got.text}\ncontent-type: ${got.body.startsWith('{') ? 'application/json' : 'text/plain'}\n\n`;
   if (flags.has('v')) ctx.err(head);
   const text = `${flags.has('I') || flags.has('i') ? head : ''}${flags.has('I') ? '' : `${got.body}\n`}`;
-  if (given.file === undefined) ctx.out(text);
-  else {
+  if (given.file === undefined) {
+    noteSeen(S, `web:${ctx.host}:${name}`, text);
+    ctx.out(text);
+  } else {
     try {
       ctx.write(given.file, text);
     } catch (error) {
@@ -425,13 +430,6 @@ export function ss(ctx, args) {
 
 // ---------------------------------------------------------------- DNS zóna
 
-/** Doba platnosti: vteřiny, nebo zápis s jednotkami jako 5m a 1h30m. Vrací vteřiny, nebo null. */
-function duration(text = '') {
-  if (/^\d+$/.test(text)) return Number(text);
-  if (!/^(\d+[smhdw])+$/i.test(text)) return null;
-  return [...text.toLowerCase().matchAll(/(\d+)([smhdw])/g)].reduce((sum, [, count, unit]) => sum + count * { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[unit], 0);
-}
-
 const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
 const RECORDS = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CNAME', 'SOA', 'SRV', 'CAA'];
 
@@ -485,6 +483,7 @@ export function parseZone(text) {
 
 /** Zónový soubor se zveřejní, jakmile se změní, ať ho přepsal editor, sed nebo přesměrování. */
 export function syncZone(S, tell) {
+  if (S.dns.foreign) return; // v lekcích o DNS se zóna načítá příkazem na serveru
   const text = vfs.textAt(S.hosts.notebook.fs, ZONE);
   if (text === undefined || text === S.dns.source) return;
   S.dns.source = text;

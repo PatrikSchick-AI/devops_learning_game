@@ -328,6 +328,17 @@ test('úkol se zónou neprojde, když cestou zmizel nebo se změnil jiný zázna
   }
 });
 
+test('oprava ligy nesmí smazat jméno, u kterého byly dva záznamy', async () => {
+  const { S } = (await atTask('kdyz-jmeno-nefunguje')).box;
+  if (S.shell.at(-1).host === 'ns1') type(S, 'exit');
+  const liga = (change) => `ssh ns1 "${change}; sudo rndc reload liga.example"`;
+  type(S, liga("sudo sed -i '/^info/d' /etc/bind/db.liga.example"));
+  assert.equal(course.view(S).step.goals[2].met, false);
+  assert.match(S.course.advice, /V zóně liga\.example teď úplně chybí `info\.liga\.example`/);
+  type(S, liga("echo 'info CNAME www' | sudo tee -a /etc/bind/db.liga.example; sudo sed -i 's/2027010803/2027010804/' /etc/bind/db.liga.example"));
+  assert.equal(course.view(S).step.goals[2].met, true);
+});
+
 test('serial se počítá dokola, takže moc velký skok záložní servery nevezmou', async () => {
   const { S } = (await atTask('ttl-a-cache')).box;
   if (S.shell.at(-1).host === 'ns1') type(S, 'exit');

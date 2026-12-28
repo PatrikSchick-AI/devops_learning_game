@@ -714,6 +714,8 @@ const LIGA_BAD = LIGA_ZONE(1, NOW).replace(`www     IN  A     ${NOW}`, 'www     
 const L6_DONE = zoneText(2, { forum: ['CNAME', 'play'], foto: ['A', NOW] });
 const L6_TASK = (revision, play, ttl, rest) => zoneText(revision, { play: ['A', play, ttl], forum: ['CNAME', 'play'], foto: ['A', NOW], ...rest });
 const FIXED = { stats: ['CNAME', 'play'], api: ['A', NOW] };
+/** Jméno, které hráč ze zóny ligy při opravě smazal úplně. */
+const gone = (S) => [LIGA, `info.${LIGA}`].find((name) => loaded(S, LIGA) && !served(S, name));
 const LIGA_TASK = LIGA_ZONE(3, NOW, { info: ['CNAME', 'www'], 'info ': ['A', NOW] });
 const l6 = {
   id: 'kdyz-jmeno-nefunguje', title: 'Když jméno nefunguje', about: 'NXDOMAIN, prázdná odpověď, SERVFAIL, chybějící tečka a zapamatované „neexistuje“.',
@@ -812,7 +814,7 @@ const l6 = {
       goals: [
         { text: `${API} vede na ${NOW} u ns1, u záložních serverů i u resolveru tvého operátora.`, check: (S) => everywhere(S, API, NOW) },
         { text: `${STATS} je přezdívka pro ${PLAY} a i podle resolveru dojde až k adrese.`, check: (S) => find(loaded(S), STATS, ['CNAME'])?.data === `${PLAY}.` && Boolean(served(S, STATS) && resolved(S, STATS)) },
-        { text: `www.${LIGA} zase všude vede na ${NOW}, kde běží web ligy.`, check: (S) => everywhere(S, `www.${LIGA}`, NOW, LIGA) },
+        { text: `www.${LIGA} zase všude vede na ${NOW}, kde běží web ligy, a žádné jméno z její zóny nezmizelo.`, check: (S) => everywhere(S, `www.${LIGA}`, NOW, LIGA) && !gone(S) },
         { text: `${PLAY} vede na vps-02, starou adresu si po změně nikdo nemohl nechat déle než pět minut a všechno ostatní v zóně zůstalo.`, check: (S) => moved(S, PLAY) && !lost(S, OLD, NOW) },
       ],
       help: [
@@ -828,6 +830,7 @@ const l6 = {
         if (!S.mode && last.includes(LIGA) && /rndc|nano|checkzone/.test(last) && !loaded(S, LIGA)) return zoneTrouble(S, LIGA);
         if (editAdvice(S, output) && text(S, 'ns1', FILE) !== L6_TASK(3, OLD, undefined, { stats: ['CNAME', PLAY] })) return editAdvice(S, output);
         if (lostAdvice(S, OLD, NOW)) return lostAdvice(S, OLD, NOW);
+        if (gone(S)) return `V zóně ${LIGA} teď úplně chybí \`${gone(S)}\`. Dva záznamy, které vedle sebe být nesmí, se opravují smazáním jednoho z nich, ne obou. Ten druhý vrať, zvedni serial a načti zónu.`;
         // Co je na ns1 už správně, ale záložní servery nebo resolver to ještě nevědí.
         const behind = [[API, KRYPTA, NOW], [STATS, KRYPTA, served(S, PLAY)?.data], [`www.${LIGA}`, LIGA, NOW]].find(([name, domain, right]) => right && served(S, name)?.data === right && (!spread(S, domain) || (name === STATS ? !resolved(S, name) : resolved(S, name)?.data !== right)));
         if (!behind) return waiting(S, PLAY);

@@ -185,10 +185,11 @@ func _nabidka_pauzy(id: Variant) -> void:
 	match id:
 		&"znovu":
 			_otazka_od = Time.get_ticks_msec()
-			_pauza([["pokracovat", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
-		&"opravdu":
+			_pauza([["ne", "Ne, hrát dál"], ["opravdu", "Ano, smazat postup v bytě i na serverech"]])
+		&"ne", &"opravdu":
+			# Druhý klik dvojkliku padne na kterýkoli řádek otázky, podle toho, jak je nabídka vysoká.
 			if Time.get_ticks_msec() - _otazka_od < NEROZMYSLENE_MS: _nabidka_pauzy(&"znovu")
-			else: _nova_hra()
+			elif id == &"opravdu": _nova_hra()
 		&"zvuk": zvuk.nabidni()
 		&"konec": _skonci()
 		&"bez_ulozeni": get_tree().quit()

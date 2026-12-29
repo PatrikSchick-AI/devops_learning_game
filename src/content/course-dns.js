@@ -62,8 +62,8 @@ const text = (S, name, path) => vfs.textAt(S.hosts[name].fs, path) ?? '';
 const readable = (S, name, path) => vfs.readable(S.hosts[name].fs, path, name === 'notebook' ? 'dev' : 'deploy');
 /** Je v souboru na notebooku tohle jméno nebo adresa jako celé slovo? Tečka na konci nevadí, píše ji i `dig`. IPv4 na konci IPv6 nebo rozsah sítě je jiná adresa, i když před ní stojí popisek bez mezery (`IPv6:2001:db8::192.0.2.80`). Seznam adres na zkoušku není odpověď, opsané výpisy z lekce ano. */
 function noted(S, path, word) {
-  // Slovo se dělí zepředu. Jakmile zbytek začíná jako IPv6, zůstane vcelku až do konce.
-  const split = (one) => (/\d\/\d+$/.test(one) ? [one] : one.match(/(?<![^:/])(?:[\da-f]*:[\da-f]*:.*|[^:/]+)/g) ?? []);
+  // IPv4, před kterou stojí hned dvě šestnáctkové skupiny s dvojtečkou, patří k IPv6. Schová se dřív, než se slovo rozdělí (nález Z1.1 v LIN-381).
+  const split = (one) => (/\d\/\d+$/.test(one) ? [one] : one.replace(/(?<![^:/])[\da-f]*:[\da-f]*:\d+(\.\d+){3}/g, '-').split(/[:/]+/));
   const words = readable(S, 'notebook', path) ? text(S, 'notebook', path).toLowerCase().split(/[\s,;=@()[\]<>"'`„“‚‘]+/).flatMap(split).map((one) => one.replace(/\.$/, '')) : [];
   return words.includes(word) && new Set(words.filter((one) => /^\d+(\.\d+){3}$/.test(one))).size <= 12;
 }

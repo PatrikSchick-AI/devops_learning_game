@@ -445,6 +445,39 @@ test('port, který není celé číslo, nástroj odmítne a krok se nepohne', ()
   assert.notEqual(course.stepOf(S).id, id);
 });
 
+test('cesta jen do sítě notebooku místo výchozí brány hru neshodí a úkol jde dokončit', async () => {
+  const only = 'sudo ip route add 198.51.100.0/24 via 203.0.113.1';
+  const { S } = (await atTask('co-ping-nedokazuje')).box;
+  play(S, ['ssh vps-01', 'sudo ip addr add 10.0.0.11/24 dev eth1', 'ssh vps-02', only]);
+  assert.equal(met(S), '-+-');
+  play(S, ['exit', 'sudo systemctl start web', 'sudo ip route add 10.0.50.0/24 via 10.0.0.1']);
+  assert.equal(met(S), 'hotovo');
+  for (const host of ['vps-01', 'vps-02']) {
+    const { S: other } = (await atTask('cesta-ven')).box;
+    play(other, [...(host === 'vps-01' ? [] : [`ssh ${host}`]), only, 'sudo ip route del default', 'ip route']);
+    assert.equal(other.shell.at(-1).host, host);
+  }
+});
+
+test('cíl hlídače se dvěma porty program odmítne a úkol neskončí', async () => {
+  const { S } = (await atTask('podani-ruky')).box;
+  play(S, ['ssh vps-02', sed('hlidac', '10.0.0.11:9000', '10.0.0.11:9100:9000'), restart('hlidac')]);
+  assert.match(output(S, 'systemctl status hlidac'), /Active: failed[^]*cil musí být adresa:port/);
+  assert.notEqual(met(S), 'hotovo');
+  assert.match(S.course.advice, /cil musí být adresa:port/);
+  play(S, [sed('hlidac', '9100:9000', '9100'), restart('hlidac')]);
+  assert.equal(met(S), 'hotovo');
+});
+
+test('přihlášení uložené bez jména cíle se načte a lekce pokračuje', async () => {
+  const { S } = (await atTask('cesta-ven')).box;
+  play(S, ['ssh vps-02', 'sudo ip route replace default via 203.0.113.1']);
+  const goals = met(S);
+  for (const { wire } of S.shell) if (wire) delete wire.name;
+  const back = course.restore(course.serialize(S), 1);
+  assert.deepEqual([course.stepOf(back)?.id, back.shell.at(-1).host, met(back)], ['sam', 'vps-02', goals]);
+});
+
 test('co simulátor sítě neumí, to řekne a nic nezmění', () => {
   const { S } = start('port-a-program');
   type(S, 'ssh vps-01');

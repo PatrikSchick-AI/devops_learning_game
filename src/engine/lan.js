@@ -203,8 +203,8 @@ function settings(host, { conf, calls }) {
     if (!(calls ? ['cil'] : ['bind', 'port']).includes(key)) return { error: `${conf}:${at + 1}: tomuhle řádku nerozumím: ${line}` };
     given[key] = value;
   }
-  const [ip, port] = calls ? (given.cil ?? '').split(':') : [given.bind, given.port];
-  if (!isIp(ip ?? '') || !/^[1-9]\d{0,4}$/.test(port ?? '') || Number(port) > 65535) return { error: `${conf}: ${calls ? 'cil musí být adresa:port' : 'bind musí být adresa a port číslo od 1 do 65535'}` };
+  const [ip, port, more] = calls ? (given.cil ?? '').split(':') : [given.bind, given.port];
+  if (more !== undefined || !isIp(ip ?? '') || !/^[1-9]\d{0,4}$/.test(port ?? '') || Number(port) > 65535) return { error: `${conf}: ${calls ? 'cil musí být adresa:port' : 'bind musí být adresa a port číslo od 1 do 65535'}` };
   return calls ? { target: { ip, port: Number(port) } } : { bind: ip, port: Number(port) };
 }
 /** Jak by program dopadl, kdyby se spustil teď: nastavení, se kterým poběží, nebo { error }. Rady se ptají sem, zápis v logu může být starý. */
@@ -240,7 +240,7 @@ export const callers = (S) => Object.values(S.hosts).flatMap((host) => Object.va
 
 const ip = (value) => typeof value === 'string' && isIp(value);
 const net = (value) => typeof value === 'string' && Boolean(parseNet(value));
-const WIRE = { src: ip, seen: ip, to: ip, port: 'number', name: 'string' };
+const WIRE = { src: ip, seen: ip, to: ip, port: 'number', name: optional('string') }; // bez jména se bere adresa stroje, starší uložení ho nemá
 const HOST = {
   net: {
     cards: [{ name: 'string', lan: (value) => Object.hasOwn(NEAR, value), mac: 'string', addrs: [{ ip, len: 'number' }] }], seen: each({ dev: 'string', mac: nullable('string'), t: 'number' }),

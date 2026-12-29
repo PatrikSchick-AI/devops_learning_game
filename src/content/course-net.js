@@ -440,10 +440,10 @@ function pathTrouble(S, name) {
   if (gate !== GATE.pub) return `${!routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : !gate ? `Výchozí cesta na ${name} nemá bránu, takže stroj hledá celý internet rovnou na drátě.` : gate === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač a ten do internetu nevede.` : `Výchozí brána na ${name} je ${gate}. Má být ${GATE.pub}.`} ${fix}`;
   if (viaInner(S, name)) return null;
   const add = `\`sudo ip route replace ${BACKUPS} via ${GATE.priv}\``;
-  const best = lookup(S.hosts[name], BACKUP);
-  const slim = [best, ...routes].find((one) => one.to !== 'default' && !one.link && Number(one.to.split('/')[1]) > 24 && inNet(one.to.split('/')[0], BACKUP, 24));
+  const best = lookup(S.hosts[name], BACKUP); // null: k zálohám nevede vůbec nic, ani výchozí cesta
+  const slim = [best, ...routes].find((one) => one && one.to !== 'default' && !one.link && Number(one.to.split('/')[1]) > 24 && inNet(one.to.split('/')[0], BACKUP, 24));
   if (slim) return `Řádek \`${slim.to.replace('/32', '')}\` v tabulce cest na ${name} platí jen pro ${slim.to.endsWith('/32') ? 'jediný stroj' : 'kousek sítě'}. Smaž ho, \`sudo ip route del ${slim.to.replace('/32', '')}\`, a přidej celou síť: ${add}.`;
-  return best.to === 'default' || best.link || best.via === GATE.priv ? null : `Cesta k zálohám vede na ${name} přes ${best.via ?? 'kartu přímo'}, ale pustí tě k nim jen vnitřní směrovač ${GATE.priv}. Správně je ${add}.`;
+  return !best || best.to === 'default' || best.link || best.via === GATE.priv ? null : `Cesta k zálohám vede na ${name} přes ${best.via ?? 'kartu přímo'}, ale pustí tě k nim jen vnitřní směrovač ${GATE.priv}. Správně je ${add}.`;
 }
 const l3 = {
   id: 'cesta-ven', title: 'Cesta ven', about: 'Tabulka cest, výchozí brána, tracepath a jak přidat cestu do další sítě.',

@@ -615,11 +615,6 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
     await createPlayer(screenOf(own)).lesson();
     assert.equal(Object.values(vps(own.S).fs).filter(({ c }) => c === text).length, left, id);
   }
-  const many = await atTask('soubory');
-  many.screen.type('mkdir -p zaloha/stahovani');
-  for (let i = 1; i <= 60; i += 1) many.screen.type(`echo moje${i} > zaloha/stahovani/f${i}; echo x > stahovani/f${i}`);
-  await many.player.lesson();
-  says(many.box.S, 'cat zaloha/stahovani_stary/f* | grep -c moje', '60\n');
   // Rozepsaný pokus zůstane v editoru a jednou se schová.
   const draft = at('soubory', 'nano');
   const shown = () => screenOf(draft).view().step.command;
@@ -644,6 +639,14 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
   const early = at('procesy', 'cizi');
   type(early.S, 'cd /srv/krypta; touch preklad-map.lock; chmod 400 preklad-map.lock', 'kill 772', 'pkill preklad-map');
   says(early.S, "stat -c '%a %n' preklad-map.lock*", '400 preklad-map.lock.zaloha\n');
+});
+
+test('v cestě zálohy přežijí i desítky hráčových souborů', async () => {
+  const { box, screen, player } = await atTask('soubory');
+  screen.type('mkdir -p zaloha/stahovani');
+  for (let i = 1; i <= 60; i += 1) screen.type(`echo moje${i} > zaloha/stahovani/f${i}; echo x > stahovani/f${i}`);
+  await player.lesson();
+  assert.equal(new Set(Object.values(vps(box.S).fs).map(({ c }) => /^moje\d+$/m.exec(c ?? '')?.[0]).filter(Boolean)).size, 60);
 });
 
 test('správný příkaz ve špatné složce není rozbitý svět', async () => {

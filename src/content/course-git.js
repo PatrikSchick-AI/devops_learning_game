@@ -227,18 +227,16 @@ const textsIn = ({ fs, git }, skip = new Set()) => [
   Object.entries(git).flatMap(([root, repo]) => Object.entries(repo.index).map(([name, entry]) => ({ path: `${root}/${name}`, root, name, text: textOf(repo, entry) }))),
   Object.values(git).flatMap((repo) => Object.keys(repo.objects).filter((id) => !skip.has(id)).flatMap((id) => Object.entries(commitAt(repo, id)?.files ?? {}).map(([path, entry]) => ({ path, text: textOf(repo, entry) })))),
 ];
-/** Kolikrát hráč v obou oknech psal do souboru, který krok nechává napsat, v editoru, přes `>` nebo `sed -i`. Příprava kroku si to zapíše. */
-function wrote(S) {
-  const { file, command } = stepNow(S);
-  const name = vfs.base(file?.[0] ?? / > (\S+)/.exec(command)[1]);
-  return [S, ...S.course.windows].flatMap((one) => one?.history ?? []).flatMap((line) => line.split(/[;&|]+/)).filter((line) => vfs.base(/(?:^\s*(?:nano|sed\s+-i)\s.*?|[^>]>\s*)(\S+)\s*$/.exec(line)?.[1] ?? '') === name).length;
+/** Kolikrát hráč v obou oknech otevřel v editoru soubor, který v něm krok nechává napsat. Příprava kroku si to zapíše. */
+function opened(S) {
+  const path = (name) => vfs.resolve(HRA, name.replace(/["']/g, ''), HOME);
+  return [S, ...S.course.windows].flatMap((one) => one?.history ?? []).flatMap((line) => line.split(/[;&|]+/)).filter((line) => /^\s*nano\s/.test(line) && path(line.trim().split(/\s+/).at(-1)) === path(stepNow(S).file[0])).length;
 }
-const writing = (S) => { S.facts['git:wrote'] = wrote(S); };
-/** Příkazy, které má hráč před sebou, každý i s textem, který podle kroku uloží v editoru: [příkaz, text]. Jakmile do souboru v kroku jednou psal, je v něm jeho odpověď a text z kroku se nezkouší. */
-function shown(S, { goals, help, command, file, begin }) {
+const writing = (S) => { S.facts['git:editor'] = opened(S); };
+/** Příkazy, které má hráč před sebou, každý i s textem, který podle kroku uloží v editoru: [příkaz, text]. Jakmile soubor v kroku jednou otevřel, vidí, co v něm je, a text z kroku se nezkouší. */
+function shown(S, { goals, help, command, file }) {
   if (goals) return S.course.helped ? help.map(([line]) => [line]) : [];
-  const answered = begin === writing && wrote(S) !== S.facts['git:wrote'];
-  return command.split('\n').filter((line) => !answered || !line.includes(' > ')).map((line) => [line, line.startsWith('nano ') && !answered ? file[1] : undefined]);
+  return command.split('\n').map((line) => [line, line.startsWith('nano ') && opened(S) === S.facts['git:editor'] ? file[1] : undefined]);
 }
 /** Zkusí každou řadu příkazů na vlastní kopii hry. Vrátí příkazy, které by smazaly něco, co hráč napsal a nikde jinde to nemá, a verze souborů, o které by přišel. Porovnává se celé znění bez řádků, které kurz sám nadiktoval. Do souboru se značkami konfliktu psal i Git, tam se porovnávají jednotlivé řádky. `deleted` řekne, jestli je to opravdu mazání: když `git add` nebo `git commit -a` jen nahradí připravenou verzi souborem ze složky, je to běžná věc a stačí ji připomenout. */
 function harm(S, runs, dictated) {
@@ -264,16 +262,23 @@ function harm(S, runs, dictated) {
   let deleted = false;
   for (const lines of runs) {
     const trial = structuredClone({ ...S, term: [], course: { ...S.course, backup: null } });
+    const moved = new Map(); // po kterém příkazu text zmizel ze složky, i když ho ještě drží připravená verze
+    const edited = new Set(); // co hráči zůstalo, jen v tom `sed` něco změnil
     for (const [line, page] of lines) {
+      const label = `\`${line}\`${page === undefined ? '' : ' s textem z kroku'}`;
       game.run(trial, line, undefined, () => 'yes');
       if (trial.mode?.type === 'editor') {
         if (page !== undefined) game.saveFile(trial, page);
         game.closeEditor(trial);
       }
-      const left = all(textsIn(trial.hosts.notebook, old));
-      for (const { needs, file } of mine) for (const part of needs.filter((one) => !left.has(one) && !lost.has(one))) {
+      const [now, ...rest] = textsIn(trial.hosts.notebook, old);
+      const [folder, kept] = [all([now]), all(rest)];
+      for (const { needs, file, root } of mine) for (const part of needs.filter((one) => !folder.has(one) && !lost.has(one) && !edited.has(one))) {
+        if (line.startsWith('sed ') && !root) { edited.add(part); continue; }
+        if (!root && !moved.has(part)) moved.set(part, label);
+        if (kept.has(part)) continue;
         lost.add(part);
-        commands.add(`\`${line}\`${page === undefined ? '' : ' s textem z kroku'}`);
+        commands.add(moved.get(part) ?? label).add(label);
         deleted ||= !file || !/^git (add |commit -a)/.test(line);
       }
     }
@@ -281,7 +286,7 @@ function harm(S, runs, dictated) {
   return { commands: [...commands].join(' a '), many: commands.size > 1, deleted, gone: mine.filter(({ needs }) => needs.some((part) => lost.has(part))) };
 }
 const word = (text) => (/^[\p{L}\d:._/-]+$/u.test(text) ? text.replace(HOME, '~') : `'${text.replaceAll("'", "'\\''")}'`);
-/** Než kurz ukáže příkaz, ať už v kroku nebo v radě, zjistí, jestli hráči nesmaže rozepsanou práci. Když ano, řekne napřed, jak si ji zkopírovat stranou. */
+/** Než kurz ukáže příkaz, ať už v kroku nebo v radě, zjistí, jestli hráči nesmaže rozepsanou práci. Když ano, řekne napřed, jak si ji zkopírovat stranou. Krok s `own` uzná do souboru jakýkoli text, tam si hráč může nechat svůj. */
 function guarded(S, step, said = null) {
   const advised = [...(said ?? '').matchAll(/`((?:git|echo) [^`]+)`/g)].map(([, one]) => [one]);
   const own = shown(S, step);
@@ -293,7 +298,7 @@ function guarded(S, step, said = null) {
   const aside = (path, kind) => { const name = `${HOME}/${vfs.base(path)}.${kind}`; let n = ''; while (taken.has(name + n)) n = Number(n) + 1; taken.add(name + n); return word(name + n); };
   const here = findRepo(S.hosts.notebook, S.shell.at(-1).cwd);
   const copies = gone.map(({ path, root, name }) => (root ? `${root === here ? '' : `\`cd ${word(root)}\` a `}\`git show ${word(`:${name}`)} > ${aside(path, 'pripravene')}\`` : `\`cp ${word(path)} ${aside(path, 'moje')}\``));
-  const note = deleted ? `Máš rozepsané něco, co není v žádném commitu. Zkopíruj si to nejdřív stranou: ${copies.join(' a ')}. ${many ? `Příkazy ${commands} by ti to smazaly` : `Příkaz ${commands} by ti to smazal`}.`
+  const note = deleted ? `Máš rozepsané něco, co není v žádném commitu. Zkopíruj si to nejdřív stranou: ${copies.join(' a ')}. ${many ? `Příkazy ${commands} by ti to smazaly` : `Příkaz ${commands} by ti to smazal`}.${step.own && commands.includes(' > ') ? ' Jestli je to tvoje odpověď na tenhle krok, nech ji tak a pokračuj dalším příkazem.' : ''}`
     : `Něco máš připravené v jiné podobě, než je ve složce. Jestli z toho ještě něco chceš, zkopíruj si to napřed: ${copies.join(' a ')}. ${many ? 'Příkazy' : 'Příkaz'} ${commands} to nahradí tím, co je ve složce.`;
   return said ? `${note} ${said}` : note;
 }
@@ -564,7 +569,7 @@ const l3 = {
   world(seed) { const S = world(seed, { at: HRA }); project(S, HRA, GAME_3); put(S, `${HRA}/poznamky.txt`, 'Jen pro mě: poklad dát až do sklepa.\n'); return S; },
   steps: [
     ...inGame(null, {
-      id: 'omyl', title: 'Přepiš si mapu omylem', on: 'notebook', begin: writing,
+      id: 'omyl', title: 'Přepiš si mapu omylem', on: 'notebook',
       why: 'Na konec mapy chceš připsat věž. Místo `>>` ale napíšeš jen `>` a to celý soubor přepíše. Udělej tu chybu schválně.',
       command: `echo "${TOWER}" > mapa.txt\ngit diff`, parts: [['>', 'zapíše do souboru od začátku a původní obsah zahodí'], ['git diff', 'co se proti připravenému stavu změnilo']],
       check: (S) => Boolean(at(S)) && !has(disk(S, `${HRA}/mapa.txt`), '1. Brána') && saw(S, 'diff', '-1. Brána'), shows: ['-1. Brána', '-4. Sklep', `+${TOWER}`], done: 'z mapy zbyl jediný řádek',
@@ -701,7 +706,7 @@ const l4 = {
       link: ['git switch: -c', option('git-switch', '-cnew-branch')],
     }),
     ...inGame('poklad', {
-      id: 'prace', title: 'Ulož do ní commit', on: 'notebook', begin: writing,
+      id: 'prace', title: 'Ulož do ní commit', on: 'notebook', own: true,
       why: 'Pracuje se úplně stejně jako předtím. Commit přibude do větve, na které stojíš.',
       command: `echo "Zlatý klíč: knihovna" > poklady.txt\ngit add poklady.txt\ngit commit -m "Přidej zlatý klíč"`, parts: [['poklady.txt', 'nový soubor, takže ho musíš přidat']],
       check: (S) => Boolean(at(S)) && filled(at(S), 'poklady.txt', 'poklad'), shows: ['[poklad ', 'create mode 100644 poklady.txt'], done: 've větvi poklad je nový commit',
@@ -734,7 +739,7 @@ const l4 = {
       link: ['git branch: -d', option('git-branch', '-d')],
     }),
     ...inGame(null, {
-      id: 'druha', title: 'Založ další větev', on: 'notebook', begin: writing,
+      id: 'druha', title: 'Založ další větev', on: 'notebook', own: true,
       why: 'Teď těžší případ. Rozděláš obchod a hlavní verze se mezitím taky pohne.',
       command: `git switch -c obchod\necho "Lektvar: 5 mincí" > obchod.txt\ngit add obchod.txt\ngit commit -m "Přidej obchod"`, parts: [['switch -c obchod', 'nová větev z místa, kde stojíš']],
       check: (S) => Boolean(at(S)) && filled(at(S), 'obchod.txt', 'obchod') && !filled(at(S), 'obchod.txt', 'main'), shows: ['[obchod ', 'create mode 100644 obchod.txt'], done: 'obchod je ve vlastní větvi',
@@ -1088,7 +1093,7 @@ const l7 = {
   world(seed) { const S = office(seed, { hra: TEAM }, { at: HRA }); cloned(S, HRA, 'hra'); return S; },
   steps: [
     ...inGame(null, {
-      id: 'vlastni-vetev', title: 'Připrav změnu ve větvi', on: 'notebook', begin: writing,
+      id: 'vlastni-vetev', title: 'Připrav změnu ve větvi', on: 'notebook',
       why: 'Do hry přijdou pasti. Založ jim větev a ulož první commit.',
       command: `git switch -c pasti\necho "${TRAP}" > pasti.txt\ngit add pasti.txt\ngit commit -m "Přidej pasti"`, parts: [['pasti', 'jméno větve, uvidí ho i ostatní, takže ať něco říká']],
       check: (S) => Boolean(at(S)) && trapped(at(S)), shows: ['[pasti '], done: 've větvi pasti je první commit',

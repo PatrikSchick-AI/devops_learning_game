@@ -286,7 +286,7 @@ test('rada nesmaže rozepsanou práci v jiném souboru a do správného postupu 
   const STAGED = [MINE, 'git add README.md', 'echo NOVE > README.md'];
   const wrong = [[MINE, 'git reset HEAD~1'], [MINE, 'git reset HEAD~2'], ['git reset --hard HEAD~2', MINE, 'git status'], ['git reset HEAD~2', ...STAGED], ...names.map((name) => [MINE, 'git merge --no-edit mlha', `echo A > ${name}`, `git add ${name}`, `echo B >> ${name}`, 'git merge --abort'])];
   const OWN = ['mkdir verze2; echo "4. Sklep" > verze2/mapa.txt; git add verze2', 'echo "2. Dlouhá chodba" > mapa.txt', "echo '  Krysa' > prisery.txt", 'echo Krysa > prisery.txt', 'echo "6. Půda" > napady.txt; git add napady.txt', "echo x > 'můj plán'; git add 'můj plán'"];
-  for (const line of OWN) assert.match(course.view(type(await atStep('vraceni', 'denik'), line, 'git reflog')).advice, /`cp [^`]+`\. Příkaz `git reset --hard HEAD@\{1\}` by ti to smazal/, line);
+  for (const line of OWN) assert.match(course.view(type(await atStep('vraceni', 'denik'), line, 'git reflog')).advice, /`cp [^`]+`\. Příkaz `git reset --hard HEAD@\{1\}` by ti to smazal\.(?! Jestli)/, line);
   assert.match(await hint('co-se-zmenilo', 'uprava', 'echo MOJE >> mapa.txt'), /`cp ~\/hra\/mapa\.txt ~\/mapa\.txt\.moje`\. Příkaz `nano mapa\.txt` s textem z kroku by ti to smazal/);
   assert.match(await hint('co-se-zmenilo', 'jeden-commit', 'nano .gitignore', ['MOJE\n'], 'git show HEAD~1'), /`nano \.gitignore` s textem z kroku by ti to smazal/, 'editor otevřený v dřívějším kroku se nepočítá');
   assert.doesNotMatch(await hint('co-se-zmenilo', 'uprava', 'nano mapa.txt', ['MOJE\n'], 'git status'), /smazal/, 'co hráč v editoru jednou napsal, je jeho odpověď');
@@ -294,10 +294,17 @@ test('rada nesmaže rozepsanou práci v jiném souboru a do správného postupu 
   assert.match(await hint('vetve', 'rozchod', 'git switch main', 'echo "Dcuh" >> prisery.txt; git add prisery.txt', 'nano prisery.txt', ['Krysa\nKostlivec\nDuch\n']), /^Něco máš připravené v jiné podobě, než je ve složce\. .* napřed: `git show :prisery\.txt > ~\/prisery\.txt\.pripravene`\. Příkaz `git commit -am "Přidej ducha"` to nahradí tím, co je ve složce\.$/, 'totéž před git commit -am');
   assert.match(await hint('vraceni', 'moc', 'echo MOJE > plan.txt; git add plan.txt; rm plan.txt'), /Příkaz `git add \.` by ti to smazal/, 've složce soubor už není, takže nahradit ho není čím');
   assert.equal(await hint('co-se-zmenilo', 'uprava', 'okno 2', 'cd ~/hra', 'nano ~/hra/mapa.txt', ['1. Brána\n2. Tmavá chodba\n3. Knihovna\n4. Podzemí\n'], 'okno 1'), '', 'platná odpověď vlastními slovy, z druhého okna a plnou cestou');
-  for (const lines of [['echo "Stříbrný klíč: sklep" > poklady.txt', 'git add poklady.txt'], ['nano poklady.txt', ['Stříbrný klíč\nMěděný klíč\n'], 'git add poklady.txt']]) assert.equal(await hint('vetve', 'prace', ...lines), '', 'co hráč v kroku napsal vlastními slovy, je jeho odpověď');
-  for (const lines of [["sed -i 's/Chodba/Tmavá chodba/' mapa.txt; echo '4. Podzemí' >> mapa.txt"], ['cd ~/hra && nano mapa.txt', ['1. Brána\n2. Tmavá chodba\n3. Knihovna\n4. Podzemí\n']]]) assert.equal(await hint('co-se-zmenilo', 'uprava', ...lines), '', lines[0]);
-  assert.match(await hint('co-se-zmenilo', 'uprava', 'echo MOJE >> mapa.txt', 'nano stara-mapa.txt', ['x\n']), /`nano mapa\.txt` s textem z kroku by ti to smazal/, 'jiný soubor s podobným jménem se nepočítá');
-  for (const step of GIT.lessons.flatMap(({ steps }) => steps)) if (!step.goals) assert.equal(/ > |^nano |\nnano /.test(step.command), step.begin?.name === 'writing', `${step.id}: kurz ví, do kterého souboru hráč v kroku píše`);
+  for (const [lines, commands] of [[[], 'Příkaz `echo "Zlatý klíč: knihovna" > poklady.txt` by ti to smazal'], [['git add poklady.txt'], 'Příkazy `echo "Zlatý klíč: knihovna" > poklady.txt` a `git add poklady.txt` by ti to smazaly']]) {
+    assert.equal((await hint('vetve', 'prace', 'echo "Stříbrný klíč: sklep" > poklady.txt', ...lines)).split('.moje`. ')[1], `${commands}. Jestli je to tvoje odpověď na tenhle krok, nech ji tak a pokračuj dalším příkazem.`, 'vlastní slova smí zůstat a kurz jmenuje příkaz, který text opravdu smaže');
+  }
+  assert.equal(await hint('co-se-zmenilo', 'uprava', 'cd ~/hra && nano "mapa.txt"', ['1. Brána\n2. Tmavá chodba\n3. Knihovna\n4. Podzemí\n']), '', 'editor za dalším příkazem na řádku');
+  assert.match(await hint('vetve', 'prace', 'echo MOJE > poklady.txt; git add poklady.txt; rm poklady.txt'), /Příkaz `git add poklady\.txt` by ti to smazal\.$/, 'smazaná odpověď už odpovědí není');
+  assert.match(await hint('co-se-zmenilo', 'uprava', 'echo MOJE > mapa.txt'), /`nano mapa\.txt` s textem z kroku by ti to smazal\. V mapě mají být/, 'co hráč do souboru jen přesměroval, v editoru ještě neviděl');
+  assert.match(await hint('pull-request', 'vlastni-vetev', 'echo "Šipky ve zdi" > pasti.txt'), /> pasti\.txt` by ti to smazal\.$/, 'tady krok chce svoji past, takže vlastní text hráči neschválí');
+  assert.match(await hint('vraceni', 'omyl', 'echo MOJE > mapa.txt'), /> mapa\.txt` by ti to smazal/, 'krok, který soubor schválně ničí');
+  assert.match(await hint('co-se-zmenilo', 'uprava', 'echo MOJE >> mapa.txt', 'nano stara-mapa.txt', ['x\n'], 'nano ~/mapa.txt', ['x\n']), /`nano mapa\.txt` s textem z kroku by ti to smazal/, 'jiný soubor s podobným nebo stejným jménem se nepočítá');
+  for (const step of GIT.lessons.flatMap(({ steps }) => steps)) if (!step.goals) assert.equal(/^nano /m.test(step.command), step.begin?.name === 'writing', `${step.id}: kurz ví, co hráč v kroku píše v editoru`);
+  assert.equal(await hint('vetve', 'rozchod', 'git switch main', 'echo Meč >> prisery.txt; git add prisery.txt; echo Drak >> prisery.txt'), '', 'co je připravené, je celé i ve složce');
   assert.equal(await hint('vraceni', 'moc', ...STAGED, 'cp -r ~/hra ~/jina', 'cd ~/jina'), 'Stojíš v `~/jina`, krok je ale v `~/hra`. Přejdi tam přes `cd ~/hra`.');
   assert.match(await hint('konflikt', 'dokonceni', 'git add mapa.txt', 'echo MOJE >> README.md; git add README.md', 'git merge --no-edit mlha'), /Příkaz `git merge --abort` by ti to smazal/, 'rada nabízí dvě cesty a jen jedna z nich práci uloží');
   const { box: { S: web }, screen } = await atTask('co-se-zmenilo');
@@ -307,10 +314,13 @@ test('rada nesmaže rozepsanou práci v jiném souboru a do správného postupu 
   assert.match(course.view(type(web, 'git status')).advice, /`cp ~\/web\/\.gitignore ~\/\.gitignore\.moje`/, 'ukázané řešení úkolu je taky příkaz, který kurz ukázal');
   const found = await atStep('co-se-zmenilo', 'ulozene-pravidlo');
   course.showHelp(type(found, 'echo MOJE > ~/nalez.txt', 'git add .', 'git commit -m "Neukládej logy"'));
-  assert.match(course.view(type(found, 'cd ~/web', 'git status')).advice, /`cp ~\/nalez\.txt ~\/nalez\.txt\.moje`/, 'co si hráč napsal před úkolem mimo jeho složku, úkol nepřipravil');
+  assert.match(course.view(type(found, 'cd ~/web', 'git status')).advice, /`cp ~\/nalez\.txt ~\/nalez\.txt\.moje`.*? by ti to smazal\.(?! Jestli)/, 'co si hráč napsal před úkolem mimo jeho složku, úkol nepřipravil');
   const { box: { S: bot }, screen: task } = await atTask('vraceni');
   task.help();
   assert.match(course.view(type(bot, 'cd ~/bot; cp tajne.txt ~/t; echo MOJE >> tajne.txt; git add tajne.txt; cp ~/t tajne.txt; cd ~')).advice, /`cd ~\/bot` a `git show :tajne\.txt > ~\/tajne\.txt\.pripravene`/);
+  const { box: { S: look }, screen: style } = await atTask('vetve');
+  style.help();
+  assert.doesNotMatch(course.view(type(look, 'cd ~/web', 'echo "# moje" >> styl.txt')).advice ?? '', /smazal/, 'sed soubor jen upraví, řádek hráče v něm zůstane');
   const { box: { S: shop }, screen: prices } = await atTask('konflikt');
   prices.help();
   assert.match(course.view(type(shop, 'cd ~/obchod; echo MOJE > cenik.txt; git add cenik.txt; echo NOVE > cenik.txt')).advice, /`git add cenik\.txt` to nahradí/, 'řešení má před git add ještě editor');

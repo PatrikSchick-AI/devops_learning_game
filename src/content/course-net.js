@@ -4,7 +4,7 @@ import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
 import { newBlob, saveKey } from '../engine/sshkeys.js';
 import { remember, windowsOf } from '../engine/openssh.js';
-import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, lookup, opens, rulesFor, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
+import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, lookup, opens, plan, rulesFor, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
 import { LAN, ruleText } from '../engine/lan-cli.js';
 import { isIPv4 as isIp } from '../engine/net.js';
 
@@ -72,11 +72,23 @@ function extra(S, host, fine = null) {
   return S.hosts[host].net.cards.flatMap(({ name, addrs: all }) => all.filter(({ ip, len }) => len !== 24 || !own[name].includes(ip)).map(({ ip, len }) => ({ name, ip: `${ip}/${len}` })))[0] ?? null;
 }
 const spare = (S, host, fine) => { const one = extra(S, host, fine); return one ? `Na \`${one.name}\` je navíc adresa ${one.ip}. Smaž ji: \`sudo ip addr del ${one.ip} dev ${one.name}\`.` : null; };
-/** Hodnota řádku `klíč = hodnota`, když je v souboru právě jednou. */
-export function setting(S, host, path, key) {
+/** Hodnoty všech řádků `klíč = hodnota`. Program si z víc stejných vezme poslední. */
+function values(S, host, path, key) {
   const { fs } = S.hosts[host];
-  const rows = (vfs.readable(fs, path, 'nobody') ? vfs.textAt(fs, path) ?? '' : '').split('\n').map((line) => /^\s*(\w+)\s*=\s*(\S+)\s*$/.exec(line.replace(/#.*/, ''))).filter((row) => row?.[1] === key);
-  return rows.length === 1 ? rows[0][2] : null;
+  return (vfs.readable(fs, path, 'nobody') ? vfs.textAt(fs, path) ?? '' : '').split('\n').map((line) => /^\s*(\w+)\s*=\s*(\S+)\s*$/.exec(line.replace(/#.*/, ''))).filter((row) => row?.[1] === key).map((row) => row[2]);
+}
+export const setting = (S, host, path, key) => values(S, host, path, key).at(-1) ?? null;
+/** Klíč, který je v souboru víckrát a pokaždé s jinou hodnotou, nejspíš proto, že hráč nový řádek přidal a starý nechal. */
+const twice = (S, host, path, key) => (new Set(values(S, host, path, key)).size > 1 ? `V souboru \`${path}\` je řádek \`${key}\` víckrát a platí ten poslední, \`${key} = ${setting(S, host, path, key)}\`. Nech tam jen ten správný.` : null);
+/** Co je se službou špatně právě teď: chyba, se kterou se nespustí, chybějící start nebo chybějící restart po úpravě souboru. */
+export function service(S, name, unit) {
+  const one = S.hosts[name].daemons[unit];
+  const { error, ...wish } = plan(S, S.hosts[name], unit);
+  const why = /in use$/.test(error) ? ' Ten port už drží jiný program, ukáže ho `sudo ss -tlnp`.' : /Cannot assign/.test(error) ? ' Takovou adresu tenhle stroj nemá, jeho adresy vypíše `ip -br addr`.' : '';
+  if (error) return `Služba \`${unit}\` na ${name} ${one.active ? 'běží ještě podle starého nastavení. S tím, co je v souboru teď, se nespustí' : 'neběží'}: \`${error}\`.${why}`;
+  if (!one.active) return `Služba \`${unit}\` na ${name} neběží. Spusť ji: \`sudo systemctl start ${unit}\`.`;
+  return Object.keys(wish).some((key) => JSON.stringify(wish[key]) !== JSON.stringify(one[key])) ? `Soubor \`${one.conf}\` na ${name} je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.`
+    : ['cil', 'bind', 'port'].map((key) => twice(S, name, one.conf, key)).find(Boolean) ?? null;
 }
 
 // ---------------------------------------------------------------- rady
@@ -121,13 +133,18 @@ function rowsOf({ command, on, from }) {
     return one;
   });
 }
+/** Cesta zpátky na stroj, přes který se hráč přihlásil. Z vps-02 může vést přes vps-01, a pak je potřeba víc než jedno `exit`. */
+function back({ shell }, host) {
+  const steps = shell.length - 1 - shell.findLastIndex((one) => one.host === host);
+  return `Příkazem \`exit\` se${steps > 1 ? ` nadvakrát` : ''} vrať na ${host}`;
+}
 /** Jak se z místa, kde hráč je, dostane na `host`. Na vps-02 někdy vede cesta jen z vps-01. */
-function way(S, host) {
+export function way(S, host) {
   const here = S.shell.at(-1).host;
-  if (S.shell.some((one) => one.host === host)) return `Příkazem \`exit\` se vrať na ${host}.`;
+  if (S.shell.some((one) => one.host === host)) return `${back(S, host)}.`;
   const inner = host === 'vps-02' && !opens(S, 'notebook', IP[host], 22) && opens(S, 'vps-01', INNER[host], 22);
   if (inner) return here === 'vps-01' ? 'Odtud se tam dostaneš přes `ssh vps-02`.' : 'Zvenku to teď nejde, přihlas se na vps-01 a tam napiš `ssh vps-02`.';
-  return here === 'notebook' ? `Nejdřív se přihlas: \`ssh ${host}\`.` : `Příkazem \`exit\` se vrať na notebook a tam napiš \`ssh ${host}\`.`;
+  return here === 'notebook' ? `Nejdřív se přihlas: \`ssh ${host}\`.` : `${back(S, 'notebook')} a tam napiš \`ssh ${host}\`.`;
 }
 const place = (host) => (host === 'notebook' ? 'notebooku' : host);
 /** Rada posílá hráče na příkaz, který patří na jiný stroj. Kroky s `on` to říkají samy. */
@@ -169,25 +186,32 @@ function ssHint(step, output) {
   if (name) return `Místo čísel portů vypsal \`ss\` jména služeb, třeba \`${name}\`. Čísla ukáže volba \`-n\`.`;
   return asked.includes('p') && !output.includes('users:((') && /^(LISTEN|ESTAB|\d)/m.test(output) ? 'Porty vidíš, programy ne. Ukáže je volba `-p` a u cizích procesů chce `sudo`.' : null;
 }
+/** `ip route add` na síť, která v tabulce už je. Přepsat původní řádek by hráče odřízlo, takže nejspíš jen spletl síť. */
+function present(S, output) {
+  const to = /RTNETLINK answers: File exists/.test(output) && /\bip r\w* a\w* (\S+)/.exec(S.history.at(-1) ?? '')?.[1];
+  const row = to && wired(S.hosts[S.shell.at(-1).host]).routes.find((one) => one.to === to);
+  return row && S.hosts[S.shell.at(-1).host].net.routes.some((one) => one.to === to && one.via === row.via) ? `Řádek pro \`${to}\` už v tabulce je a patří tam${row.via ? `, vede přes ${row.via}` : ''}. Nech ho být a zkontroluj síť, kterou jsi napsal za \`add\`.` : null;
+}
 export function advice(S, step, output) {
   const here = S.shell.at(-1).host;
   const name = /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
-  if (name && here !== 'notebook') return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. Příkazem \`exit\` se vrať na notebook a napiš to tam.`;
+  if (name && here !== 'notebook') return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. ${way(S, name)}`;
   if (/password: $/.test(S.mode?.prompt ?? '')) return 'Server chce heslo, protože pro tohle přihlášení nemáš klíč, a heslo tu žádné není. Zruš to Ctrl+C a přihlas se z notebooku zkratkou, `ssh vps-01` nebo `ssh vps-02`.';
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
   if (away === IP['vps-02'] && lets(S, 'vps-02')) return opens(S, 'vps-01', INNER['vps-02'], 22) ? 'Zvenku se na vps-02 teď nedostaneš, vnitřní sítí ano. Přihlas se na vps-01 a tam napiš `ssh vps-02`.' : 'Na vps-02 teď nevede cesta zvenku ani z vps-01. Začni na vps-01 a podívej se, jakou má na `eth1` adresu.';
-  return warning(S) ?? doubled(S) ?? ssHint(step, output) ?? onHost(S, step, step.advice?.(S, output)) ?? slip(S, step);
+  return warning(S) ?? doubled(S) ?? ssHint(step, output) ?? onHost(S, step, step.advice?.(S, output)) ?? slip(S, step) ?? present(S, output);
 }
 /** Co znamenají hlášky síťových nástrojů. První shoda platí. */
 export const ERRORS = [
+  [/^ +Active: (?:in)?active/m, null], // výpis služby, která běží nebo ji někdo zastavil, může mít v logu i chyby, které už neplatí
   [/client_loop: send disconnect/, 'Změnou sítě sis přerušil spojení, kterým jsi na serveru byl. Zkus se přihlásit znovu, na vps-02 vede i cesta přes vps-01.'],
   [/RTNETLINK answers: Operation not permitted|need to be root to run|don't have permission to perform/, 'Tohle smí jen správce. Dej na začátek příkazu `sudo`.'],
   [/RTNETLINK answers: File exists/, 'Cesta do téhle sítě už v tabulce je. Přepíše ji `replace` místo `add`.'],
   [/RTNETLINK answers: No such process/, 'Takový řádek v tabulce cest není, takže není co smazat. Podívej se do `ip route`.'],
   [/RTNETLINK answers: Network is unreachable|(?:connect|port \d+)(?: \(tcp\) failed)?: Network is unreachable/, 'V tabulce cest není pro tuhle adresu žádný řádek a chybí i výchozí brána. Podívej se do `ip route`.'],
   [/RTNETLINK answers: No such device/, 'Chybí, kudy: za síť napiš `via` a adresu směrovače.'],
-  [/Nexthop has invalid gateway/, 'Směrovač za `via` musí být ve stejné síti jako některá z karet stroje. Tenhle není, zkontroluj adresu.'],
+  [/Nexthop has invalid gateway/, 'Směrovač za `via` musí být ve stejné síti jako karta, kterou se k němu má jít. Zkontroluj jeho adresu, a jestli jsi napsal i `dev`, tak jméno karty.'],
   [/Address already assigned/, 'Tuhle adresu už karta má.'],
   [/ipv4: Address not found/, 'Takovou adresu karta nemá. Napiš ji přesně jako v `ip -br addr`, i s lomítkem.'],
   [/"dev" argument is required/, 'Chybí, na kterou kartu. Přidej `dev` a její jméno.'],
@@ -195,9 +219,10 @@ export const ERRORS = [
   [/Invalid prefix for given prefix length/, 'Před lomítkem má být adresa celé sítě, ne jednoho stroje. U /24 končí nulou.'],
   [/any valid prefix is expected rather than "(.*?)"/, (match) => (match[1] ? `\`${match[1]}\` není adresa, jakou \`ip\` čeká. Má čtyři čísla od 0 do 255 a za lomítkem nejvýš 32.` : 'V příkazu chybí adresa.')],
   [/is unknown, try "ip/, 'Tomuhle slovu `ip` nerozumí, nejspíš překlep.'],
-  [/: Address already in use/, 'Na tomhle portu už poslouchá jiný program. Který, ukáže `sudo ss -tlnp`.'],
+  [/: Address already in use\s*$/, 'Na tomhle portu už poslouchá jiný program. Který, ukáže `sudo ss -tlnp`.'],
   [/Job for (\S+)\.service failed/, (match) => `Služba se nespustila. Proč, řekne \`systemctl status ${match[1]}\`.`],
   [/Failed to \w+ (\S+)\.service: .*(?:authentication|Access denied)/i, 'Služby smí spouštět jen správce. Dej na začátek příkazu `sudo`.'],
+  [/ss: wrong state name/, 'Takový stav `ss` nezná. Bere jen celá jména: `established`, `listening`, `syn-sent`, `time-wait`, `close-wait`.'],
   [/Must specify 'tcp' or 'udp'/, 'Víc portů v jednom pravidle chce i protokol, třeba `allow 80,8080/tcp`.'],
   [/ERROR: (?:Invalid syntax|Bad port|Port ranges|Bad source address|Wrong number|Need 'to'|Unsupported protocol)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Pro všechny má tvar `allow 80/tcp`, jen pro jednu síť `allow from 10.0.0.0/24 to any port 80 proto tcp`.'],
   [/Could not delete non-existent rule$/m, 'Takové pravidlo tu není. Musí být napsané stejně jako v `sudo ufw status`.'],
@@ -205,14 +230,13 @@ export const ERRORS = [
   [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
   [/curl: \(28\)/, 'Nikdo neodpověděl. Buď tam nevede cesta, nebo spojení cestou někdo zahazuje.'],
   [/curl: \((?:1|52)\)/, 'Spojení se navázalo, ale na tomhle portu není web, takže si s ním `curl` nerozumí. Jestli je port otevřený, zjistíš přes `nc -zv`.'],
+  [/curl: \(3\) .*Port number|nc: port number/, 'Port je číslo od 1 do 65535. V adrese stojí za dvojtečkou, u `nc` za mezerou.'],
   [/curl: \(35\)/, 'Na tomhle portu se mluví http, ne https. Napiš adresu s `http://`.'],
   [/curl: option (\S+): (?:expected|requires)/, (match) => `Za \`${match[1]}\` patří počet vteřin, třeba 3.`],
   [/nc: timeout (?:invalid|too small)/, 'Za `-w` patří počet vteřin, celé číslo, třeba 3.'],
   [/curl: \(7\)/, 'Spojení se nenavázalo. Buď stroj port odmítl, nejspíš protože na něm nikdo neposlouchá, nebo k němu nevede cesta. Přesný důvod řekne `nc -zv`, adresa a port za mezeru.'],
   [/(\S+): Name or service not known|Could not resolve host: (\S+)/, 'Tohle jméno tu nikdo nezná. Lekce o sítích používají adresy, zkratky z ~/.ssh/config zná jen SSH.'],
 ];
-/** Soubor s nastavením, který program nevzal. */
-export const refusedConf = (S, name, unit) => { const last = S.hosts[name].journal.filter((one) => one.unit === `${unit}.service`).at(-1)?.text ?? ''; return !S.hosts[name].daemons[unit].active && /:|bind|cil/.test(last) && last !== 'končím' ? `Služba \`${unit}\` na ${name} neběží: \`${last}\`.${/in use$/.test(last) ? ' Ten port už drží jiný program, ukáže ho `sudo ss -tlnp`.' : /Cannot assign/.test(last) ? ' Takovou adresu tenhle stroj nemá, jeho adresy vypíše `ip -br addr`.' : ''}` : null; };
 
 // ---------------------------------------------------------------- lekce
 
@@ -299,7 +323,8 @@ const l1 = {
       advice(S) {
         const mine = addrs(S, 'vps-02', 'eth1');
         if (mine.some(({ ip, len }) => ip === INNER['vps-02'] && len !== 24)) return 'Adresa 10.0.0.12 na vps-02 má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.';
-        if (addrs(S, 'vps-02', 'eth0').some(({ ip }) => ip === INNER['vps-02'])) return 'Vnitřní adresu jsi dal na `eth0`, to je karta do internetu. Patří na `eth1`.';
+        const stray = addrs(S, 'vps-02', 'eth0').find(({ ip }) => ip === INNER['vps-02']);
+        if (stray) return `Vnitřní adresu jsi dal na \`eth0\` na vps-02, to je karta do internetu. Patří na \`eth1\`, odtud ji smaž: \`sudo ip addr del ${stray.ip}/${stray.len} dev eth0\`.`;
         return addrs(S, 'vps-01', 'eth1').some(({ ip }) => ip === INNER['vps-01']) ? null : 'vps-01 přišel o svoji vnitřní adresu 10.0.0.11/24. Vrať mu ji.';
       },
     },
@@ -361,7 +386,7 @@ const l2 = {
       check: (S) => caller(S, 'vps-01', 'statistiky')?.state === 'open' && saw(S, 'unit:vps-01', `hlídám ${INNER['vps-02']}:5432`), shows: ['active (running)', `${INNER['vps-02']}:5432`], done: 'statistiky čtou z databáze vnitřní sítí',
       result: 'Za dvojtečkou je port, 5432 používá databáze PostgreSQL. O portech je kurz TCP/IP. Soubor sám o sobě nic nezmění, nová adresa platí až po restartu.',
       link: ['systemctl(1)', ubuntu('systemctl', 1, 'commands')],
-      advice: (S) => refusedConf(S, 'vps-01', 'statistiky') ?? (setting(S, 'vps-01', STATS, 'cil') === `${INNER['vps-02']}:5432` ? (caller(S, 'vps-01', 'statistiky')?.state === 'open' ? 'Program už běží s novou adresou. Podívej se na něj: `systemctl status statistiky`.' : 'Soubor je dobře, ale program běží pořád se starou adresou. Restartuj ho: `sudo systemctl restart statistiky`.') : null),
+      advice: (S) => service(S, 'vps-01', 'statistiky') ?? (joined(S, 'vps-01', 'statistiky', DB.name) ? 'Program už běží s novou adresou. Podívej se na něj: `systemctl status statistiky`.' : null),
     },
     {
       id: 'sam', title: 'Teď sám: komu kterou adresu',
@@ -373,7 +398,7 @@ const l2 = {
       why: `Na vps-01 běží nová služba \`zebricek\`, která má číst databázi na vps-02. Programátor nechal v \`${RANK}\` adresu, která mu fungovala u něj na počítači. A kamarád Kuba si chce doma zahrát na vps-01, hra běží na portu 8080. Soubor \`~/kuba.conf\` pro něj máš na notebooku připravený, jen s adresou, která u něj fungovat nebude.`,
       goals: [
         { text: 'Služba zebricek na vps-01 je připojená k databázi na vps-02.', check: (S) => joined(S, 'vps-01', 'zebricek', DB.name) },
-        { text: 'V souboru kuba.conf na notebooku je adresa, na které se ke hře připojí kdokoli z internetu.', check: (S) => setting(S, 'notebook', KUBA, 'server') === `${IP['vps-01']}:8080` },
+        { text: 'V souboru kuba.conf na notebooku je adresa, na které se ke hře připojí kdokoli z internetu.', check: (S) => values(S, 'notebook', KUBA, 'server').join() === `${IP['vps-01']}:8080` },
       ],
       help: [
         [`cat ${RANK}`, 'Na vps-01, z notebooku tam vede `ssh vps-01`. Míří na 127.0.0.1, tedy na vps-01 samotný, a tam databáze není.'], [`sudo nano ${RANK}`, `Adresa vps-02 ve vnitřní síti. V souboru má být:\n${target('zebricek', 'Žebříček hráčů', `${INNER['vps-02']}:5432`)}`],
@@ -382,13 +407,13 @@ const l2 = {
       result: '127.0.0.1 je pokaždé jiný stroj, vždycky ten, na kterém program běží. Vnitřní adresa platí v serverovně a veřejná odkudkoli. Špatná adresa v nastavení je jedna z nejčastějších chyb vůbec.',
       link: ['RFC 1918: vyhrazené rozsahy', rfc(1918, '3')],
       advice(S) {
-        const bad = refusedConf(S, 'vps-01', 'zebricek');
-        if (bad) return bad;
+        const trouble = service(S, 'vps-01', 'zebricek');
+        if (trouble && plan(S, S.hosts['vps-01'], 'zebricek').error) return trouble;
         const cil = setting(S, 'vps-01', RANK, 'cil');
-        const { target: used } = S.hosts['vps-01'].daemons.zebricek;
         if (cil?.startsWith(IP['vps-02'])) return 'Databáze na veřejné adrese neposlouchá. Servery spolu mluví vnitřní sítí.';
         if (cil?.startsWith(`${INNER['vps-02']}:`) && !cil.endsWith(':5432')) return 'Adresa databáze je správně, ale za dvojtečkou má být její port 5432.';
-        if (cil && used && cil !== `${used.ip}:${used.port}`) return 'Soubor je změněný, ale program běží s původní adresou. Nastavení si čte jen při startu.';
+        if (trouble) return trouble;
+        if (values(S, 'notebook', KUBA, 'server').length > 1) return 'V souboru `~/kuba.conf` je řádek `server` víckrát, takže Kuba neví, který platí. Nech tam jen ten správný.';
         const server = setting(S, 'notebook', KUBA, 'server') ?? '';
         const [ip] = server.split(':');
         if (isIp(ip) && ip === IP['vps-02']) return 'Hra pro Kubu běží na vps-01, tohle je adresa vps-02.';

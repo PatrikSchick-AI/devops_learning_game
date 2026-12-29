@@ -188,7 +188,7 @@ function ping(ctx, args) {
   const spread = Math.sqrt(times.reduce((sum, ms) => sum + (ms - mean) ** 2, 0) / count);
   show(ctx, `ping:${ip}`, `PING ${words[0]} (${ip}) 56(84) bytes of data.\n${rows.join('')}\n--- ${words[0]} ping statistics ---\n${count} packets transmitted, ${good ? count : 0} received, ${path.fail === 'host' && !path.self ? `+${count} errors, ` : ''}${good ? 0 : 100}% packet loss, time ${spent}ms\n${
     good ? `rtt min/avg/max/mdev = ${[Math.min(...times), mean, Math.max(...times), spread].map((ms) => ms.toFixed(3)).join('/')} ms\n` : path.fail === 'host' ? `pipe ${Math.min(count, 4)}\n` : '\n'}`);
-  if (values.c === undefined) ctx.err('simulátor: skutečný ping běží, dokud ho nezastaví Ctrl+C. Tady přestal sám po čtyřech, počet se říká volbou -c\n');
+  if (values.c === undefined) ctx.err('Poznámka simulátoru: skutečný ping běží, dokud ho nezastaví Ctrl+C. Tady přestal sám po čtyřech, počet se říká volbou -c\n');
   return good ? 0 : 1;
 }
 
@@ -338,6 +338,7 @@ function call(ctx, ip, port, { count = 6, talk = null } = {}) {
 }
 const curl = (ctx, args) => {
   const at = args.findIndex((arg, i) => /^(--connect-timeout|--max-time|-[a-zA-Z]*m)$/.test(arg) && !/^\d*\.?\d+$/.test(args[i + 1] ?? ''));
+  if (args.some((word) => /^(\w+:\/\/)?[\d.]+:(?!\/\/)/.test(word) && !(Number(/^(?:\w+:\/\/)?[\d.]+:([^/]*)/.exec(word)[1]) < 65536))) return fail(ctx, 'curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535', 3);
   if (at < 0) return net.curl(ctx, args, web(ctx));
   return fail(ctx, `curl: option ${args[at]}: ${args.length === at + 1 ? 'requires parameter' : `expected a ${/^-\d/.test(args[at + 1]) ? 'positive' : 'proper'} numerical parameter`}\ncurl: try 'curl --help' or 'curl --manual' for more information`, 2);
 };
@@ -368,7 +369,7 @@ function nc(ctx, args) {
   if (words.length !== 2) return fail(ctx, 'usage: nc [-46CDdFhklNnrStUuvZz] [destination] [port]');
   if (!flags.has('z')) return fail(ctx, 'simulátor: nc tu jen zkouší, jestli je port otevřený: nc -zv adresa port');
   const [name, port] = [words[0], Number(words[1])];
-  if (!(port > 0 && port < 65536)) return fail(ctx, `nc: port number ${/^\d+$/.test(words[1]) ? 'too large' : 'invalid'}: ${words[1]}`);
+  if (!(port > 0 && port < 65536)) return fail(ctx, `nc: port number ${/^0+$/.test(words[1]) ? 'too small' : /^\d+$/.test(words[1]) ? 'too large' : 'invalid'}: ${words[1]}`);
   const ip = addressIn(ctx.H, name);
   if (!ip) return fail(ctx, `nc: getaddrinfo for host "${name}" port ${port}: Name or service not known`);
   const { state } = call(ctx, ip, port, { count: Math.min(Math.max(1, Number(values.w ?? 6)), 6), talk: () => [] });
@@ -387,7 +388,8 @@ function reach(ctx, name, port) {
 
 // ---------------------------------------------------------------- ss
 
-const STATES = { listening: 'LISTEN', listen: 'LISTEN', established: 'ESTAB', 'syn-sent': 'SYN-SENT', 'time-wait': 'TIME-WAIT', 'close-wait': 'CLOSE-WAIT' };
+/** Jména stavů bere `ss` malými i velkými, ale jen celá: `LISTEN` ani `ESTAB` nezná. */
+const STATES = { listening: 'LISTEN', established: 'ESTAB', 'syn-sent': 'SYN-SENT', 'time-wait': 'TIME-WAIT', 'close-wait': 'CLOSE-WAIT' };
 /** Všechna spojení stroje, jak je vidí jádro. */
 export function sockets(S, host) {
   const row = (state, local, peer, more = {}) => ({ state, recv: 0, send: 0, local, peer, ...more });
@@ -411,8 +413,10 @@ function ss(ctx, args) {
   if (strange) return unable(ctx, 'ss', `volbu ${strange}`);
   if (!flags.has('t')) return fail(ctx, 'simulátor: ss tu ukazuje jen spojení TCP, přidej -t');
   if (words.length && words[0] !== 'state') return unable(ctx, 'ss', `filtr „${words.join(' ')}“, jen state a jeho jméno`);
-  const only = STATES[words[1]];
-  if (words.length && !only) return fail(ctx, `ss: wrong state name: ${words[1] ?? ''}`, 255);
+  const only = STATES[words[1]?.toLowerCase()];
+  if (words.length === 1) return fail(ctx, 'Command line is not complete. Try option "help"', 255);
+  if (/^(all|connected|synchronized|bucket|big|syn-recv|fin-wait-[12]|last-ack|closing|closed)$/i.test(words[1])) return unable(ctx, 'ss', `stav ${words[1]}`);
+  if (words.length && !only) return fail(ctx, `ss: wrong state name: ${words[1]}`, 255);
   if (words.length > 2) return unable(ctx, 'ss', `za jménem stavu „${words.slice(2).join(' ')}“`);
   const rows = sockets(ctx.S, ctx.H).filter(({ state, local: at }) => (only ? state === only : flags.has('l') ? state === 'LISTEN' : flags.has('a') || state !== 'LISTEN') && !(flags.has('4') && at.startsWith('[')));
   const cut = (end) => { const at = end.lastIndexOf(':'); const port = end.slice(at + 1); return [end.slice(0, at + 1), flags.has('n') || port === '*' ? port : portName(Number(port))]; };
@@ -596,7 +600,8 @@ const NOT_HERE = 'lekce si vystačí s tím, co ukazují';
 /** Číslo s nulou na začátku čtou skutečné nástroje osmičkově, takže by volaly jinam: 10.0.0.012 je 10.0.0.10. */
 const decimal = (name, run) => (ctx, args) => {
   const odd = args.find((word) => (word.match(/\d+(\.\d+){3}/g) ?? []).some((ip) => /(^|\.)0\d/.test(ip)));
-  return odd ? unable(ctx, name, `adresu s nulou na začátku čísla, tedy „${odd}“`) : run(ctx, args);
+  const short = name !== 'ip' && args.find((word) => /^(\w+:\/\/)?\d+(\.\d+){2}(?![.\d])/.test(word)); // 10.0.12 je pro ping 10.0.0.12, pro ip 10.0.12.0
+  return odd ? unable(ctx, name, `adresu s nulou na začátku čísla, tedy „${odd}“`) : short ? unable(ctx, name, `zkrácenou adresu „${short}“, napiš všechna čtyři čísla`) : run(ctx, args);
 };
 /** Co téma o síti přidává do simulátoru. */
 export const LAN = {

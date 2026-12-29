@@ -3,7 +3,7 @@
 import { windowsOf } from '../engine/openssh.js';
 import { PUBLIC_HOME, addDaemon, confText, dial, opens, ruleOf, rulesFor, startDaemon, strangers } from '../engine/lan.js';
 import { LAN, ruleText, sockets } from '../engine/lan-cli.js';
-import { DB, ERRORS, FIREWALL, GAME, INNER, IP, advice, after, caller, got, joined, netWorld, refusedConf, rfc, saw, setting, ubuntu, warning, webs } from './course-net.js';
+import { DB, ERRORS, FIREWALL, GAME, INNER, IP, advice, after, caller, got, joined, netWorld, rfc, saw, service, setting, ubuntu, warning, way, webs } from './course-net.js';
 
 const SS_LINK = ['ss(8)', ubuntu('ss', 8, 'options')];
 const DUMP_LINK = ['tcpdump(8): jak číst výpis', ubuntu('tcpdump', 8, 'output-format')];
@@ -24,13 +24,6 @@ const toAll = (S, host, port, name) => outside(S, host).every((as) => reaches(S,
 const leaks = (S, host, port) => outside(S, host).some((as) => opens(S, 'notebook', IP[host], port, as));
 /** Databáze je vidět z druhého serveru vnitřní sítí a z internetu ne. */
 const dbInside = (S, host, from) => reaches(S, from, INNER[host], 5432, DB.name) && !leaks(S, host, 5432);
-/** Služba, která běží podle starého nastavení, protože ji po úpravě nikdo nerestartoval. */
-const stale = (S, host, unit) => {
-  const one = S.hosts[host].daemons[unit];
-  const wanted = one.calls ? setting(S, host, one.conf, 'cil') : `${setting(S, host, one.conf, 'bind')}:${setting(S, host, one.conf, 'port')}`;
-  return one.active && wanted && !wanted.includes('null') && wanted !== (one.calls ? `${one.target.ip}:${one.target.port}` : `${one.bind}:${one.port}`) ? `Soubor \`${one.conf}\` na ${host} je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.` : null;
-};
-const service = (S, host, unit) => refusedConf(S, host, unit) ?? stale(S, host, unit);
 /** Pravidla, která sednou na spojení na port: od hráče, od druhého serveru vnitřní sítí a po jednom seznamu pro každého z internetu. */
 const forMe = (S, host, port) => rulesFor(S.hosts[host], HOME_IP, IP[host], port);
 const forInner = (S, host, port) => rulesFor(S.hosts[host], INNER[Object.keys(IP).find((name) => name !== host)], INNER[host], port);
@@ -53,7 +46,7 @@ const blocked = (S, host, ...ports) => {
 const partly = (S, host, ...ports) => { const port = ports.find((one) => { const all = forAll(S, host, one); return all.some(lets) && !all.every(lets); }); return port ? `Na port ${port} na ${host} pouští firewall jen někoho z internetu. Má být pro všechny, takže pravidlo napiš bez omezení odesílatele: ${RIGHT(port)}.` : null; };
 /** Povolí port všem, pro IPv4 i IPv6. */
 const openPort = (S, host, port, proto = 'tcp') => S.hosts[host].fire.rules.push(...[false, true].map((v6) => ruleOf(port, { proto, v6 })));
-const unguarded = (S, ...hosts) => { const name = hosts.find((one) => !S.hosts[one].fire.on); return name ? `Firewall na ${name} je vypnutý, takže pouští všechno a všem. Zapni ho.` : null; };
+const unguarded = (S, ...hosts) => { const name = hosts.find((one) => !S.hosts[one].fire.on); return name ? `Firewall na ${name} je vypnutý, takže pouští všechno a všem. ${lets(forMe(S, name, 22)) ? 'Zapni ho' : 'Povol nejdřív SSH, `sudo ufw allow 22/tcp`, a pak ho zapni'}: \`sudo ufw enable\`.` : null; };
 /** Povolení portu, které ve skutečnosti nepustí nikoho, nejspíš překlep. */
 function useless(S, host, ...ports) {
   const other = Object.keys(IP).find((name) => name !== host);
@@ -130,7 +123,7 @@ const l1 = {
       command: 'sudo systemctl start chat\nsystemctl status chat', parts: [['start chat', 'spusť službu chat'], ['status chat', 'jak dopadla a co hlásila']],
       check: (S) => saw(S, 'unit:vps-01', 'Address already in use'), shows: ['Address already in use'], done: 'víš, jak vypadá obsazený port',
       result: '`bind 0.0.0.0:8080: Address already in use`: port 8080 už drží hra. Buď zastavíš tu, nebo dáš chatu v nastavení jiné číslo. Kdo port drží, řekne `sudo ss -tlnp`.',
-      link: ['ip(7): EADDRINUSE', ubuntu('ip', 7, 'EADDRINUSE')], advice: (S) => (S.hosts['vps-01'].daemons.chat.active ? 'Chat běží, takže port 8080 musel být volný. Pusť zase hru, `sudo systemctl start hra`, a chat zastav a zkus spustit znovu.' : saw(S, 'unit:vps-01', 'chat') ? null : /Job for chat/.test(S.term.slice(-3).map(({ s }) => s).join('')) ? 'Spustit nešel, přesně jak má. Proč, řekne `systemctl status chat`.' : null),
+      link: ['ip(7): EADDRINUSE', ubuntu('ip', 7, 'EADDRINUSE')], advice: (S) => (['chat', 'hra'].some((unit) => S.hosts['vps-01'].daemons[unit].active === (unit === 'chat')) ? `Port 8080 teď nedrží hra, takže obsazený nebude. Vrať to: ${S.hosts['vps-01'].daemons.chat.active ? '`sudo systemctl stop chat`, pak ' : ''}\`sudo systemctl start hra\`, a zkus spustit chat znovu.` : saw(S, 'unit:vps-01', 'chat') ? null : /Job for chat/.test(S.term.slice(-3).map(({ s }) => s).join('')) ? 'Spustit nešel, přesně jak má. Proč, řekne `systemctl status chat`.' : null),
     },
     {
       id: 'sam', title: 'Teď sám: tři služby na vps-02',
@@ -157,11 +150,10 @@ const l1 = {
       advice(S) {
         for (const unit of ['hra', 'databaze', 'chat']) {
           const { active, bind } = S.hosts['vps-02'].daemons[unit];
-          const text = setting(S, 'vps-02', file(unit), 'bind');
-          if (stale(S, 'vps-02', unit)) return stale(S, 'vps-02', unit);
-          if (!active && unit !== 'chat') return refusedConf(S, 'vps-02', unit) ?? `Služba \`${unit}\` na vps-02 neběží. Spusť ji.`;
-          if (unit === 'databaze' && bind === '127.0.0.1') return 'Databáze teď poslouchá jen na smyčce, takže na ni nedosáhne ani vps-01. Dej jí vnitřní adresu vps-02.';
-          if (unit === 'databaze' && text === INNER['vps-01']) return 'V nastavení databáze musí být adresa stroje, na kterém běží, tedy vps-02.';
+          const given = unit === 'chat' && !active && setting(S, 'vps-02', file(unit), 'port') === '8080'; // tak ho hráč dostal a proč neběží, má zjistit sám
+          const trouble = given ? null : service(S, 'vps-02', unit);
+          if (trouble) return trouble;
+          if (unit === 'databaze' && active && bind === '127.0.0.1') return 'Databáze teď poslouchá jen na smyčce, takže na ni nedosáhne ani vps-01. Dej jí vnitřní adresu vps-02.';
         }
         return null;
       },
@@ -187,7 +179,7 @@ const listens = (S, port, count) => (capture(S) ? !aim(port, count)(S) : dumped(
 const caught = (count) => (S) => S.facts['dump:vps-01'].trim().split('\n').length === count;
 const LISTENING = (S, output) => output.includes('listening on eth0');
 /** Kolik paketů kroku ještě chybí a proč. */
-const quiet = (count, port) => (S) => (capture(S) ? deaf(S, port) : `V prvním okně už \`tcpdump\` neběží a tohle spojení nezachytil. Přepni se tam a pusť ho znovu: \`${DUMP(count, port)}\`.`);
+const quiet = (count, port) => (S) => (capture(S) ? deaf(S, port) : `V prvním okně už \`tcpdump\` neběží a to, co krok čeká, nezachytil. Přepni se tam a pusť ho znovu: \`${DUMP(count, port)}\`.`);
 const DUMP = (n, port) => `sudo tcpdump -n -i eth0 -c ${n} tcp port ${port}`;
 const l2 = {
   id: 'podani-ruky', title: 'Podání ruky', about: 'Co se pošle, než se spojení naváže. SYN, SYN-ACK a ACK ve výpisu tcpdump.',
@@ -313,9 +305,9 @@ const l3 = {
       id: 'povolit', title: 'Pusť hráče dovnitř', on: null, from: 'vps-02',
       why: 'Hra má být pro všechny, takže povol její port odkudkoli.',
       command: `sudo ufw allow 8080/tcp\nexit\ncurl http://${IP['vps-02']}:8080`, parts: [['allow', 'povol'], ['8080/tcp', 'port a protokol']],
-      check: (S) => toAll(S, 'vps-02', 8080, GAME.name) && got(S, 'notebook', IP['vps-02']).includes('Krypta'), shows: ['Krypta Online'], done: 'hra je zvenku dostupná',
+      check: (S) => S.hosts['vps-02'].fire.on && toAll(S, 'vps-02', 8080, GAME.name) && got(S, 'notebook', IP['vps-02']).includes('Krypta'), shows: ['Krypta Online'], done: 'hra je zvenku dostupná',
       result: 'Pravidlo platí hned a přežije i restart serveru. Povoluj jen porty, které zvenku opravdu mají být vidět.',
-      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (toAll(S, 'vps-02', 8080, GAME.name) ? 'Povolené to je. Teď to zkus z notebooku.' : blocked(S, 'vps-02', 8080) ?? partly(S, 'vps-02', 8080) ?? useless(S, 'vps-02', 8080) ?? (S.shell.at(-1).host === 'notebook' ? 'Na vps-02 port 8080 ještě povolený není. Přihlas se tam, `ssh vps-02`, a pusť `sudo ufw allow 8080/tcp`.' : null)),
+      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => unguarded(S, 'vps-02') ?? (toAll(S, 'vps-02', 8080, GAME.name) ? 'Povolené to je. Teď to zkus z notebooku.' : blocked(S, 'vps-02', 8080) ?? partly(S, 'vps-02', 8080) ?? useless(S, 'vps-02', 8080) ?? (S.shell.at(-1).host === 'notebook' ? 'Na vps-02 port 8080 ještě povolený není. Přihlas se tam, `ssh vps-02`, a pusť `sudo ufw allow 8080/tcp`.' : null)),
     },
     {
       id: 'jen-sousedi', title: 'Povol jen někoho', on: null,
@@ -476,6 +468,8 @@ const l4 = {
         const rule = partly(S, 'vps-02', 8080) ?? useless(S, 'vps-02', 8080, 5432) ?? useless(S, 'vps-01', 9100) ?? (leaks(S, 'vps-02', 5432) ? tooWide(S, 'vps-02', 5432, false) : null) ?? (leaks(S, 'vps-01', 9100) ? tooWide(S, 'vps-01', 9100) : null);
         if (rule) return rule;
         const stats = caller(S, 'vps-01', 'statistiky');
+        const lost = [stats, caller(S, 'vps-02', 'hlidac')].find((one) => one && one.target.ip !== INNER[one.name === 'statistiky' ? 'vps-02' : 'vps-01']);
+        if (lost) return `Služba \`${lost.name}\` volá na ${lost.target.ip}. Takovou adresu ve vnitřní síti ${lost.name === 'statistiky' ? 'vps-02' : 'vps-01'} nemá.`;
         return !stats || stats.state === 'open' ? null : stats.target.port !== 5432 ? `Statistiky volají na port ${stats.target.port}. Poslouchá na něm na vps-02 vůbec někdo?` : stats.state === 'timeout' ? 'Statistikám teď nikdo neodpovídá, vypadá to na firewall na vps-02.' : null;
       },
     },

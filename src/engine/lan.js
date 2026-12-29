@@ -199,13 +199,20 @@ function settings(host, { conf, calls }) {
   if (!isIp(ip ?? '') || !/^[1-9]\d{0,4}$/.test(port ?? '') || Number(port) > 65535) return { error: `${conf}: ${calls ? 'cil musí být adresa:port' : 'bind musí být adresa a port číslo od 1 do 65535'}` };
   return calls ? { target: { ip, port: Number(port) } } : { bind: ip, port: Number(port) };
 }
+/** Jak by program dopadl, kdyby se spustil teď: nastavení, se kterým poběží, nebo { error }. Rady se ptají sem, zápis v logu může být starý. */
+export function plan(S, host, unit) {
+  const one = host.daemons[unit];
+  const wish = one.conf ? settings(host, one) : { bind: one.bind, port: one.port };
+  if (wish.error || !wish.port) return wish;
+  const taken = listeners(S, host).some(({ bind, port, pid }) => pid !== one.pid && port === wish.port && (bind === wish.bind || [bind, wish.bind].includes('0.0.0.0')));
+  if (taken) return { error: `bind ${wish.bind}:${wish.port}: Address already in use` };
+  return wish.bind !== '0.0.0.0' && !owns(host, wish.bind) ? { error: `bind ${wish.bind}:${wish.port}: Cannot assign requested address` } : wish;
+}
 /** Spustí program podle toho, co má v nastavení. Vrací důvod, proč to nejde, nebo null. */
 export function startDaemon(S, host, unit) {
   const one = host.daemons[unit];
   Object.assign(one, { active: false, stuck: [], pid: one.pid + 211 }); // nový proces o starých spojeních neví
-  const wish = one.conf ? settings(host, one) : { bind: one.bind, port: one.port };
-  const taken = !wish.error && wish.port && listeners(S, host).some(({ bind, port }) => port === wish.port && (bind === wish.bind || [bind, wish.bind].includes('0.0.0.0')));
-  const error = wish.error ?? (taken ? `bind ${wish.bind}:${wish.port}: Address already in use` : wish.port && wish.bind !== '0.0.0.0' && !owns(host, wish.bind) ? `bind ${wish.bind}:${wish.port}: Cannot assign requested address` : null);
+  const { error = null, ...wish } = plan(S, host, unit);
   one.failed = Boolean(error);
   if (!error) Object.assign(one, wish, { active: true });
   delete S.facts[`ss:${host.name}`]; // starý výpis portů už neplatí, hráč se musí podívat znovu

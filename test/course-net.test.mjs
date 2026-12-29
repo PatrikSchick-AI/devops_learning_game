@@ -73,7 +73,22 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
 
 test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async () => {
   // [lekce, krok nebo null pro úkol, příkazy, rada]
+  const conf = (unit, ...rows) => (S) => type(S, `sudo nano /etc/krypta/${unit}.conf`, [`${rows.join('\n')}\n`]);
   const cases = [
+    // Rada ke službě vychází z dnešního souboru, ne z toho, co je v logu.
+    ['port-a-program', null, ['exit', 'ssh vps-02', 'sudo systemctl restart chat', conf('chat', 'bind = 0.0.0.0', 'port = 8081'), 'sudo systemctl start chat', 'systemctl status chat'], null],
+    ['vnitrni-a-verejne', 'nastaveni', ['ssh vps-01', conf('statistiky', 'cil = 10.0.0.12'), restart('statistiky')], /neběží: `.*cil musí být adresa:port`/],
+    ['vnitrni-a-verejne', 'nastaveni', ['ssh vps-01', conf('statistiky', 'cil = 10.0.0.12'), restart('statistiky'), conf('statistiky', 'cil = 10.0.0.12:5432')], /neběží\. Spusť ji: `sudo systemctl start statistiky`/],
+    ['vnitrni-a-verejne', 'nastaveni', ['ssh vps-01', conf('statistiky', 'cil = 10.0.0.12:80'), restart('statistiky'), 'systemctl status statistiky'], /ještě není řádek `cil = 10\.0\.0\.12:5432`/],
+    ['vnitrni-a-verejne', 'nastaveni', ['ssh vps-01', conf('statistiky', 'cil = 10.0.0.12:5432', 'cil = 203.0.113.12:5432'), restart('statistiky')], /`cil` víckrát a platí ten poslední, `cil = 203/],
+    ['port-a-program', 'prenastav', ['ssh vps-01', conf('stav', 'bind = 0.0.0.0', 'bind = 127.0.0.1', 'port = 9100'), restart('stav')], /`bind` víckrát/],
+    ['stavy-spojeni', null, ['exit', 'ssh vps-02', 'sudo systemctl stop hra', conf('hra', 'bind = 0.0.0.0', 'port = 8080'), 'sudo ufw allow 8080/tcp'], /`hra` na vps-02 neběží\. Spusť ji/],
+    ['stavy-spojeni', null, [conf('statistiky', 'cil = 10.0.1.12:5432'), restart('statistiky')], /`statistiky` volá na 10\.0\.1\.12\. Takovou adresu/],
+    ['odmitnuti-a-ticho', 'povolit', ['sudo ufw disable', 'exit', 'curl http://203.0.113.12:8080'], /Firewall na vps-02 je vypnutý.*`sudo ufw enable`/],
+    // Přepsat výchozí cestu by hráče odřízlo, spletl si jen síť.
+    ['cesta-ven', 'pridat-cestu', ['sudo ip route add default via 10.0.0.1'], /^Řádek pro `default` už v tabulce je a patří tam, vede přes 203\.0\.113\.1/], ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.0/24 via 10.0.0.1 dev eth0'], /jméno karty/],
+    ['cesta-ven', null, ['ssh vps-02', 'ssh vps-01'], /`exit` se vrať na vps-01\.$/], ['co-ping-nedokazuje', null, ['ping 203.0.113.11'], null], ['co-ping-nedokazuje', null, ['ping -c 2 192.168.130'], /zkrácenou adresu/],
+    ['adresa-a-sit', null, ['exit', 'ssh vps-02', 'sudo ip addr add 10.0.0.12/24 dev eth0'], /`sudo ip addr del 10\.0\.0\.12\/24 dev eth0`/], ['podani-ruky', 'data-a-konec', ['curl -I http://203.0.113.11'], /to, co krok čeká, nezachytil/], ['stavy-spojeni', 'syn-sent', ['ssh vps-02', 'sudo ss -tan state ESTAB'], /jen celá jména/],
     ['adresa-a-sit', 'pridat', ['ip addr add 10.0.0.77/24 dev eth1'], /Chybí `sudo`.*`sudo ip addr add 10/],
     ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/24 dev eth0'], /na `eth0`, patří na `eth1`/],
     ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/24 dev eth0', 'ip -br addr', 'ip -br addr'], /na `eth0`, patří na `eth1`. Smaž ji, `sudo ip addr del 10\.0\.0\.77\/24 dev eth0`, a přidej znovu\.$/],
@@ -145,7 +160,8 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
   ];
   for (const [lesson, id, lines, advice] of cases) {
     const S = play(id ? await atStep(lesson, id) : (await atTask(lesson)).box.S, lines);
-    assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}\n${termText(S).slice(-600)}`);
+    if (advice) assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}\n${termText(S).slice(-600)}`);
+    else assert.equal(S.course.advice ?? null, null, `${lesson}.${id}: ${lines.at(-1)}`);
     assert.ok(!S.course.finished);
   }
 });
@@ -219,14 +235,14 @@ test('kdo udělá přesně to, co mu radí rada, dojde k cíli a nechodí dokola
     // Dvě chyby v jedné cestě: užší síť vyhrává, dokud ji hráč nesmaže.
     ...['10.0.50.0/25 via 203.0.113.1', '10.0.50.10 via 10.0.0.12', '10.0.50.0 via 10.0.0.1', '10.0.0.0/16 via 203.0.113.1', '10.0.50.0/24 dev eth1'].map((path) => ['cesta-ven', 'pridat-cestu', [`sudo ip route add ${path}`]]),
     ...['10.0.0.0/2', '9.0.0.0/8', '10.0.1.0/24', '10.0.0.0', '203.0.113.12'].map((from) => ['odmitnuti-a-ticho', null, ['sudo ufw allow 80,8080/tcp', `sudo ufw allow from ${from} to any port 5432 proto tcp`, 'sudo ufw delete allow 5432']]),
-    ['odmitnuti-a-ticho', 'povolit', ['sudo ufw deny 8080/tcp', 'exit']], ['odmitnuti-a-ticho', 'povolit', ['sudo ufw allow from 192.0.0.0/8 to any port 8080']], ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow from 10.0.0.0/2 to any port 5432 proto tcp']],
+    ['port-a-program', 'obsazeno', ['sudo systemctl stop hra', 'sudo systemctl start chat']], ['odmitnuti-a-ticho', 'povolit', ['sudo ufw disable']], ['odmitnuti-a-ticho', 'povolit', ['sudo ufw deny 8080/tcp', 'exit']], ['odmitnuti-a-ticho', 'povolit', ['sudo ufw allow from 192.0.0.0/8 to any port 8080']], ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow from 10.0.0.0/2 to any port 5432 proto tcp']],
   ];
   for (const [lesson, id, lines] of cases) {
     const S = play(id ? await atStep(lesson, id) : (await atTask(lesson)).box.S, lines);
     const step = course.view(S).step.id;
     for (let round = 0; round < 6 && course.view(S).step?.id === step; round += 1) {
       const said = course.view(S).advice ?? '';
-      const next = [...said.matchAll(/`((?:sudo|ssh|exit|curl)\b[^`]*)`/g)].map(([, line]) => line);
+      const next = [...said.matchAll(/`((?:sudo|ssh|exit|curl)\b[^`]*)`/g)].flatMap(([, line]) => (line.endsWith('ufw enable') ? [line, 'y'] : [line]));
       const moves = next.filter((line) => /^(ssh|exit)/.test(line));
       const now = said.includes('teď jsi na') ? moves : next;
       if (now.length) play(S, now); else play(S, LESSONS.find((one) => one.id === lesson).steps.find((one) => one.id === step).command?.split('\n') ?? []);

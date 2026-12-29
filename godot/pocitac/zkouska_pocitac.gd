@@ -558,7 +558,8 @@ func _orezane() -> Array[String]:
 		var r := c.get_global_rect()
 		var okno := c.get_parent()
 		while okno and not okno is ScrollContainer and okno != p._koren: okno = okno.get_parent()
-		var meze: Rect2 = (okno as Control).get_global_rect() if okno is ScrollContainer else p._obrazovka.get_global_rect()
+		var meze: Rect2 = p._obrazovka.get_global_rect()
+		if okno is ScrollContainer: meze = meze.intersection((okno as Control).get_global_rect())  # široký obsah roztáhne i posuvník, přes okraj obrazovky ale nesmí
 		if r.position.x < meze.position.x - 1.0 or r.end.x > meze.end.x + 1.0: spatne.append("%s přečuhuje do strany" % text.left(40))
 		if not okno is ScrollContainer and r.end.y > meze.end.y + 1.0: spatne.append("%s přečuhuje dolů" % text.left(40))
 	return spatne

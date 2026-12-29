@@ -791,7 +791,7 @@ const l5 = {
 
 const OTHER = 'balancer v téhle lekci dělá nginx';
 export const LOAD_BALANCER_COURSE = {
-  id: 'load-balancers', name: 'Load balancery', title: 'Load balancer: víc serverů za jednou adresou', skill: 'load-balancers', advice, errors: ERRORS,
+  id: 'load-balancers', name: 'Load balancery', title: 'Load balancer bez výpadku', skill: 'load-balancers', advice, errors: ERRORS,
   about: 'Jak rozdělit hráče mezi víc serverů, jeden z nich vypnout bez výpadku a poznat, proč balancer vrací 502.',
   overview: 'Balancer, weby i hráči jsou simulovaní. Žádný požadavek z hry neodejde do internetu a na skutečný nginx na tvém počítači nesahá.', pretend: 'Servery i nginx jsou jen jako, nikam se nic neposílá.',
   lessons: [l1, l2, l3, l4, l5], services, whole,

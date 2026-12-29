@@ -26,7 +26,7 @@ function refspec(repo, text, drop) {
   if (/^\^|\*/.test(text)) cannot('vybrat větve vzorem');
   if (text === ':') cannot('poslat všechny stejně pojmenované větve najednou');
   const cut = text.lastIndexOf(':');
-  const plain = (name) => name.replace(/^refs\/heads\//, '');
+  const plain = (name) => name.replace(/^refs\/heads\/(?=.)/s, '');
   const named = (name) => (isHead(name) ? repo.head : plain(name));
   const [from, to] = drop ? ['', plain(text)] : cut < 0 ? [named(text), named(text)] : [text.slice(0, cut) && named(text.slice(0, cut)), plain(text.slice(cut + 1))];
   if ([from, to].some((name) => /^(refs|heads)\//.test(name))) cannot('poslat na server něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
@@ -39,7 +39,7 @@ function wanted(text, code) {
   if (text === undefined) return null;
   if (/^[+^]|[:*]/.test(text)) cannot('stáhnout větev pod jiným jménem nebo podle vzoru');
   if (/^(HEAD|@|[\da-f]{40})$/.test(text)) cannot('stáhnout něco jiného než větev podle jejího jména');
-  const name = text.replace(/^refs\/heads\//, '');
+  const name = text.replace(/^refs\/heads\/(?=.)/s, '');
   if (/^(refs|heads)\//.test(name)) cannot('stáhnout něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
   return badBranch(name) ? fail(`fatal: invalid refspec '${text}'\n`, code) : name;
 }
@@ -170,6 +170,7 @@ export const REMOTE_VERBS = {
     if (drop || !from) {
       if (!old) refuse(`error: unable to delete '${to}': remote ref does not exist\n`, '');
       if (to === server.head) refuse(`To ${label}\n ! [remote rejected] ${to} (refusing to delete the current branch: refs/heads/${to})\n`, '');
+      if (server.pulls?.some((pull) => pull.state === 'OPEN' && pull.head === to)) cannot('smazat na serveru větev, ze které vede otevřený pull request (GitHub by ho tím zavřel),');
       delete server.refs[ref];
       delete repo.refs[`remotes/origin/${to}`];
       return void ctx.err(`To ${label}\n - [deleted]         ${to}\n`);

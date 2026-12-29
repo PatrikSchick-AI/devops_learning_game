@@ -663,12 +663,15 @@ const distance = (repo, id, upstream) => {
   return parts.map(([word, count]) => `${word} ${count}`).join(', ');
 };
 // ---------------------------------------------------------------- příkazy bez repozitáře
+const NO_REPO = (path) => `fatal: invalid gitfile format: ${path}/.git\n`;
 function init(ctx, { values, words, flags }) {
   if (words.length > 1) fail('usage: git init [-q | --quiet] [--bare] [<directory>]\n', 129);
   const path = ctx.path(words[0] ?? '.');
   if (ctx.fs[path] && ctx.fs[path].t !== 'd') fail(`fatal: cannot mkdir ${words[0]}: File exists\n`);
   const given = (values['-b'] ?? values['--initial-branch'])?.at(-1);
-  if (ctx.H.git[path] && ctx.fs[`${path}/.git`]) {
+  if (ctx.fs[`${path}/.git`]?.t === 'f') fail(NO_REPO(path));
+  if (ctx.fs[`${path}/.git`] && !ctx.H.git[path]) cannot('založit repozitář tam, kde už složka .git je a nevznikla přes git init ani git clone,');
+  if (ctx.fs[`${path}/.git`]) {
     if (given) ctx.err(`warning: re-init: ignored --initial-branch=${given}\n`);
     return void ctx.out(`Reinitialized existing Git repository in ${path}/.git/\n`);
   }
@@ -740,22 +743,21 @@ const INSTEAD = {
   tag: 'značky kurz nepotřebuje', blame: 'blame kurz nepotřebuje, kdo co změnil, ukáže git log a git show', mv: 'soubor přesuň obyčejným mv a pak dej git add na staré i nové jméno',
   clean: 'clean maže soubory, které nikde jinde nejsou. Kurz ho nepotřebuje', bisect: 'bisect kurz nepotřebuje', worktree: 'worktree kurz nepotřebuje', submodule: 'submoduly kurz neučí', grep: 'text v souborech najde obyčejný grep', gc: 'úklid kurz nepotřebuje', 'cat-file': 'obsah commitu ukáže git show', 'ls-files': 'co Git sleduje, ukáže git status a git show --stat', describe: 'značky kurz nepotřebuje', shortlog: 'historii ukáže git log', 'check-ignore': 'co Git ignoruje, poznáš podle toho, že to git status nevypíše',
 };
-const HELP = `Příkazy Gitu, které kurz umí:
-  init, clone, config                      založit repozitář, stáhnout ho, nastavit
-  status, diff, log, show, reflog          co se změnilo a co se stalo
-  add, commit, rm                          uložit práci
-  restore, revert, reset                   vrátit se zpátky
-  branch, switch, merge                    větve
-  remote, fetch, pull, push                server
-Co přesně který dělá, je v dokumentaci na https://git-scm.com/docs
-`;
+const HELP = `Příkazy Gitu, které kurz umí: ${Object.keys(OPTIONS).join(', ')}.\nCo přesně který dělá, je v dokumentaci na https://git-scm.com/docs\n`;
 
-/** Spustí příkaz git. Co vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`, u rozdílu připravených změn `git:<krok>:diff --staged`. */
+/** Zapamatuje si všechny stroje. Vrácená funkce je vrátí, jak byly. */
+function remember({ hosts }) {
+  const parts = Object.values(hosts).flatMap(({ fs, git: repos = {} }) => [fs, repos]);
+  const old = structuredClone(parts);
+  return () => parts.forEach((part, n) => { for (const key of Object.keys(part)) delete part[key]; Object.assign(part, old[n]); });
+}
+/** Spustí příkaz git. Co simulátor neumí nebo na co nemá hráč práva, to nenechá udělané z půlky. Co příkaz vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`, u rozdílu připravených změn `git:<krok>:diff --staged`. */
 export function git(outer, argv) {
   let args = [...argv];
   let ctx = outer;
   const verb = () => args[0];
   const heard = [];
+  const undo = remember(outer.S);
   ctx = derive(ctx, { emit: (kind, text) => { heard.push(text); outer.emit(kind, text); } });
   try {
     if (ctx.user === 'root') fail('simulátor: git pouštěj bez sudo. Soubory v .git by pak patřily rootovi a sám bys je neuložil. Nic se nezměnilo\n', 1);
@@ -768,6 +770,7 @@ export function git(outer, argv) {
     return run(ctx, args) ?? 0;
   } catch (error) {
     if (!(error instanceof GitError) && !(error instanceof vfs.FsError)) throw error;
+    if (error instanceof vfs.FsError || /nic se nezměnilo/i.test(error.message)) undo();
     ctx.err(error instanceof GitError ? error.message : `fatal: ${error.message}\n`);
     return error.code ?? 128;
   } finally {
@@ -797,23 +800,19 @@ function run(ctx, [verb, ...rest]) {
   if (verb === 'config') return config(ctx, parsed);
   if (verb === 'clone') return REMOTE_VERBS.clone({ ctx }, parsed);
   const path = findRepo(ctx.H, ctx.cwd);
+  for (let dir = ctx.cwd; dir !== '/' && dir !== path; dir = vfs.parent(dir)) if (ctx.fs[`${dir}/.git`]?.t === 'f') fail(NO_REPO(dir));
   if (!path) fail('fatal: not a git repository (or any of the parent directories): .git\n');
   if (`${ctx.cwd}/`.startsWith(`${path}/.git/`)) cannot('pracovat ze složky .git (vrať se z ní ven), a tak tady Git');
-  const twice = readConfig(ctx.fs, LOCAL(path)).map(([key]) => key).find((key, n, all) => /^(branch\..*\.(remote|merge)|remote\..*\.url)$/.test(key) && all.indexOf(key) < n);
+  const twice = readConfig(ctx.fs, LOCAL(path)).map(([key]) => key).find((key, n, all) => /^(branch\..*\.(remote|merge)|remote\..*\.url)$/s.test(key) && all.indexOf(key) < n);
   if (twice) cannot(`pracovat s repozitářem, který má v .git/config nastavení ${twice} dvakrát,`);
   return VERBS[verb]({ ctx, path, repo: ctx.H.git[path] }, parsed);
 }
 const withDouble = (words) => { const parsed = parseArgs('branch', words.filter((word) => word !== '-vv'), OPTIONS); parsed.flags?.add('-vv'); return parsed; };
+/** Kolik písmen je potřeba změnit, přidat nebo ubrat, ať je z jednoho slova druhé. Víc než dvě nepočítá. */
+const far = (a, b, left = 2) => (left < 0 ? 9 : !a || !b ? a.length + b.length : a[0] === b[0] ? far(a.slice(1), b.slice(1), left)
+  : 1 + Math.min(...[[1, 0], [0, 1], [1, 1]].map(([x, y]) => far(a.slice(x), b.slice(y), left - 1))));
 /** Příkaz, který hráč nejspíš myslel, když se liší jedním nebo dvěma písmeny. */
 function nearest(verb) {
-  const far = (a, b) => { // kolik písmen je potřeba změnit, přidat nebo ubrat
-    const row = Array.from({ length: b.length + 1 }, (_, n) => n);
-    for (let i = 1; i <= a.length; i += 1) {
-      let last = row[0]++;
-      for (let j = 1; j <= b.length; j += 1) [last, row[j]] = [row[j], Math.min(row[j] + 1, row[j - 1] + 1, last + (a[i - 1] === b[j - 1] ? 0 : 1))];
-    }
-    return row[b.length];
-  };
   const best = Object.keys(OPTIONS).map((name) => [far(verb, name), name]).sort(([a], [b]) => a - b).filter(([count], _, [[least]]) => count === least && count <= 2);
   return best.length ? `\nThe most similar command${best.length > 1 ? 's are' : ' is'}\n${best.map(([, name]) => `\t${name}\n`).join('')}` : '';
 }

@@ -17,7 +17,7 @@ export const EDITOR = (how) => `simulátor: skutečný Git by teď otevřel edit
 // ---------------------------------------------------------------- nastavení
 export const GLOBAL = (ctx) => `${ctx.home}/.gitconfig`;
 export const LOCAL = (path) => `${path}/.git/config`;
-const HEAD = /^\s*\[([A-Za-z\d.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*/;
+const HEAD = /^\s*\[([A-Za-z\d.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*/s;
 const sectionOf = ([, name, sub]) => `${name.toLowerCase()}.${sub === undefined ? '' : `${sub.replace(/\\(.)/g, '$1')}.`}`;
 /** Opak k sectionOf: hlavička pro `sekce.` nebo `sekce.podsekce.`. */
 const headOf = (section) => { const dot = section.indexOf('.'); return dot === section.length - 1 ? `[${section.slice(0, dot)}]` : `[${section.slice(0, dot)} "${section.slice(dot + 1, -1).replace(/["\\]/g, '\\$&')}"]`; };
@@ -50,7 +50,7 @@ export function readConfig(fs, file) {
     if (head) section = sectionOf(head);
     const rest = line.slice(head?.[0].length ?? 0).trim();
     if (!rest || /^[#;]/.test(rest)) return;
-    const [, name, text] = /^([A-Za-z][A-Za-z\d-]*)\s*(?:=\s*(.*))?$/.exec(rest) ?? [];
+    const [, name, text] = /^([A-Za-z][A-Za-z\d-]*)\s*(?:=\s*(.*))?$/s.exec(rest) ?? [];
     const value = name && (text === undefined ? 'true' : valueIn(text));
     if (value === undefined) fail(`fatal: bad config line ${at + 1} in file ${file}\n`);
     if (section) out.push([section + name.toLowerCase(), value, at, Boolean(head)]);
@@ -88,6 +88,8 @@ export function writeConfig(ctx, file, key, value) {
 }
 /** Nastavení větve jde s ní: přejmenované větvi se přejmenuje celá sekce, smazané (`to` je null) zmizí. */
 export function moveBranchConfig({ ctx, path }, from, to) {
+  const rows = readConfig(ctx.fs, LOCAL(path));
+  if (to !== null && [from, to].every((name) => rows.some(([key]) => key.slice(0, key.lastIndexOf('.')) === `branch.${name}`))) cannot(`přejmenovat větev na ${to}, když nastavení pro to jméno už v .git/config je,`);
   let mine = false;
   const out = [];
   for (const line of linesOf(ctx.fs, LOCAL(path))) {

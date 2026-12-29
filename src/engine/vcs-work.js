@@ -353,7 +353,7 @@ export function merge(at, id, { name, msg, flags, what = `merge ${name}` }) {
     const rows = changed(repo, filesAt(repo, mine), target);
     const done = `Fast-forward${msg.asked === undefined ? '' : ' (no commit created; -m option ignored)'}`;
     moveTo(ctx, repo, path, target, ['merge', 'merge']);
-    advance(repo, id, `${what}: ${done}`);
+    advance(repo, id, mine ? `${what}: ${done}` : 'initial pull');
     if (mine) ctx.out(`${done}\n${rows.length ? stat(repo, rows) : ''}`);
     return 0;
   }

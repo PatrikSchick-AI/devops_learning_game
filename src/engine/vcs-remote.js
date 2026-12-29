@@ -195,11 +195,8 @@ export const REMOTE_VERBS = {
 // ---------------------------------------------------------------- pull requesty
 const HOUR = 3600;
 /** Před jakou dobou se co stalo. U pull requestu to gh píše slovy, u komentáře jednou zkratkou. */
-function ago(seconds) {
-  if (seconds < 60) return 'less than a minute ago';
-  return `about ${seconds < HOUR ? plural(Math.floor(seconds / 60), 'minute') : seconds < 24 * HOUR ? plural(Math.floor(seconds / HOUR), 'hour') : plural(Math.floor(seconds / HOUR / 24), 'day')} ago`;
-}
-const age = (seconds) => (seconds < HOUR ? `${Math.floor(seconds / 60)}m` : seconds < 24 * HOUR ? `${Math.floor(seconds / HOUR)}h` : `${Math.floor(seconds / HOUR / 24)}d`);
+const ago = (seconds) => (seconds < 60 ? 'less than a minute ago' : `about ${seconds < HOUR ? plural(Math.floor(seconds / 60), 'minute') : plural(Math.floor(seconds / HOUR), 'hour')} ago`);
+const age = (seconds) => (seconds < HOUR ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / HOUR)}h`);
 const PULL = { create: { known: [], valued: ['-t', '--title', '-b', '--body', '-B', '--base'] }, view: { known: ['-c', '--comments'] } };
 const indent = (text) => text.split('\n').map((line) => (line ? `  ${line}` : '')).join('\n');
 
@@ -251,7 +248,7 @@ function pullRequest(ctx, [area, verb, ...rest]) {
   const wanted = words[0]?.replace(/^#/, '') ?? repo.head;
   const pull = /^\d+$/.test(wanted) ? server.pulls.find(({ number }) => number === Number(wanted)) : server.pulls.findLast((one) => one.head === wanted);
   if (!pull) return refuse(/^\d+$/.test(wanted) ? `GraphQL: Could not resolve to a PullRequest with the number of ${wanted}. (repository.pullRequest)` : `no pull requests found for branch "${wanted}"`);
-  const text = view(server, pull, { who: host.account, clock: ctx.S.clock, full: flags.size > 0, url: link(pull) });
+  const text = view(server, pull, { who: host.account, clock: ctx.S.clock, url: link(pull) });
   noteSeen(ctx.S, `pull:${ctx.S.course.step}`, text);
   ctx.out(text);
   return 0;
@@ -265,11 +262,9 @@ function weigh(server, { base, head, ends }) {
   const [plus, minus] = ['+', '-'].map((sign) => rows.filter(([one]) => one === sign).length);
   return { commits: apart(server, to, from)[0], plus, minus };
 }
-function view(server, pull, { who, clock, full, url }) {
+function view(server, pull, { who, clock, url }) {
   const { commits, plus, minus } = weigh(server, pull);
-  const shown = full ? pull.said : pull.said.slice(-1);
-  const hidden = pull.said.length - shown.length;
-  const notes = shown.map((one, n) => `${one.who} (Member) • ${age(clock - one.at)}${n === shown.length - 1 ? ' • Newest comment' : ''}\n\n${indent(one.text)}\n\nView the full review: ${url}#issuecomment-${one.at}\n\n`).join('');
+  const notes = pull.said.map((one, n) => `${one.who} (Member) • ${age(clock - one.at)}${n === pull.said.length - 1 ? ' • Newest comment' : ''}\n\n${indent(one.text)}\n\nView the full review: ${url}#issuecomment-${one.at}\n\n`).join('');
   return `${pull.title} #${pull.number}
 ${{ OPEN: 'Open', MERGED: 'Merged' }[pull.state]} • ${who} wants to merge ${plural(commits, 'commit')} into ${pull.base} from ${pull.head} • ${ago(clock - pull.at)}
 +${plus} -${minus} • No checks
@@ -278,6 +273,6 @@ ${{ OPEN: 'Open', MERGED: 'Merged' }[pull.state]} • ${who} wants to merge ${pl
 ${pull.body ? indent(pull.body) : '  No description provided'}
 
 
-${hidden ? `———————— Not showing ${plural(hidden, 'comment')} ————————\n\n\n` : ''}${notes && `${notes}\n`}${hidden ? 'Use --comments to view the full conversation\n' : ''}View this pull request on GitHub: ${url}
+${notes && `${notes}\n`}View this pull request on GitHub: ${url}
 `;
 }

@@ -223,11 +223,13 @@ function makeBranch(repo, name, id) {
   if (tip(repo, `heads/${name}`)) fail(`fatal: a branch named '${name}' already exists\n`);
   if (id) repo.refs[`heads/${name}`] = id;
 }
-/** Přepne na větev, která už existuje. */
-function switchTo(at, name, quiet = false) {
+/** Přepne na větev. Když ještě není, založí ji na commitu `id`, a to i pod jménem, na kterém hráč stojí v prázdném repozitáři. */
+function switchTo(at, name, quiet = false, id = tip(at.repo, `heads/${name}`)) {
   const { ctx, repo, path } = at;
-  moveTo(ctx, repo, path, filesAt(repo, tip(repo, `heads/${name}`)), ['checkout', 'switch branches']);
-  repo.log.unshift({ id: tip(repo, `heads/${name}`), what: `checkout: moving from ${repo.head} to ${name}` });
+  moveTo(ctx, repo, path, filesAt(repo, id), ['checkout', 'switch branches']);
+  if (!tip(repo, `heads/${name}`) && name === repo.head) repo.log.unshift({ id, what: `branch: Created from refs/remotes/origin/${name}` });
+  repo.refs[`heads/${name}`] = id;
+  repo.log.unshift({ id, what: `checkout: moving from ${repo.head} to ${name}` });
   repo.head = name;
   if (quiet) return;
   const { head, dirty, files } = survey(repo, ctx.fs, path);
@@ -271,9 +273,9 @@ const VERBS = {
     const { ctx, repo, path } = at;
     const { loose, dirty, files, known, nested, ignored } = survey(repo, ctx.fs, path);
     const tracked = flags.has('-u') || flags.has('--update');
-    const all = tracked || flags.has('-A') || flags.has('--all');
+    const [all, forced] = [tracked || flags.has('-A') || flags.has('--all'), flags.has('-f') || flags.has('--force')];
     if (!words.filter(Boolean).length && !all) return void ctx.err('Nothing specified, nothing added.\nhint: Maybe you wanted to say \'git add .\'?\nhint: Turn this message off by running\nhint: "git config advice.addEmptyPathspec false"\n');
-    const pool = [...dirty, ...namesOf(repo.unmerged), ...(tracked ? [] : loose)];
+    const pool = [...dirty, ...namesOf(repo.unmerged), ...(tracked ? [] : forced ? namesOf(files) : loose)];
     const wanted = new Set(words.length ? [] : pool);
     const skipped = [];
     for (const word of words) {
@@ -281,7 +283,7 @@ const VERBS = {
       const name = ctx.path(word).slice(path.length + 1);
       const folder = ctx.fs[ctx.path(word)]?.t === 'd';
       if (nested.some((one) => `${name}/`.startsWith(one)) && name) cannot('přidat repozitář do repozitáře');
-      const hidden = name && !inside.some(known) && ctx.fs[ctx.path(word)] && ignored(name, folder);
+      const hidden = !forced && name && !inside.some(known) && ctx.fs[ctx.path(word)] && ignored(name, folder);
       if (hidden) skipped.push(...(tracked ? [] : [hidden]));
       else if (!inside.length && !folder) fail(`fatal: pathspec '${word}' did not match any files\n`);
       for (const one of inside) if (pool.includes(one)) wanted.add(one);
@@ -338,7 +340,7 @@ const VERBS = {
 
   log(at, { flags, values, words, paths }) {
     const { ctx, repo } = at;
-    if (!tip(repo) && !words.length) return flags.has('--all') ? 0 : fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
+    if (!tip(repo) && !words.length && !flags.has('--all')) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
     const { revs, only } = split(at, words, paths);
     if (only) cannot('vybrat historii jen jednoho souboru, a tak git log s cestou');
     const [show, hide] = [[], []];
@@ -349,10 +351,10 @@ const VERBS = {
       else if (to === undefined) show.push(revision(repo, word));
       else [hide, show].forEach((list, n) => list.push(revision(repo, [from, to][n] || 'HEAD', word)));
     }
-    const all = flags.has('--all') ? [tip(repo), ...Object.values(repo.refs)] : [];
+    const all = flags.has('--all') ? [tip(repo), ...Object.values(repo.refs)].filter(Boolean) : [];
     const drawn = flags.has('--graph');
     const count = LAST(values) ?? '9999';
-    const ids = ordered(repo, show.length || all.length || hide.length ? [...show, ...all] : [tip(repo)], reach(repo, hide), drawn);
+    const ids = ordered(repo, show.length || flags.has('--all') || hide.length ? [...show, ...all] : [tip(repo)], reach(repo, hide), drawn);
     const lines = drawn ? graph(repo, ids, Number(count)) : null;
     if (drawn && !lines) cannot('takhle propletené větve nakreslit (zkus to bez --graph), a tak graf');
     const oneline = flags.has('--oneline');
@@ -568,9 +570,8 @@ const VERBS = {
     const theirs = isHead(name) || badBranch(name) ? null : tip(repo, `remotes/origin/${name}`);
     if (!theirs && !tip(repo, `heads/${name}`)) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${farName(repo, name) ? `remote branch 'origin/${farName(repo, name)}'` : isHead(name) ? `'refs/heads/${repo.head}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
     busy();
-    const [already, first] = [name === repo.head, name !== repo.head && !tip(repo, `heads/${name}`)];
-    if (first) repo.refs[`heads/${name}`] = theirs;
-    switchTo(at, name);
+    const [already, first] = [name === repo.head, !tip(repo, `heads/${name}`)];
+    switchTo(at, name, false, first ? theirs : undefined);
     if (first) ctx.out(follow(at, name, name));
     ctx.err(already ? `Already on '${name}'\n` : `Switched to ${first ? 'a new ' : ''}branch '${name}'\n`);
     if (!first) ctx.out(tracking(repo, upstreamOf(ctx, path, name)));
@@ -635,8 +636,7 @@ function init(ctx, { values, words, flags }) {
 
 /** Nastavení, na kterých v simulátoru záleží nebo mění jen vzhled a editor. Jiné by potichu nic nedělalo. */
 const HEEDED = /^(user\.(name|email)|init\.defaultbranch|pull\.(rebase|ff)|core\.(editor|pager)|(color|remote|branch)\..+)$/;
-function config(ctx, { flags, words }) {
-  const path = findRepo(ctx.H, ctx.cwd);
+function config(ctx, path, { flags, words }) {
   const [everywhere, here] = [flags.has('--global'), flags.has('--local')];
   if (here && !path) fail('fatal: --local can only be used inside a git repository\n');
   const files = everywhere ? [GLOBAL(ctx)] : here ? [LOCAL(path)] : [GLOBAL(ctx), ...(path ? [LOCAL(path)] : [])];
@@ -665,7 +665,7 @@ const OPTIONS = {
   config: { known: ['--global', '--local', '-l', '--list', '--unset', '--get'], apart: ['--global | --local', '-l --list | --unset | --get'] },
   clone: { known: ['-q', '--quiet'] },
   status: { known: ['-s', '--short', '--long'], apart: ['-s --short | --long'], bare: true },
-  add: { known: ['-A', '--all', '-u', '--update'], apart: ['-A --all | -u --update'] },
+  add: { known: ['-A', '--all', '-u', '--update', '-f', '--force'], apart: ['-A --all | -u --update | -f --force'] },
   rm: { known: ['--cached', '-r'] },
   commit: { known: ['-a', '--all', '--no-edit'], valued: ['-m', '--message'] },
   diff: { known: ['--cached', '--staged', '--stat'] },
@@ -746,7 +746,7 @@ function run(ctx, [verb, ...rest]) {
   if (verb === 'init') return init(ctx, parsed);
   if (verb === 'clone') return REMOTE_VERBS.clone({ ctx }, parsed);
   const path = repoAt(ctx);
-  if (verb === 'config') return config(ctx, parsed);
+  if (verb === 'config') return config(ctx, path, parsed);
   if (!path) fail('fatal: not a git repository (or any of the parent directories): .git\n');
   if (`${ctx.cwd}/`.startsWith(`${path}/.git/`)) cannot('pracovat ze složky .git (vrať se z ní ven), a tak tady Git');
   const twice = readConfig(ctx.fs, LOCAL(path)).map(([key]) => key).find((key, n, all) => /^(branch\..*\.(remote|merge)|remote\..*\.url)$/s.test(key) && all.indexOf(key) < n);

@@ -31,8 +31,9 @@ test('každý úkol jde splnit i jinak než podle ukázaného postupu', async ()
   assert.deepEqual(Object.keys(ways), LESSONS.map(({ id }) => id));
   const more = [
     ['odmitnuti-a-ticho', ['sudo ufw allow in http', 'sudo ufw allow in on eth0 to any port 8080', 'sudo ufw delete allow 5432', 'sudo ufw allow from 10.0.0.12 to 10.0.0.11 port 5432 proto tcp']],
-    // Dva porty v jednom pravidle simulátor odmítne a poradí psát je zvlášť.
-    ['odmitnuti-a-ticho', ['sudo ufw allow 80,8080/tcp', 'sudo ufw allow 80/tcp', 'sudo ufw allow to 203.0.113.11 port 8080', 'sudo ufw allow in on eth1 to any port 5432', 'sudo ufw delete allow 5432']],
+    // Oba porty v jednom pravidle.
+    ['odmitnuti-a-ticho', ['sudo ufw allow 80,8080/tcp', 'sudo ufw allow in on eth1 to any port 5432', 'sudo ufw delete allow 5432']],
+    ['odmitnuti-a-ticho', ['sudo ufw allow proto tcp from any to any port 80,8080', 'sudo ufw delete allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp']],
   ];
   for (const [id, lines] of [...Object.entries(ways), ...more]) {
     const { S } = (await atTask(id)).box;
@@ -109,6 +110,7 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští k databázi každého/],
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'sudo ufw status'], /`allow 5432` platí pořád taky.*`sudo ufw delete allow 5432`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw enable', '', 'sudo ufw enable', 'n'], /na otázku odpověz `y`\.$/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/udp'], /nepouští SSH, to je TCP na portu 22.*`sudo ufw allow 22\/tcp`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y'], /Dokud jsi připojený, povol ho: `sudo ufw allow 22\/tcp`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y', 'exit'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
     ['odmitnuti-a-ticho', null, ['sudo ufw deny 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432'], /`deny 5432`.*platí první, které sedí/],
@@ -171,13 +173,38 @@ test('vynechaný řádek kroku, zapomenuté sudo ani jiný stroj nepošle hráč
   assert.deepEqual(lost, []);
 });
 
-test('databázi smí pustit i pravidlo jen pro vps-01 a krok pak skončí', async () => {
-  for (const rule of ['from 10.0.0.11 to any port 5432 proto tcp', 'in on eth1 to any port 5432', 'from 10.0.0.11 to 10.0.0.12 port 5432']) {
-    const S = play(await atStep('odmitnuti-a-ticho', 'jen-sousedi'), ['ssh vps-02', `sudo ufw allow ${rule}`]);
-    assert.equal(course.view(S).step.id, 'jen-sousedi');
-    assert.match(S.course.advice, /`sudo ufw status`/);
-    type(S, 'sudo ufw status');
-    assert.deepEqual(S.course.just, ['jen-sousedi'], rule);
+test('o firewallu rozhoduje, koho pravidlo opravdu pustí, ne jak je napsané', async () => {
+  // [pravidlo s portem P, pustí každého, pustí jen vnitřní síť]
+  const rules = [
+    ['P', true, false], ['P/tcp', true, false], ['P,9999/tcp', true, false], ['5000:9000/tcp', true, false], ['from any to any port P', true, false], ['from 0.0.0.0/0 to any port P proto tcp', true, false], ['in on eth0 to any port P', true, false], ['to 203.0.113.12 port P', true, false],
+    ['P/udp', false, false], ['from 198.51.100.7 to any port P', false, false], ['from 10.0.10.0/24 to any port P', false, false],
+    ['from 10.0.0.0/24 to any port P', false, true], ['from 10.0.0.11 to any port P proto tcp', false, true], ['from 10.0.0.0/8 to any port P', false, true], ['in on eth1 to any port P', false, true], ['from 10.0.0.11 to 10.0.0.12 port P', false, true], ['from 10.0.0.0/24', false, true],
+  ];
+  for (const [rule, all, inner] of rules) {
+    const S = play(await atStep('odmitnuti-a-ticho', 'povolit'), [`sudo ufw allow ${rule.replace('P', 8080)}`, 'exit', 'curl --connect-timeout 3 http://203.0.113.12:8080']);
+    assert.equal(course.view(S).step.id !== 'povolit', all, `povolit: ${rule}`);
+    if (!all) assert.match(S.course.advice, /`sudo ufw allow 8080\/tcp`/, rule);
+    const T = play(await atStep('odmitnuti-a-ticho', 'jen-sousedi'), ['ssh vps-02', `sudo ufw allow ${rule.replace('P', 5432)}`]);
+    assert.equal(course.view(T).step.id, 'jen-sousedi');
+    if (all || inner) assert.match(T.course.advice, all ? /pouští k databázi každého/ : /`sudo ufw status`/, rule);
+    type(T, 'sudo ufw status');
+    assert.equal(course.view(T).step.id !== 'jen-sousedi', inner, `jen-sousedi: ${rule}`);
+  }
+});
+
+test('výklad neplatí za popis výpisu, který hráč nemá před sebou', async () => {
+  const DUMP = 'sudo tcpdump -n -i eth0';
+  // [lekce, krok, řádky, rada, se kterou krok trvá, nebo null, když skončí s poznámkou, že výpis vypadá jinak]
+  const cases = [
+    ['adresa-a-sit', 'soused', ['ping -c 12 192.168.1.30'], null], ['stavy-spojeni', 'navazane', ['ssh vps-01', 'ss -ta'], null], ['stavy-spojeni', 'syn-sent', ['ssh vps-02', 'sudo ss -tanp'], null], ['stavy-spojeni', 'restart', ['sudo systemctl restart hra', 'sudo ss -tanp'], null],
+    ['stavy-spojeni', 'time-wait', ['exit', 'curl https://203.0.113.11:80', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/], ['stavy-spojeni', 'time-wait', ['exit', 'curl http://203.0.113.11:8080', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/],
+    ['podani-ruky', 'odposlech', ['ssh vps-01', `${DUMP} -c 4 tcp port 80`], /S `-c 4` `tcpdump` sám neskončí.*s `-c 3`/], ['podani-ruky', 'cely-hovor', [`${DUMP} tcp port 80`], /Bez `-c` `tcpdump` sám neskončí.*s `-c 10`/], ['podani-ruky', 'zavreny-port', [`${DUMP} -c 20 tcp port 8099`], /sám neskončí/],
+  ];
+  for (const [lesson, id, lines, advice] of cases) {
+    const S = play(await atStep(lesson, id), lines);
+    assert.equal(course.view(S).step.id === id, Boolean(advice), `${lesson}.${id}: ${lines.at(-1)}`);
+    if (advice) assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}`);
+    else assert.match(course.view(S).just[0].result, /tvůj poslední výpis vypadá jinak/, `${lesson}.${id}`);
   }
 });
 
@@ -282,6 +309,6 @@ test('co simulátor sítě neumí, to řekne a nic nezmění', () => {
   type(S, 'ssh vps-01');
   const world = () => JSON.stringify([S.hosts['vps-01'].net.routes, S.hosts['vps-01'].net.cards, S.hosts['vps-01'].fire]);
   const before = world();
-  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'ping -c 22 10.0.0.12', 'ping -i 0.2 10.0.0.12', 'sudo ufw allow out 80', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw allow 80:90/tcp', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
+  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'ping -c 22 10.0.0.12', 'ping -i 0.2 10.0.0.12', 'sudo ufw allow out 80', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
   assert.equal(world(), before);
 });

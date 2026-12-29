@@ -329,7 +329,11 @@ function call(ctx, ip, port, { count = 6, talk = null } = {}) {
   const client = nextPort(S);
   meet(S, host, got);
   if (got.at) record(S, host, got, { ip, port, client, count, state: got.state, talk: talk?.(got) });
-  if (got.state === 'open' && talk) S.lan.past = [...S.lan.past.filter(({ until }) => until > S.clock), { host: host.name, local: `${got.src}:${client}`, peer: `${ip}:${port}`, until: S.clock + 60 }].slice(-30);
+  // TIME-WAIT zbyde tomu, kdo zavřel první. Po https na obyčejný web nikomu, tam `curl` spojení utnul.
+  const said = got.state === 'open' && talk ? talk(got) : null;
+  const ends = [{ host: host.name, local: `${got.src}:${client}`, peer: `${ip}:${port}` }, { host: got.at?.name, local: `${ip}:${port}`, peer: `${got.seen}:${client}` }];
+  const first = !said || said[0]?.[1] === 'HTTP' ? null : ends[said.length === 1 ? 1 : 0];
+  if (first?.host) S.lan.past = [...S.lan.past.filter(({ until }) => until > S.clock), { ...first, until: S.clock + 60 }].slice(-30);
   return got;
 }
 const curl = (ctx, args) => {
@@ -421,13 +425,13 @@ function ss(ctx, args) {
 
 // ---------------------------------------------------------------- ufw
 
-const PROFILE = { OpenSSH: 22 };
+const PROFILE = { OpenSSH: '22' };
 const same = (a, b) => ['port', 'proto', 'from', 'to', 'dev', 'v6', 'name'].every((key) => a[key] === b[key]);
 const ruleTo = ({ port, proto, name, to }) => name ?? ([to, port && `${port}${proto ? `/${proto}` : ''}`].filter(Boolean).join(' ') || 'Anywhere');
 /** Pravidlo tak, jak se zapisuje za `ufw`. */
 export const ruleText = (rule) => {
   const { action, port, proto, from, to, dev } = rule;
-  if (!from && !to && !dev) return `${action} ${ruleTo(rule)}`;
+  if (!from && !to && !dev) return `${action} ${ruleTo(rule).replace('Anywhere', 'to any')}`;
   return [action, dev && `in on ${dev}`, from && `from ${from}`, (to || port) && `to ${to ?? 'any'}`, port && `port ${port}`, proto && `proto ${proto}`].filter(Boolean).join(' ');
 };
 const ordered = ({ rules }) => [...rules.filter(({ v6 }) => !v6), ...rules.filter(({ v6 }) => v6)];
@@ -442,11 +446,18 @@ function parseRule([...words]) {
     if (words[0] === 'on' && words[1]) rule.dev = words.splice(0, 2)[1];
     if (!words.length) return rule.dev ? rule : { error: 'ERROR: Invalid interface clause' };
   }
-  const port = (word) => { const known = Object.keys(PORTS).find((one) => PORTS[one] === word) ?? word; return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? Number(known) : null; };
+  const port = (word) => { const known = Object.keys(PORTS).find((one) => PORTS[one] === word) ?? word; return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? String(Number(known)) : null; };
+  /** Víc portů najednou, „80,8080“ nebo „90:95“, a proč to nejde. Chtějí protokol a ufw si je srovná podle velikosti. */
+  const many = (word, proto) => {
+    const ranges = word.split(',').map((one) => one.split(':'));
+    if (!/^\d+(:\d+)?(,\d+(:\d+)?)*$/.test(word)) return { error: 'ERROR: Port ranges must be numeric' };
+    if (ranges.some(([from, to]) => port(from) === null || (to && (port(to) === null || Number(from) >= Number(to))))) return { error: 'ERROR: Bad port' };
+    return proto ? { ...rule, proto, port: word.split(',').sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).join() } : { error: "ERROR: Must specify 'tcp' or 'udp' with multiple ports" };
+  };
   if (words.length === 1 && words[0] !== 'from' && !rule.dev) {
     const [word, proto = null, more] = words[0].split('/');
     if (Object.hasOwn(PROFILE, words[0])) return { ...rule, port: PROFILE[words[0]], proto: 'tcp', name: words[0] };
-    if (/^\d+[:,]/.test(word)) return { error: 'simulátor: ufw tu bere v jednom pravidle jeden port, nic se nezměnilo' };
+    if (/^\d+[:,]/.test(word) && (!proto || ['tcp', 'udp'].includes(proto))) return many(word, proto);
     if (port(word) === null) return { error: /^\d+$/.test(word) ? 'ERROR: Bad port' : `ERROR: Could not find a profile matching '${words[0]}'` };
     if (more !== undefined || (proto && !['tcp', 'udp'].includes(proto))) return { error: 'ERROR: Bad port' };
     return { ...rule, port: port(word), proto: proto ?? (/^\d+$/.test(word) ? null : 'tcp') };
@@ -463,19 +474,20 @@ function parseRule([...words]) {
     if (!['from', 'to', 'port', 'proto'].includes(key)) return { error: 'ERROR: Invalid syntax' };
     if (key === 'to') to = true;
     if (['from', 'to'].includes(key) && value !== 'any') {
-      const given = parseNet(value);
+      const given = /(^|\.)0\d/.test(value) ? null : parseNet(value);
       if (!given) return { error: `ERROR: Bad ${key === 'to' ? 'destination' : 'source'} address` };
-      rule[key] = `${networkOf(given.ip, given.len)}${given.len < 32 ? `/${given.len}` : ''}`;
+      if (given.len) rule[key] = `${networkOf(given.ip, given.len)}${given.len < 32 ? `/${given.len}` : ''}`;
+      else rule.only4 = true; // 0.0.0.0/0 je každá adresa IPv4, tedy totéž co any
       if (given.len < 32 && given.ip !== networkOf(given.ip, given.len)) rule.changed = true;
     } else if (key === 'port') {
       if (!to) return { error: 'simulátor: port za adresou odesílatele je port, ze kterého volá. Ten skoro nikdy nechceš, napiš „to any port“' };
-      if ((rule.port = port(value)) === null) return { error: `ERROR: Bad port '${value}'` };
+      if ((rule.port = /^\d+[:,]/.test(value) ? value : port(value)) === null) return { error: `ERROR: Bad port '${value}'` };
     } else if (key === 'proto') {
       if (!['tcp', 'udp'].includes(value)) return { error: 'ERROR: Unsupported protocol \'' + value + '\'' };
       rule.proto = value;
     }
   }
-  return rule;
+  return /[:,]/.test(rule.port ?? '') ? many(rule.port, rule.proto) : rule;
 }
 
 function ufwStatus(ctx, how) {
@@ -531,10 +543,10 @@ function ufw(ctx, args) {
   }
   const [action, ...words] = verb === 'delete' ? rest : [verb, ...rest];
   if (!['allow', 'deny', 'reject'].includes(action) || !words.length) return fail(ctx, 'ERROR: Invalid syntax');
-  const { error, changed, ...rule } = parseRule(words);
+  const { error, changed, only4, ...rule } = parseRule(words);
   if (error) return fail(ctx, error);
   if (changed) ctx.err('WARN: Rule changed after normalization\n');
-  const both = [{ ...rule, action, v6: false }, ...(rule.from || rule.to ? [] : [{ ...rule, action, v6: true }])];
+  const both = [{ ...rule, action, v6: false }, ...(rule.from || rule.to || only4 ? [] : [{ ...rule, action, v6: true }])];
   const olds = both.map((one) => fire.rules.find((old) => same(old, one)));
   // Pravidlo pro IPv4 a pro IPv6 jsou dvě a každé hlásí svůj výsledek.
   both.forEach((one, at) => {

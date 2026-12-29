@@ -42,5 +42,5 @@ test('ip, ping, tracepath, curl, nc, ss, tcpdump a ufw vypíšou totéž co skut
     assert.equal(plain(got), plain(rest.join('\n')), `${head} (${S.shell.at(-1).host})`);
     compared += 1;
   }
-  assert.equal(compared, 241);
+  assert.equal(compared, 267);
 });

@@ -207,8 +207,8 @@ function advice(S, step, output) {
   if (/sudo|command not found|syntax error near|unexpected EOF|No such file|curl: \((1|3|6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
   // V kroku se `loose` se má soubor lišit od běžícího nastavení, s `loose: 'off'` má nginx dokonce stát.
   const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? (S.course.lesson === l1.id ? null : unserved(S)) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
-  const stray = step.file && Object.keys(lb(S).fs).find((path) => path.startsWith(`${CONF}/`) && path.endsWith('.conf') && path !== FILE);
-  return told && stray ? `${told} Ve složce je navíc soubor \`${stray}\` a nginx ho čte taky. Jestli vznikl překlepem ve jméně, patří jeho obsah do \`${FILE}\`.` : told;
+  const stray = step.file && Object.keys(lb(S).fs).find((path) => vfs.parent(path) === CONF && path.endsWith('.conf') && path !== FILE && lb(S).fs[path].t === 'f');
+  return told && stray ? `${told} Ve složce je navíc soubor \`${stray}\`${vfs.base(stray).startsWith('.') ? ', ale nginx ho nečte: vzor `*.conf` soubory s tečkou na začátku vynechává' : ' a nginx ho čte taky'}. Jestli vznikl překlepem ve jméně, patří jeho obsah do \`${FILE}\`.` : told;
 }
 /** Web, který stojí, i když ho žádný krok lekce zastavit nenechal. Úkol, ve kterém se weby zastavují nebo pouštějí, si to řekne sám. */
 function asleep(S, step) {

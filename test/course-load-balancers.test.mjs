@@ -418,6 +418,25 @@ test('pomalý požadavek je v logu, až když doběhne, a to za rychlými, kter�
   assert.deepEqual([output(S, errors), output(S, `sleep 60; ${errors}`)], ['0\n', '1\n']);
 });
 
+test('zastavený nginx rozdělaný požadavek nedokončí ani nezapíše, při reloadu a -s quit doběhne', async () => {
+  for (const [command, wanted] of [['sudo systemctl stop nginx', '0\n'], ['sudo systemctl restart nginx', '0\n'], ['sudo nginx -s stop', '0\n'], ['sudo reboot', '0\n'], ['sudo nginx -s quit', '1\n'], ['sudo systemctl reload nginx', '1\n']]) {
+    const S = await atStep('skutecna-adresa', 'pomaly');
+    type(S, ...course.view(S).step.command.split('\n'), 'ssh lb-01', command);
+    if (S.shell.at(-1).host !== 'lb-01') type(S, 'ssh lb-01');
+    type(S, 'sudo systemctl start nginx', 'sleep 60');
+    assert.equal(output(S, 'sudo grep -c zebricek /var/log/nginx/access.log'), wanted, command);
+  }
+});
+
+test('rada o souboru navíc ví, že soubor s tečkou na začátku nginx nečte', async () => {
+  for (const [name, wanted] of [['.krypta', /`\S+\/\.krypta\.conf`, ale nginx ho nečte/], ['krypta2', /`\S+\/krypta2\.conf` a nginx ho čte taky/]]) {
+    const S = await atStep('jedny-dvere', 'predej');
+    write(S, course.stepOf(S).file[1], FILE.replace('krypta', name));
+    assert.match(S.course.advice, wanted);
+    assert.equal(output(S, 'sudo nginx -T').includes(`/${name}.conf`), name !== '.krypta');
+  }
+});
+
 test('bez proxy_pass rada řekne, že odpovídá sám nginx, a nemluví o chybě 200', async () => {
   for (const [lesson, id] of [['kdyz-server-spadne', 'sam'], ['udrzba-bez-vypadku', 'vahy'], ['udrzba-bez-vypadku', 'sam'], ['skutecna-adresa', 'sam']]) {
     const S = id === 'sam' ? await onBalancer(lesson) : await atStep(lesson, id);

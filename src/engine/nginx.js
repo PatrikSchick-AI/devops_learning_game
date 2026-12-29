@@ -106,7 +106,7 @@ function adopt(host, conf) {
 }
 export function launch(S, host) {
   const conf = draft(host);
-  kill(host, 'nginx');
+  if (running(host, 'nginx')) halt(S, host);
   host.lb.failed = Boolean(conf.error);
   if (conf.error) return conf;
   host.lb.pid = spawn(host, 'nginx', 'root', 'nginx: master process /usr/sbin/nginx -g daemon on; master_process on;');
@@ -131,6 +131,12 @@ function flush(S) {
     host.lb.late = host.lb.late.filter(({ at }) => at > S.clock);
     for (const { path, line } of due) append(host, path, line);
   }
+}
+/** Zastaví nginx hned. Co zrovna vyřizoval, to nedoběhne, a tak to ani nezapíše. Při reloadu a `-s quit` se rozdělané požadavky dokončí. */
+function halt(S, host) {
+  flush(S);
+  host.lb.late = [];
+  kill(host, 'nginx');
 }
 /** Logy smí číst jen root, takže stačí dopsat je před každým `sudo`. */
 export const sudo = (ctx, args) => { flush(ctx.S); return commandOf({}, 'sudo').run(ctx, args); };
@@ -519,7 +525,8 @@ export function nginx(ctx, args) {
   if (!running(host, 'nginx')) return say('error', 'open() "/run/nginx.pid" failed (2: No such file or directory)');
   if (ctx.user !== 'root') return say('alert', `kill(${host.lb.pid}, 1) failed (1: Operation not permitted)`);
   if (signal === 'reload') adopt(host, conf);
-  if (['stop', 'quit'].includes(signal)) kill(host, 'nginx');
+  if (signal === 'stop') halt(S, host);
+  if (signal === 'quit') kill(host, 'nginx');
   return 0;
 }
 
@@ -560,7 +567,7 @@ function service(part, ctx, verb, name, deny) {
   if (verb === 'start' && on) return 0;
   if (verb === 'stop') {
     if (on) say(`Stopped ${name} - ${about}.`);
-    kill(host, 'nginx');
+    halt(S, host);
     host.lb.failed = false;
     return 0;
   }
@@ -587,6 +594,7 @@ export const services = (host) => [
 /** Po restartu stroje systemd obě služby zase pustí, nginx s tím, co je zrovna na disku. */
 export function reboot(ctx, args) {
   const { S, H: host } = ctx;
+  if (ctx.user === 'root' && host.lb) halt(S, host);
   try { return restartServer(ctx, args); } finally {
     if (ctx.user === 'root') {
       if (host.lb) launch(S, host);

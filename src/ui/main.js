@@ -159,7 +159,7 @@ function paint() {
     if (S.stage === 'intro') {
       if (terminal.root.parentNode !== lobby) lobby.append(terminal.root);
       if (!lobby.isConnected) main.replaceChildren(lobby);
-      swap(briefingBox, briefing(S, { start: () => act(() => game.startMission(S)), learn: () => show('kurz') }));
+      swap(briefingBox, briefing(S, { start: () => act(() => game.startMission(S)), learn: () => openCourse('ssh') }));
       terminal.paint(S);
     } else {
       if (terminal.root.parentNode !== desk) missionBox.before(terminal.root);
@@ -182,7 +182,7 @@ function paint() {
     }
   } else if (view === 'kurz') {
     if (!course.root.isConnected) main.replaceChildren(course.root);
-  } else if (view === 'strom') swap(main, treeView(S, { selected, openCourse: () => show('kurz'), select: (id) => { selected = id; paint(); if (narrow.matches) document.querySelector('.skill-detail').scrollIntoView({ block: 'nearest' }); } }));
+  } else if (view === 'strom') swap(main, treeView(S, { selected, openCourse, select: (id) => { selected = id; paint(); if (narrow.matches) document.querySelector('.skill-detail').scrollIntoView({ block: 'nearest' }); } }));
   else if (view === 'inventar') swap(main, inventoryView(S));
   else swap(main, reportsView(S));
 }
@@ -193,6 +193,12 @@ function show(id) {
   $('tabs').querySelector('.on')?.focus({ preventScroll: true });
   if (id === 'kurz') course.show();
   window.scrollTo({ top: 0 });
+}
+
+/** Ze stromu a z úvodu mise rovnou na téma. */
+function openCourse(topic) {
+  course.openTopic(topic);
+  show('kurz');
 }
 
 function showReport(report) {

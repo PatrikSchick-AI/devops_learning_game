@@ -2,7 +2,6 @@
 import * as course from '../src/engine/course.js';
 import * as game from '../src/engine/game.js';
 import { appOf, clockText, diskPercent, gameHosts, inventory, satisfaction, traffic } from '../src/engine/world.js';
-import { COURSES } from '../src/content/courses.js';
 import { MISSIONS, trouble } from '../src/content/missions.js';
 import { BRANCHES, SKILLS } from '../src/content/skills.js';
 import { serverState } from '../src/ui/map.js';
@@ -110,10 +109,11 @@ export function pohledKurzu(S) {
   const v = course.view(S);
   const { step } = v;
   return {
-    nazev: v.course, otevreno: v.opened, zacato: S.course.step > 0 && !v.finished, hotova: v.finished, s_postupem: v.helped, rada: v.advice,
-    lekce: v.lessons.map((l) => ({ id: l.id, cislo: l.number, nazev: l.title, popis: l.about, stav: STAV_LEKCE[l.state], s_postupem: l.helped })),
+    temata: v.topics.map((t) => ({ id: t.id, nazev: t.title, popis: t.about, hotovo: t.done, celkem: t.total, rozdelana: t.now && { cislo: t.now.number, nazev: t.now.title } })),
+    tema: v.topic, nazev: v.course, uvod: v.overview, otevreno: v.opened, zacato: S.course.step > 0 && !v.finished, hotova: v.finished, s_postupem: v.helped, rada: v.advice,
+    lekce: v.lessons.map((l) => ({ id: l.id, cislo: l.number, nazev: l.title, popis: l.about, stav: STAV_LEKCE[l.state], dalsi: l.ahead, s_postupem: l.helped })),
     zdroje: v.sources.map(odkaz),
-    ted: { id: v.lesson.id, cislo: v.lesson.number, nazev: v.lesson.title, pripraveno: v.lesson.setup, shrnuti: v.lesson.summary },
+    ted: { id: v.lesson.id, tema: v.topics.find(({ id }) => id === v.lesson.topic).title, cislo: v.lesson.number, nazev: v.lesson.title, pripraveno: v.lesson.setup, shrnuti: v.lesson.summary },
     dalsi: v.next && { id: v.next.id, cislo: v.next.number, nazev: v.next.title },
     kroky: v.steps.map((k) => ({ nazev: k.title, stav: STAV_KROKU[k.state], vysledek: k.result, odkaz: odkaz(k.link) })),
     prave: v.just.map((k) => ({ nazev: k.title, vysledek: k.result, odkaz: odkaz(k.link) })),
@@ -132,7 +132,7 @@ export const zalozky = {
   strom: (S) => ({
     vetve: BRANCHES.map(({ id, name, gain }) => ({ id, nazev: name, prinos: gain })),
     dovednosti: SKILLS.map((k) => ({
-      id: k.id, vetev: k.branch, nazev: k.name, stav: S.skills[k.id] ? 'ma' : k.unlock ? 'zamceno' : 'priste', kurz: COURSES.some(({ skill }) => skill === k.id), jak: k.how ?? null, co: k.what, pozor: k.pitfall ?? null,
+      id: k.id, vetev: k.branch, nazev: k.name, stav: S.skills[k.id] ? 'ma' : k.unlock ? 'zamceno' : 'priste', kurz: course.COURSES.find(({ skill }) => skill === k.id)?.id ?? null, jak: k.how ?? null, co: k.what, pozor: k.pitfall ?? null,
       prikazy: (k.commands ?? []).map(([prikaz, dela]) => ({ prikaz, dela })), zdroje: k.sources.map(({ title, url }) => ({ nazev: title, adresa: url })),
     })),
   }),

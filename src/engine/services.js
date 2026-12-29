@@ -2,6 +2,7 @@
 import * as vfs from './fs.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
 import { sshService } from './sshd.js';
+import { topicOf } from './topics.js';
 import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, noteSeen, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
@@ -359,6 +360,7 @@ export function systemctl(ctx, args) {
     ctx.out('UNIT                 ACTIVE    ENABLED\n');
     const rows = Object.entries(host.units).filter(([, u]) => !u.gone || u.active).map(([name, u]) => [name, u.active ? 'active' : u.failed ? 'failed' : 'inactive', u.enabled]);
     if (host.nginx) rows.push(['nginx.service', host.nginx.active ? 'active' : 'inactive', host.nginx.enabled]);
+    for (const { names, active } of ownServices(S, host)) rows.push([names[0], active ? 'active' : 'inactive', true]);
     rows.push(['ssh.service', host.sshd && !host.sshd.active ? 'failed' : 'active', true], ['logrotate.timer', 'active', true]);
     for (const [name, state, enabled] of rows) ctx.out(`${name.padEnd(20)} ${state.padEnd(9)} ${enabled ? 'enabled' : 'disabled'}\n`);
     if (!ctx.muted) for (const name of Object.keys(host.units)) sawUnit(ctx, name);
@@ -381,10 +383,15 @@ export function systemctl(ctx, args) {
   return code;
 }
 
+/** Služby, které si na server přineslo téma kurzu: [{ names, active, run }]. První jméno je to hlavní. */
+const ownServices = (S, host) => topicOf(S)?.services?.(host) ?? [];
+
 function unitService(ctx, verb, name, { flags, root, deny }) {
   const { S, H: host } = ctx;
   const source = unitFile(host, name);
   if (host.sshd && ['ssh.service', 'sshd.service'].includes(name)) return sshService(ctx, verb, name, deny);
+  const own = ownServices(S, host).find(({ names }) => names.includes(name));
+  if (own) return own.run(ctx, verb, own.names[0], deny);
   if (['ssh.service', 'logrotate.timer'].includes(name)) {
     if (verb === 'status') ctx.out(`● ${name}\n     Active: active\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'active\n' : 'enabled\n');

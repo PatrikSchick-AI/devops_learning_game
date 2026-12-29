@@ -6,7 +6,7 @@ signal prikaz(dotaz: Dictionary)
 signal vloz(text: String)
 signal spat
 ## Hráč se chce nejdřív naučit SSH krok za krokem.
-signal kurz
+signal kurz(tema: String)
 
 const Styl := preload("res://hud/styl.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
@@ -110,7 +110,7 @@ func _uvod() -> void:
 		_pridej(karta)
 	_pridej(_hlavni_tlacitko("Začít" if prvni else "Jdu na to", {"co": "start"}, "Nebo napiš do terminálu `start`."))
 	if prvni:
-		var b := Vzhled.tlacitko("Nejdřív se naučit SSH", kurz.emit)
+		var b := Vzhled.tlacitko("Nejdřív se naučit SSH", kurz.emit.bind("ssh"))
 		b.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		_pridej(b)
 	_pridej(Vzhled.napis("Za co jsou hvězdy", "Titulek"))

@@ -1,18 +1,19 @@
 // Jak vypadá uložený kurz. Soubor se může poškodit nebo ho někdo upraví a hra nad ním nesmí spadnout, takže se před načtením celý projde.
 import { BLOB } from './sshkeys.js';
+import { topicOf } from './topics.js';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const kind = (value) => (value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
 /** Sedí hodnota na tvar? Tvar je jméno typu, `[tvar]` seznam, `{ klíč: tvar }` objekt, nebo funkce. */
-const fits = (shape, value) => {
+export const fits = (shape, value) => {
   if (typeof shape === 'function') return Boolean(shape(value));
   if (typeof shape === 'string') return typeof value === shape;
   if (Array.isArray(shape)) return Array.isArray(value) && value.every((one) => fits(shape[0], one));
   return isObject(value) && Object.entries(shape).every(([key, inner]) => fits(inner, value[key]));
 };
-const each = (shape) => (value) => isObject(value) && Object.values(value).every((one) => fits(shape, one));
-const optional = (shape) => (value) => value === undefined || fits(shape, value);
-const nullable = (shape) => (value) => value === null || fits(shape, value);
+export const each = (shape) => (value) => isObject(value) && Object.values(value).every((one) => fits(shape, one));
+export const optional = (shape) => (value) => value === undefined || fits(shape, value);
+export const nullable = (shape) => (value) => value === null || fits(shape, value);
 const isBlob = (value) => typeof value === 'string' && BLOB.test(value);
 
 const NODE = (node) => fits({ t: 'string', o: 'string', m: 'number' }, node) && (node.t === 'd' || (node.t === 'f' && typeof node.c === 'string'));
@@ -34,18 +35,20 @@ const REFUSAL = { n: 'number', host: 'string', user: 'string', blobs: [isBlob], 
 const AGENT = { host: 'string', pid: 'number', keys: [{ blob: isBlob, comment: 'string', lock: optional('string'), life: optional(nullable('number')), until: optional(nullable('number')) }] };
 const COURSE = {
   windows: [nullable({ ...WINDOW, mode: nullable(HOLD) })], logins: [LOGIN], refusals: [REFUSAL], agents: each(AGENT), just: ['string'], apart: optional(['string']),
-  results: each({ helped: 'boolean' }), advice: nullable('string'),
+  results: each({ helped: 'boolean' }), advice: nullable('string'), topic: optional(nullable('string')),
 };
 const WORLD = { ...WINDOW, hosts: each(HOST), dns: { records: each(isObject), cache: isObject }, facts: isObject, course: COURSE };
 
 export const isResults = each({ helped: 'boolean' });
 
 /** Má `saved` všechno, co čerstvě začatá lekce `model`, a ve stejném tvaru? */
-const alike = (model, saved) => Object.keys(model).every((key) => model[key] === null || kind(model[key]) === kind(saved[key]));
+export const alike = (model, saved) => Object.keys(model).every((key) => model[key] === null || kind(model[key]) === kind(saved[key]));
 
 /** Dá se s uloženým světem hrát? `model` je čerstvý začátek stejné lekce. Stejně se projde i svět schovaný pod dotazem a pod závěrečným úkolem. */
 export function isWhole(S, model) {
   if (!fits(WORLD, S) || !alike(model, S) || !alike(model.course, S.course)) return false;
+  const { whole } = topicOf(model); // co má svět navíc jen v tomhle tématu, zkontroluje téma
+  if (whole && !whole(S, model)) return false;
   const { hosts, mode, course: { windows, window, backup } } = S;
   const frames = [S.shell, ...windows.filter(Boolean).map(({ shell }) => shell)];
   const known = (name) => Object.hasOwn(hosts, name);

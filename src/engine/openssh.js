@@ -4,6 +4,7 @@
 import * as vfs from './fs.js';
 import { derive, look, makeContext, runText } from './shell.js';
 import { noteSeen, stamp } from './world.js';
+import { addressOf } from './dns.js';
 import { fingerprint, knownHosts, newBlob, parsePrivate, parsePublic, privateText, publicLine, randomart, saveKey, secret, sshFolder } from './sshkeys.js';
 import { acceptsKey, acceptsPassword, homeOf, keysFile, limited, logLogin, methods, skipped, sshd, writeLog, wordOf } from './sshd.js';
 
@@ -399,12 +400,13 @@ export function connect(ctx, call) {
   const user = (at > 0 ? call.target.slice(0, at) : null) ?? call.user ?? conf.user ?? ctx.user;
   const address = conf.hostname ?? name;
   const port = String(call.port ?? conf.port ?? 22);
-  const host = machineAt(S, address);
-  const reason = host && call.refuse?.(host);
+  const ip = S.dns.foreign ? addressOf(ctx, address) : null; // jména zná jen svět lekcí o DNS
+  const host = machineAt(S, ip ?? address);
+  const reason = ip?.startsWith('127.') ? `simulátor: ${address} je stroj, na kterém právě jsi. Přihlásit se na sebe sama neumí, kurz to nepotřebuje` : host && call.refuse?.(host);
   if (reason) return refuse(ctx, reason, null);
   verbose('OpenSSH_10.2p1, OpenSSL 3.5.9');
-  if (!host && !/^\d+\.\d+\.\d+\.\d+$/.test(address)) return refuse(ctx, `ssh: Could not resolve hostname ${address}: Name or service not known`, null);
-  verbose(`Connecting to ${address} [${host?.ip ?? address}] port ${port}.`);
+  if (!host && !ip && !/^\d+\.\d+\.\d+\.\d+$/.test(address)) return refuse(ctx, `ssh: Could not resolve hostname ${address}: Name or service not known`, null);
+  verbose(`Connecting to ${address} [${host?.ip ?? ip ?? address}] port ${port}.`);
   if (!host?.up) return refuse(ctx, `ssh: connect to host ${address} port ${port}: Connection timed out`, null);
   if (port !== '22' || (host.sshd && !host.sshd.active)) return refuse(ctx, `ssh: connect to host ${address} port ${port}: Connection refused`, null);
   verbose('Connection established.');

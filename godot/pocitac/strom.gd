@@ -3,7 +3,7 @@ extends Control
 
 ## Otevřít zdroj v prohlížeči, nebo projít téma v kurzu krok za krokem.
 signal odkaz(adresa: String)
-signal kurz
+signal kurz(tema: String)
 
 const Styl := preload("res://hud/styl.gd")
 const Vzhled := preload("res://pocitac/vzhled.gd")
@@ -92,7 +92,7 @@ func _ukaz(d: Dictionary) -> void:
 	if d.stav == "zamceno": _detail.add_child(Vzhled.v_karte("Rada", Vzhled.bohaty(d.jak, Styl.TEXT, "Jak ji odemknout:")))
 	_detail.add_child(Vzhled.bohaty(d.co))
 	if d.kurz:
-		var b := Vzhled.tlacitko("Projít krok za krokem", kurz.emit, "Hlavni")
+		var b := Vzhled.tlacitko("Projít krok za krokem", kurz.emit.bind(d.kurz), "Hlavni")
 		b.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		_detail.add_child(b)
 	if d.pozor: _detail.add_child(Vzhled.v_karte("Hotovo", Vzhled.bohaty(d.pozor, Styl.TEXT, "Na co si dát pozor:")))

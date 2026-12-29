@@ -31,9 +31,9 @@ Všechny ostatní vypíše `help`.
 
 ## Kurz krok za krokem
 
-Záložka „Kurz“ učí jedno téma do hloubky: vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz s rozpisem částí, po splnění vysvětlí výpis a odkáže na přesné místo v dokumentaci. Na konci lekce je úkol bez příkazů, postup se dá ukázat.
+Záložka „Kurz“ nabídne témata a každé učí do hloubky: vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz s rozpisem částí, po splnění vysvětlí výpis a odkáže na přesné místo v dokumentaci. Na konci lekce je úkol bez příkazů, postup se dá ukázat.
 
-První téma je SSH, devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče jsou vymyšlené a na skutečný `~/.ssh` hra nesahá.
+SSH má devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. DNS jich má šest: jméno a adresa, kdo odpovídá, druhy záznamů, TTL a cache, stěhování bez výpadku a co dělat, když jméno nefunguje. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče i jména jsou vymyšlené, na skutečný `~/.ssh` hra nesahá a žádný dotaz do DNS neposílá.
 
 ## Co je hotové
 
@@ -63,7 +63,7 @@ Statická stránka bez sestavování: HTML, CSS a moduly JavaScriptu.
 | `scripts/server.mjs` | malý server, který hru vydá jen na tomhle počítači |
 | `test`, `e2e` | testy simulace a průchod hrou v prohlížeči |
 
-Lekce kurzu jsou v `src/content/course-ssh.js`: svět, kroky s podmínkou `check`, závěrečný úkol a postup k němu. Co příkaz vypsal, hlásí simulátor přes `noteSeen` a podmínka z toho uvidí jen řádky, které hráči opravdu došly na obrazovku. Hráč v `test/kurz-hrac.mjs` je projde jen podle textu na obrazovce, stejný v simulaci, na webu i ve 3D.
+Každé téma kurzu má vlastní soubor, třeba `src/content/course-dns.js`, a jeden řádek v `src/content/courses.js`. V souboru jsou lekce, zdroje, vlastní příkazy, služby a vysvětlení chyb, a taky kontrola uloženého světa, když si k němu téma něco přidá. Lekce je svět, kroky s podmínkou `check`, závěrečný úkol a postup k němu. Co příkaz vypsal, hlásí simulátor přes `noteSeen` a podmínka z toho uvidí jen řádky, které hráči opravdu došly na obrazovku. Hráč v `test/kurz-hrac.mjs` je projde jen podle textu na obrazovce, stejný v simulaci, na webu i ve 3D.
 
 Nový krok mise je objekt v `src/content/missions.js`: `check` pozná hotový stav, `hints` jsou čtyři nápovědy a `solution` vrací příkazy pátého stupně. Testy samy ověří, že řešení krok opravdu splní a že ho nesplní příkaz, který nic nezměnil.
 

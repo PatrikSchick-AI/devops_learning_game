@@ -37,6 +37,8 @@ Linux má sedm lekcí: kde jsem a co tu je, čtení a hledání, práce se soubo
 
 Git má sedm lekcí: první repozitář, co se změnilo, vracení, větve, konflikt, vzdálený repozitář a pull request. Server, kolega Kuba i pull requesty jsou vymyšlené, hra nic nikam neposílá a skutečné repozitáře na disku nevidí.
 
+Load balancery mají pět lekcí: jedny dveře pro všechny, skupina serverů, když server spadne, údržba bez výpadku a skutečná adresa hráče. Balancer je vlastní simulace nginx 1.24: střídá, váží a vyřazuje servery stejně jako skutečný a jeho výpisy jsou s ním porovnané v testu.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:

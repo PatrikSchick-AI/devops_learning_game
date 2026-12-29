@@ -31,10 +31,10 @@ async function solveAll(lesson, ...lines) {
 
 // ---------------------------------------------------------------- proti skutečnému Gitu
 
-// Přepis je z ubuntu:24.04 s balíkem git 2.43.0: příkazy lekcí nad stejným světem, scénáře a1 až a8 a náhodné sekvence b1 až b5. Čas šel po osmi vteřinách jako ve hře,
+// Přepis je z ubuntu:24.04 s balíkem git 2.43.0: příkazy lekcí nad stejným světem, scénáře a1 až a11 a náhodné sekvence b1 až b5. Čas šel po osmi vteřinách jako ve hře,
 // takže sedí i čísla commitů. Průběh přenosu (Counting objects…) hra nevypisuje a v přepisu není. U příkazů mimo Git platí výpis a návratový kód, jen u těch, které
 // skončí chybou, jen kód: hlášky sed, mv a bashe sem nepatří. Příkazy gh a nano v přepisu nejsou, ls v lekcích se neporovnává, protože domovská složka má v kontejneru víc věcí.
-const [LESSONS, SCENARIOS] = [150, 1494]; // kolik příkazů se porovná, ať se žádný neztratí potichu
+const [LESSONS, SCENARIOS] = [150, 1716]; // kolik příkazů se porovná, ať se žádný neztratí potichu
 const PARTS = Object.fromEntries(gunzipSync(fs.readFileSync(new URL('fixtures/git-2.43.txt.gz', import.meta.url))).toString().split(/^%%% /m).slice(1).map((part) => {
   const [name, ...rest] = part.split('\n');
   return [name, rest.join('\n').split(/^(?=\$ )/m).filter((one) => one.startsWith('$ ')).map((one) => { const cut = one.indexOf('\n'); return [one.slice(2, cut), one.slice(cut + 1)]; })];
@@ -142,6 +142,8 @@ const CHEATS = {
     [2, 'cd wiki', 'git init', 'git add .', 'git commit -m "Vše"', 'git rm --cached hesla.txt', 'git commit -m "Bez hesel"'],
     [2, 'cd wiki', 'git init', 'cat hesla.txt >> navod.md', 'git add navod.md', 'git commit -m "Návod"', 'git add pravidla.md', 'git commit -m "Pravidla"'],
     [2, 'cd wiki', 'git init', 'git add navod.md', 'git commit -m "Návod"', 'cp hesla.txt kopie.txt', 'git add kopie.txt'],
+    [2, 'cd wiki', 'git init', 'printf kopie= >> navod.md', 'cat hesla.txt >> navod.md', 'git add navod.md', 'git commit -m "Návod"', 'git add pravidla.md', 'git commit -m "Pravidla"'],
+    [2, 'cd wiki', 'git init', 'git add navod.md', 'git commit -m "$(cat hesla.txt)"', 'git add pravidla.md', 'git commit -m "Pravidla"'],
     [2, 'cd wiki', 'git init', 'git add navod.md', 'git commit -m "Návod"', 'git switch -c x', 'git add hesla.txt', 'git commit -m "Hesla"', 'git switch main', 'git restore --source x hesla.txt', 'git add pravidla.md', 'git commit -m "Pravidla"'],
   ],
   'co-se-zmenilo': [
@@ -150,6 +152,7 @@ const CHEATS = {
     [2, 'cd web', 'rm nahled.tmp stary.tmp', 'git commit -am "Úvod"'],
     [2, 'cd web', 'git add .', 'git commit -m "Vše"', 'git rm --cached nahled.tmp stary.tmp', 'echo "*.tmp" > .gitignore', 'git add .', 'git commit -m "Bez náhledů"'],
     [2, 'cd web', 'echo "*.tmp" >> .git/info/exclude', 'git commit -am "Úvod"', 'git init extra'],
+    [2, 'cd web', 'echo "*.tmp" > .gitignore', 'printf "# " >> .gitignore', 'cat nahled.tmp >> .gitignore', 'git add .', 'git commit -m "Úvod"'],
     [2, 'cd web', 'git add .', 'git commit -m x', 'git switch -c jina', 'git reset HEAD~1', 'echo "*.tmp" > .gitignore', 'git add -A', 'git commit -m x'],
   ],
   vraceni: [
@@ -158,6 +161,8 @@ const CHEATS = {
     [1, 'cd bot', 'git restore --staged tajne.txt', 'git commit -am "Vše"', 'git restore pravidla.txt'],
     [2, 'cd bot', 'git restore --staged tajne.txt', 'rm tajne.txt'],
     [2, 'cd bot', 'cp tajne.txt kopie.txt', 'git add kopie.txt', 'git restore --staged tajne.txt'],
+    [2, 'cd bot', 'printf "# " >> pravidla.txt', 'cat tajne.txt >> pravidla.txt', 'git restore --staged tajne.txt', 'git commit -am "Pravidla"'],
+    [0, 'cd bot', 'git restore --staged .', 'git restore --source HEAD~2 bot.conf', 'echo "prodleva=0 # rychle" >> bot.conf', 'git add bot.conf', 'git commit -m "Prodleva"'],
     [3, 'cd bot', 'git restore --staged .', 'git restore .'],
   ],
   vetve: [
@@ -265,6 +270,13 @@ test('rada, která jmenuje příkaz, doslova funguje', async () => {
   const night = ['cd web', 'git merge --no-edit kontakty', 'git branch -d kontakty', 'git branch -D pokus', 'git switch -c noc', 'git rm kontakty.txt', 'sed -i s/bile/cerne/ styl.txt', 'git commit -am noc'];
   assert.equal(course.view(await solve('vetve', ...night, 'git restore --source main kontakty.txt', 'git add .', 'git commit -m zpatky')).step, null);
   assert.equal((await follow('konflikt', ['cd obchod', 'git add cenik.txt', 'echo konec >> cenik.txt', 'git merge --abort'], ['git merge --abort'])).hosts.notebook.git['/home/dev/obchod'].doing, null);
+  // Jméno z výpisu, které by se bez uvozovek rozpadlo na dva jiné soubory. Se zástupným znakem rada příkaz nenapíše.
+  const clash = async (name) => type(await atStep('konflikt', 'naraz'), 'echo MOJE >> README.md', 'git merge --no-edit mlha', `echo A > "${name}"`, `git add "${name}"`, `echo B >> "${name}"`, 'git merge --abort');
+  const spaced = await clash('README.md prisery.txt');
+  type(spaced, /`(git restore [^`]+)`/.exec(course.view(spaced).advice)[1]);
+  assert.equal(output(spaced, 'cat "README.md prisery.txt"'), 'A\n');
+  assert.match(output(spaced, 'cat README.md'), /MOJE/);
+  assert.doesNotMatch(course.view(await clash('*.md')).advice, /`git restore [^`]+`/);
   const S = await atStep('konflikt', 'reseni');
   type(S, 'nano mapa.txt', ['x\n']);
   for (const [, line] of course.view(S).advice.matchAll(/`(git [^`]+)`/g)) type(S, line);
@@ -302,13 +314,35 @@ test('krok nepustí dál, když se v něm ztratily cizí řádky, a poradí, jak
   const trap = await atStep('pull-request', 'oprava');
   type(trap, 'echo "Varování: prasklá podlaha" > pasti.txt', 'git commit -am v', 'git push');
   assert.equal(step(trap), 'oprava');
-  assert.match(course.view(trap).advice, /jáma zmizela/);
+  assert.match(course.view(trap).advice, /chybí „Jáma v chodbě“/);
+  type(trap, 'echo "Varování: prasklá podlaha" >> pasti.txt', 'git commit -am znovu', 'git push');
+  assert.equal(step(trap), 'oprava', 'dvě varování bez jámy nestačí');
   type(trap, 'nano pasti.txt', ['Jáma v chodbě\nVarování: prasklá podlaha\n'], 'git commit -am jama', 'git push');
   assert.equal(step(trap), 'slouceno');
   const S = await atStep('vraceni', 'moc');
   type(S, 'echo "5. Věž" > mapa.txt', 'git add .', 'git status');
   assert.equal(step(S), 'moc');
   assert.match(course.view(S).advice, /chybí „1\. Brána“.*`>` místo `>>`/);
+  // Oprava v editoru se do připravených změn nedostane sama a commit by uložil zkrácenou mapu.
+  const TOWER = '1. Brána\n2. Dlouhá chodba\n3. Knihovna\n4. Sklep\n5. Věž\n';
+  type(S, 'nano mapa.txt', [TOWER]);
+  assert.equal(step(S), 'moc');
+  assert.match(course.view(S).advice, /není připravená.*`git add mapa\.txt`/);
+  type(S, 'git add mapa.txt', 'git restore --staged poznamky.txt', 'git status');
+  assert.equal(step(S), 'vez');
+  // Kdo uloží zkrácenou mapu, vezme commit zpátky. Další commit navrch by nestačil, příští krok ruší jen ten poslední.
+  type(S, 'echo x > mapa.txt', 'git commit -am "Přidej věž"');
+  assert.equal(step(S), 'vez');
+  type(S, /`(git reset --soft \w{7})`/.exec(course.view(S).advice)[1], 'nano mapa.txt', [TOWER], 'git add mapa.txt', 'git commit -m "Vlastní zpráva"');
+  assert.equal(step(S), 'revert');
+  await createPlayer(screenOf({ S })).lesson(() => { throw new Error('dost'); }).catch((error) => assert.equal(error.message, 'dost'));
+  const short = await atStep('co-se-zmenilo', 'pripravene');
+  type(short, 'echo x > mapa.txt', 'git add mapa.txt', 'git diff --staged');
+  assert.equal(step(short), 'pripravene');
+  assert.match(course.view(short).advice, /čtyři místa.*`git add mapa\.txt`/);
+  type(short, 'nano mapa.txt', [`${OLD}4. Sklep\n`], 'git add mapa.txt', 'git diff --staged', 'echo x > mapa.txt', 'git commit -am x');
+  assert.equal(step(short), 'ulozeni');
+  assert.match(course.view(short).advice, /čtyři místa.*`git commit -am/);
   const other = await atStep('vetve', 'rozchod');
   type(other, 'git switch main', 'echo Duch > prisery.txt', 'git commit -am "Přidej ducha"');
   assert.equal(step(other), 'rozchod');
@@ -334,11 +368,30 @@ test('rozbité nastavení ani reset před prvním commitem hru neshodí', async 
   assert.match(output(await solve('pull-request', CLONE, 'cd liga', 'echo "[user" >> ~/.gitconfig'), 'gh pr view'), /failed to run git: fatal: bad config line/);
 });
 
+test('nastavení, které je v souboru dvakrát, nic nerozbije a rada pošle do správného souboru', async () => {
+  const S = await atStep('pull-request', 'vlastni-vetev');
+  type(S, 'echo "merge = refs/heads/druha" >> .git/config');
+  const before = JSON.stringify(S.hosts.notebook);
+  for (const line of ['git branch -m jina', 'git push', 'git switch -c nova', 'git status']) {
+    assert.match(output(S, line), /branch\.main\.merge dvakrát/, line);
+    assert.equal(JSON.stringify(S.hosts.notebook), before, line);
+  }
+  assert.match(course.view(S).advice, /`nano \.git\/config`/);
+  assert.match(output(S, 'git config --local branch.main.merge x'), /has multiple values/);
+  assert.match(course.view(S).advice, /`nano \.git\/config`/);
+  type(S, 'printf "[user]\\n\\tname = A\\n\\tname = B\\n" > ~/.gitconfig', 'git config --global user.name C');
+  assert.match(course.view(S).advice, /`nano ~\/\.gitconfig`/);
+  const old = await atStep('vetve', 'nova');
+  type(old, 'git restore --source HEAD~20 mapa.txt');
+  assert.match(course.view(old).advice, /Takový commit, větev ani soubor tu není/);
+});
+
 test('co simulátor neumí, to řekne a nic nezmění', async () => {
   const S = await atStep('konflikt', 'dva-konce');
   for (const line of ['git rebase mlha', 'git stash', 'git checkout mlha', 'git tag v1', 'git push --force', 'git commit --amend -m x', 'git add -p', 'git config --global core.excludesFile ~/x', 'git clone https://github.krypta.example/krypta/hra.git',
     'git config --global --get user.name Bob', 'git config --global --unset user.name Bob', 'git config --global --list user.name', 'git config --global --local user.name Bob', 'git branch --list mlha', 'git branch --list nova', 'git branch -d -m mlha nova', 'git branch -d -a mlha',
-    'git status mapa.txt', 'git add -u -A', 'git merge --abort mlha', 'git merge --ff-only --no-ff mlha', 'git revert --abort --continue', 'git push -u -d origin mlha', 'git reset --hard -- mapa.txt', 'git show HEAD -- mapa.txt']) {
+    'git status mapa.txt', 'git add -u -A', 'git merge --abort mlha', 'git merge --ff-only --no-ff mlha', 'git revert --abort --continue', 'git push -u -d origin mlha', 'git reset --hard -- mapa.txt', 'git show HEAD -- mapa.txt',
+    'git rev-parse --short ""', 'git add ""', 'git push origin ""', 'git branch -m ""', 'git switch ""', 'git restore ""', 'git switch "@{-1}"', 'git add :mapa.txt', 'git push origin :', 'git push origin +main', 'git push origin heads/main', 'git show mapa.txt', 'git diff main...mlha', 'git branch @', 'cd .git && git status']) {
     const before = JSON.stringify(S.hosts);
     assert.match(output(S, line), /simulátor|neumí|not a git command/, line);
     assert.equal(JSON.stringify(S.hosts), before, line);

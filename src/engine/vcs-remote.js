@@ -4,7 +4,7 @@ import { connect } from './openssh.js';
 import * as vfs from './fs.js';
 import { findRepo, parseArgs } from './git.js';
 import { bases, carryObjects, changed, compare, contains, filesAt, namesOf, reach, short, textOf, tip } from './vcs.js';
-import { GitError, LOCAL, cannot, checkout, create, fail, follow, merge, pending, plural, setting, upstreamOf, writeConfig } from './vcs-work.js';
+import { GitError, LOCAL, badBranch, cannot, checkout, create, fail, follow, merge, pending, plural, resolve, setting, upstreamOf, writeConfig } from './vcs-work.js';
 import { noteSeen } from './world.js';
 
 const LOST = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
@@ -19,9 +19,34 @@ function reachUrl(ctx, url) {
   if (!server) fail(link.host.role === 'git' ? `ERROR: Repository not found.\n${LOST}` : `fatal: '${path}' does not appear to be a git repository\n${LOST}`);
   return { server, label: url.replace(/^[^@/:]+@/, '') };
 }
+/** Z čeho a kam se posílá: `větev`, `větev:větev`, nebo jen `:větev`, což na serveru maže. Plné jméno refs/heads/… je totéž co krátké. */
+function refspec(repo, text, drop) {
+  if (drop && text.includes(':')) fail('fatal: --delete only accepts plain target ref names\n');
+  if (text.startsWith('+') && !drop) cannot('přepsat historii na serveru');
+  if (/^\^|\*/.test(text)) cannot('vybrat větve vzorem');
+  if (text === ':') cannot('poslat všechny stejně pojmenované větve najednou');
+  const cut = text.lastIndexOf(':');
+  const plain = (name) => name.replace(/^refs\/heads\//, '');
+  const named = (name) => (['HEAD', '@'].includes(name) ? repo.head : plain(name));
+  const [from, to] = drop ? ['', plain(text)] : cut < 0 ? [named(text), named(text)] : [text.slice(0, cut) && named(text.slice(0, cut)), plain(text.slice(cut + 1))];
+  if (/^(refs|heads)\//.test(to) || /^(refs|heads)\//.test(from)) cannot('poslat na server něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
+  if (to !== 'HEAD' && badBranch(to)) fail(`fatal: invalid refspec '${text}'\n`);
+  const src = cut < 0 ? text : text.slice(0, cut);
+  return { from, to, src, shown: ['HEAD', '@'].includes(src) ? 'HEAD' : from };
+}
+/** Větev, kterou má fetch nebo pull stáhnout. */
+function wanted(text, code) {
+  if (text === undefined) return null;
+  if (/^[+^]|[:*]/.test(text)) cannot('stáhnout větev pod jiným jménem nebo podle vzoru');
+  if (/^(HEAD|@|[\da-f]{40})$/.test(text)) cannot('stáhnout něco jiného než větev podle jejího jména');
+  const name = text.replace(/^refs\/heads\//, '');
+  if (/^(refs|heads)\//.test(name)) cannot('stáhnout něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
+  return badBranch(name) ? fail(`fatal: invalid refspec '${text}'\n`, code) : name;
+}
 /** Server, který si repozitář pamatuje pod jménem `name`. */
 function remoteOf({ ctx, path }, name = 'origin') {
   const url = setting(ctx, path, `remote.${name}.url`);
+  if (!url && /[./:~]/.test(name)) cannot('stahovat a posílat jinam než na server pojmenovaný origin, a tak rovnou adresu nebo složku');
   if (!url) fail(`fatal: '${name}' does not appear to be a git repository\n${LOST}`);
   if (name !== 'origin') cannot('jiný vzdálený repozitář než origin');
   return { ...reachUrl(ctx, url), url };
@@ -74,6 +99,7 @@ export const REMOTE_VERBS = {
   clone({ ctx }, { words }) {
     const [url, folder, ...more] = words;
     if (!url || more.length) fail(url ? 'fatal: Too many arguments.\n' : 'fatal: You must specify a repository to clone.\n', 129);
+    if (!/^[^/]+:/.test(url)) return ctx.H.git[ctx.path(url)] ? cannot('klonovat ze složky na stejném počítači') : fail(`fatal: repository '${url}' does not exist\n`);
     const name = folder ?? url.replace(/\/+$/, '').split(/[/:]/).at(-1).replace(/\.git$/, '');
     const path = ctx.path(name);
     if (ctx.fs[path] && (ctx.fs[path].t !== 'd' || vfs.children(ctx.fs, path).length)) fail(`fatal: destination path '${name}' already exists and is not an empty directory.\n`);
@@ -93,19 +119,21 @@ export const REMOTE_VERBS = {
   fetch(at, { flags, words }) {
     if (words.length > 2) cannot('stáhnout víc větví najednou');
     if (!words.length && !setting(at.ctx, at.path, 'remote.origin.url')) return 0;
-    fetch(at, remoteOf(at, words[0]), { only: words[1] ?? null, prune: flags.has('-p') || flags.has('--prune') });
+    fetch(at, remoteOf(at, words[0]), { only: wanted(words[1]), prune: flags.has('-p') || flags.has('--prune') });
     return 0;
   },
 
   pull(at, { flags, words }) {
     const { ctx, repo, path } = at;
-    const [remote, asked, ...more] = words;
+    const [remote, , ...more] = words;
     if (more.length) cannot('sloučit víc větví najednou');
     const upstream = upstreamOf(ctx, path, repo.head);
-    const link = remoteOf(at, remote);
     if (namesOf(repo.unmerged).length) fail('error: Pulling is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use \'git add/rm <file>\'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n');
     if (repo.doing?.kind === 'merge') fail('error: You have not concluded your merge (MERGE_HEAD exists).\nhint: Please, commit your changes before merging.\nfatal: Exiting because of unfinished merge.\n');
-    fetch(at, link, { only: asked ?? null, code: 1 });
+    let link;
+    try { link = remoteOf(at, remote); } catch (error) { throw Object.assign(error, { code: 1 }); } // stahuje za něj git fetch, pull pak končí jedničkou
+    const asked = wanted(words[1], 1);
+    fetch(at, link, { only: asked, code: 1 });
     if (!asked && !upstream) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to merge with.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=origin/<branch> ${repo.head}\n\n`, 1);
     const name = asked ?? upstream.slice(7);
     const id = (tip(link.server, `heads/${name}`) && tip(repo, `remotes/origin/${name}`)) ?? fail(`Your configuration specifies to merge with the ref 'refs/heads/${name}'\nfrom the remote, but no such ref was fetched.\n`, 1);
@@ -131,10 +159,11 @@ export const REMOTE_VERBS = {
     if (!specs.length && (!upstream || drop)) fail(drop ? 'fatal: --delete doesn\'t make sense without any refs\n' : `fatal: The current branch ${repo.head} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin ${repo.head}\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n\n`);
     if (!specs.length && upstream !== `origin/${repo.head}`) cannot('poslat větev na server pod jiným jménem');
     if (specs.length > 1) cannot('poslat víc větví najednou');
+    const { from, to, src, shown } = refspec(repo, specs[0] ?? repo.head, drop);
+    if (from && !tip(repo, `heads/${from}`) && resolve(repo, from)) cannot('poslat na server něco jiného než větev');
+    const id = tip(repo, `heads/${from}`);
+    if (from && !id) fail(`error: src refspec ${src} does not match any\nerror: failed to push some refs to '${setting(ctx, path, `remote.${remote ?? 'origin'}.url`)?.replace(/^[^@/:]+@/, '') ?? remote}'\n`, 1);
     const { server, label } = remoteOf(at, remote);
-    const [from, to = from] = (specs[0] ?? repo.head).split(':').map((name) => (name === 'HEAD' ? repo.head : name));
-    const shown = specs[0]?.startsWith('HEAD') ? 'HEAD' : from;
-    if (from.startsWith('+')) cannot('přepsat historii na serveru');
     const refuse = (row, why) => fail(`${row}error: failed to push some refs to '${label}'\n${why}`, 1);
     const ref = `heads/${to}`;
     const old = tip(server, ref);
@@ -145,11 +174,10 @@ export const REMOTE_VERBS = {
       delete repo.refs[`remotes/origin/${to}`];
       return void ctx.err(`To ${label}\n - [deleted]         ${to}\n`);
     }
-    const id = tip(repo, `heads/${from}`) ?? refuse(`error: src refspec ${from} does not match any\n`, '');
     if (old && !reach(repo, [id]).has(old)) {
       const known = Object.hasOwn(repo.objects, old);
       refuse(`To ${label}\n ! [rejected]        ${shown} -> ${to} (${known ? 'non-fast-forward' : 'fetch first'})\n`, known
-        ? `hint: Updates were rejected because ${from === repo.head ? 'the tip of your current branch is behind\nhint: its remote counterpart. If you want to integrate the remote changes,\nhint: use \'git pull\' before pushing again.' : 'a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use \'git pull\'\nhint: before pushing again.'}\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n`
+        ? `hint: Updates were rejected because ${to === repo.head ? 'the tip of your current branch is behind\nhint: its remote counterpart. If you want to integrate the remote changes,\nhint: use \'git pull\' before pushing again.' : 'a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use \'git pull\'\nhint: before pushing again.'}\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n`
         : 'hint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: \'git pull\' before pushing again.\nhint: See the \'Note about fast-forwards\' in \'git push --help\' for details.\n');
     }
     carryObjects(repo, server, id);

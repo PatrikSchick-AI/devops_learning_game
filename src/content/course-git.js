@@ -130,10 +130,10 @@ const read = (S, path, ...pieces) => pieces.every((piece) => (S.facts[`read:note
 const line = (repo, branch = repo.head) => [...reach(repo, [tip(repo, `heads/${branch}`)].filter(Boolean))].map((id) => ({ id, ...commitAt(repo, id) }));
 /** Commity, které vypíše git log --all, tedy ze všech větví. Co do historie nepatří, nesmí být v žádném. */
 const everywhere = (repo) => [...reach(repo, Object.values(repo.refs))].map((id) => ({ id, ...commitAt(repo, id) }));
-/** Je mezi soubory commitu nebo připravených změn ten, který tam nepatří, nebo jeho řádek v jiném souboru? */
-const holds = (repo, files, name, text) => Boolean(get(files, name)) || Object.values(files).some((entry) => has(textOf(repo, entry) ?? '', text));
-/** Je v historii? Commit, který hráč z větve vyhodil, na server nikdo nepošle, takže se nepočítá. */
-const leaked = (repo, name, text) => everywhere(repo).some(({ files }) => holds(repo, files, name, text));
+/** Je mezi soubory commitu nebo připravených změn ten, který tam nepatří, nebo to, co v něm je, kdekoliv v jiném souboru? */
+const holds = (repo, files, name, text) => Boolean(get(files, name)) || Object.values(files).some((entry) => (textOf(repo, entry) ?? '').includes(text));
+/** Je v historii, třeba i ve zprávě? Commit, který hráč z větve vyhodil, na server nikdo nepošle, takže se nepočítá. */
+const leaked = (repo, name, text) => everywhere(repo).some(({ files, msg }) => msg.includes(text) || holds(repo, files, name, text));
 /** Commit z připravené historie úkolu podle zprávy a autora. Najde se, i když na něj už žádná větev neukazuje. */
 const named = (repo, msg, who = KUBA) => Object.keys(repo.objects).find((id) => commitAt(repo, id)?.msg === msg && commitAt(repo, id).who === who) ?? null;
 /** Je řádek souboru v některém commitu, třeba i ve vyhozeném nebo v jiné větvi? */
@@ -148,7 +148,10 @@ const EDITED = /\b(nano|sed|git add|git commit)\b/; // po čem má smysl mluvit 
 
 const AGAIN = 'tlačítko „Začít úkol znovu“';
 const NEW = 'Nová větev se zakládá přes `git switch -c`.';
+/** Příkaz do rady i se jménem, které přišlo z výpisu. Mezeru hlídají uvozovky. Se zástupným znakem by příkaz sáhl i na jiné soubory, takže se tam napíše jen `other`. */
+const ready = (command, name, other) => (/^[\p{L}\d_./][\p{L}\d_./-]*$/u.test(name) ? `\`${command} ${name}\`` : /^[:-]|['*?[\]\\]/.test(name) ? other : `\`${command} '${name}'\``);
 const ERRORS = [
+  [/v \.git\/config nastavení (\S+) dvakrát/, (match) => `Nastavení \`${match[1]}\` je v \`.git/config\` dvakrát a hra nepozná, které platí. Přejdi do složky projektu, otevři ho přes \`nano .git/config\` a nech ho tam jednou.`],
   [/simulátor: s(kutečný (?:Git|gh) by.*)/, (match) => `S${match[1]}`],
   [/simulátor: (.+?)[,.] nic se nezměnilo/i, (match) => `Tohle simulátor neumí a nic se nezměnilo: ${match[1]}. Drž se příkazu v kroku nebo zkus jinou cestu.`],
   [/bad config line (\d+) in file (\S+)/, (match) => `Řádku ${match[1]} v souboru \`${match[2].replace(HOME, '~')}\` Git nerozumí a dokud ho neopravíš, neudělá nic. Otevři ho v \`nano\`. Jméno sekce patří do hranatých závorek, třeba \`[user]\`, a pod ním je \`name = Alex Novák\`.`],
@@ -157,23 +160,22 @@ const ERRORS = [
   [/not a git repository/, 'Složka, ve které stojíš, není repozitář. Přejdi do složky projektu přes `cd`.'],
   [/pathspec '(.+?)' did not match any file/, (match) => `Soubor \`${match[1]}\` Git nezná. Buď je v něm překlep, nebo stojíš v jiné složce, nebo ho Git ještě nesleduje.`],
   [/The following paths are ignored/, 'Tenhle soubor je v `.gitignore`, proto ho Git odmítl přidat.'],
-  [/Entry '(.+?)' not uptodate/, (match) => `Soubor \`${match[1]}\` jsi po \`git add\` ještě upravil a zrušením bys o tu úpravu přišel, proto Git neudělal nic. Jestli ji nechceš, zahoď ji přes \`git restore ${match[1]}\` a zruš to znovu.`],
+  [/Entry '(.+?)' not uptodate/, (match) => `Soubor \`${match[1]}\` jsi po \`git add\` ještě upravil a zrušením bys o tu úpravu přišel, proto Git neudělal nic. Jestli ji nechceš, ve složce projektu ji zahoď přes ${ready('git restore', match[1], '`nano`, protože jméno má zvláštní znak a `git restore` by mohl vrátit i jiné soubory,')} a zruš to znovu.`],
   [/Untracked working tree file '(.+?)' would be overwritten/, (match) => `V cestě leží \`${match[1]}\`, který Git nesleduje, a zrušením by ho přepsal. Proto se nestalo nic. Jestli ho chceš, přejmenuj ho, a potom to zruš znovu.`],
-  [/could not resolve HEAD/, 'V repozitáři ještě není žádný commit, takže není podle čeho vracet. Z připravených změn vyndá soubor `git rm --cached` a jeho jméno.'],
-  [/(\S+) has multiple values/, (match) => `Nastavení \`${match[1]}\` je v souboru víckrát. Otevři \`~/.gitconfig\` v \`nano\` a nech ho tam jednou.`],
+  [/could not resolve HEAD$/m, 'V repozitáři ještě není žádný commit, takže není podle čeho vracet. Z připravených změn vyndá soubor `git rm --cached` a jeho jméno.'],
   [/untracked working tree files would be overwritten/, 'V cestě leží soubor, který Git nezná, a přepsal by ho. Proto se nestalo nic. Jestli ho chceš, ulož ho nejdřív commitem nebo pod jiným jménem.'],
   [/local changes would be overwritten by revert/, 'Revert chce, aby nic nebylo připravené do commitu, jinak by se to s ním smíchalo. Co připravené je, řekne `git status`. Vyndáš to přes `git restore --staged`, soubor ve složce zůstane.'],
   [/would be overwritten by/, 'Přišel bys o rozdělanou práci, proto Git nic neudělal. Nejdřív ji ulož commitem. Přes `git restore` bys ji zahodil napořád.'],
   [/is not fully merged/, 'Větev má commity, které ta, na které stojíš, nemá. Jestli už sloučená je, přejdi tam, kam jsi ji sloučil. Jestli je opravdu nechceš, smaže ji `git branch -D`.'],
   [/[Cc]annot delete branch '(.+?)'/, (match) => (match[1] === 'main' ? 'Na větvi `main` stojíš a je to hlavní verze, tu nemaž.' : `Na větvi \`${match[1]}\` stojíš. Nejdřív přejdi jinam, třeba \`git switch main\`.`)],
-  [/a branch named '(.+?)' already exists/, (match) => `Větev \`${match[1]}\` už existuje. Přejdeš na ni bez \`-c\`: \`git switch ${match[1]}\`.`],
+  [/a branch named '(.+?)' already exists/, (match) => `Větev \`${match[1]}\` už existuje. Přejdeš na ni bez \`-c\`: ${ready('git switch', match[1], '`git switch` a její jméno')}.`],
   [/invalid reference: (\S+)/, (match) => `Větev \`${match[1]}\` neexistuje. Seznam vypíše \`git branch\`. ${NEW}`],
   [/not something we can merge/, 'Takovou větev Git nezná. Seznam vypíše `git branch`, i s těmi ze serveru `git branch -a`.'],
-  [/unknown revision|bad revision|ambiguous argument/, 'Takový commit, větev ani soubor tu není. Čísla commitů vypíše `git log --oneline`.'],
+  [/unknown revision|bad revision|ambiguous argument|could not resolve (?!host)|not a valid object name/, 'Takový commit, větev ani soubor tu není. Čísla commitů vypíše `git log --oneline`.'],
   [/has no upstream branch/, 'Git neví, kam tahle větev na serveru patří. Řekneš mu to jednou: `git push -u origin` a jméno větve.'],
-  [/\[rejected\]/, 'Na serveru je něco, co nemáš. Stáhni to a spoj se svým: `git pull --no-rebase --no-edit`. Potom pusť `git push` znovu.'],
+  [/^ ! \[rejected\]/m, 'Na serveru je něco, co nemáš. Stáhni to a spoj se svým: `git pull --no-rebase --no-edit`. Potom pusť `git push` znovu.'],
   [/need to specify how to reconcile/, 'Ty i server máte commity, které ten druhý nemá, a Git chce vědět, jak je spojit. Kurz slučuje: `git pull --no-rebase --no-edit`.'],
-  [/CONFLICT/, 'Obě strany změnily totéž místo a Git je sám spojit neumí. Otevři soubor, nech v něm, co platí, smaž značky, přidej ho přes `git add` a dokonči to `git commit --no-edit`.'],
+  [/^CONFLICT \(/m, 'Obě strany změnily totéž místo a Git je sám spojit neumí. Otevři soubor, nech v něm, co platí, smaž značky, přidej ho přes `git add` a dokonči to `git commit --no-edit`.'],
   [/unmerged files|unresolved conflict|not concluded your merge|MERGE_HEAD exists|because you have unmerged/, 'Máš rozdělané sloučení. Co v něm zbývá, řekne `git status`. Dokončí ho `git commit --no-edit`, zruší `git merge --abort`.'],
   [/destination path '(.+?)' already exists/, (match) => `Složka \`${match[1]}\` už tu je. Jestli to je tenhle projekt, stačí do ní přejít přes \`cd\`.`],
   [/Repository not found/, 'Takový repozitář na serveru není, nebo k němu nemáš přístup. Zkontroluj adresu, nejspíš je v ní překlep.'],
@@ -183,9 +185,14 @@ const ERRORS = [
 /** Co chybí commitu, který se nepovedl. Stejné věty píše i git status, tam ale nic špatně není. */
 function idle(S, output) {
   if (!/\bcommit\b/.test(S.history.at(-1) ?? '')) return null;
-  if (/nothing added to commit but untracked/.test(output)) return 'Nový soubor Git sám nepřidá. Nejdřív ho připrav: `git add` a jméno souboru.';
+  if (/nothing added to commit but untracked/.test(output)) return 'Sledované soubory se nezměnily a nový Git sám nepřidá. Jestli do historie patří, připrav ho: `git add` a jméno souboru.';
   if (/no changes added to commit/.test(output)) return 'Změnu máš, ale nepřipravenou. Nejdřív `git add` a jméno souboru.';
   return /nothing to commit/.test(output) ? 'Není co uložit, složka je stejná jako poslední commit.' : null;
+}
+/** Hodnotu, která je v nastavení víckrát, git config nepřepíše. Který soubor to je, Git nenapsal, rozhoduje volba v příkazu. */
+function doubled(S, output) {
+  const [, key] = /(\S+) has multiple values/.exec(output) ?? [];
+  return key ? `Nastavení \`${key}\` je v souboru víckrát. ${/--global\b/.test(S.history.at(-1) ?? '') ? 'Otevři ho přes `nano ~/.gitconfig`' : 'Přejdi do složky projektu, otevři ho přes `nano .git/config`'} a nech ho tam jednou.` : null;
 }
 /** Repozitář, se kterým krok počítá, zmizel. Vrátí ho jen tlačítko. */
 const lost = (S, { repo, goals }) => (repo && !at(S, repo) ? `Repozitář \`${repo.replace(HOME, '~')}\` není, kde má být, a krok s ním počítá. Vrátí ho tlačítko ${goals ? '„Začít úkol znovu“' : '„Od začátku“'}.` : null);
@@ -211,8 +218,8 @@ function astray(S, { repo, branch, busy }) {
   if (now.doing && !busy) return 'V repozitáři je něco rozdělané, sloučení nebo revert. Jak to dokončit nebo zrušit, řekne `git status`.';
   return branch && now.head !== branch ? `Stojíš na větvi \`${now.head}\`, tenhle krok patří na \`${branch}\`: \`git switch ${branch}\`.` : null;
 }
-/** Rada po příkazu, který krok nesplnil. V editoru a uprostřed otázky mlčí. Napřed jde `dead`, tedy stav, ze kterého vede jen tlačítko, potom chyba, kterou Git vypsal, a nakonec `tip` kroku. */
-const advice = (S, step, output) => (S.mode ? null : lost(S, step) ?? step.dead?.(S) ?? misplaced(S, step) ?? locked(S, step, output) ?? idle(S, output) ?? explain(output, ERRORS) ?? step.tip?.(S) ?? astray(S, step));
+/** Rada po příkazu, který krok nesplnil. V editoru a uprostřed otázky mlčí. Napřed jde `dead`, tedy stav, ze kterého vede jen tlačítko, potom chyba, kterou Git vypsal, `tip` kroku a nakonec obecné věty, které o kroku nic nevědí. */
+const advice = (S, step, output) => (S.mode ? null : lost(S, step) ?? step.dead?.(S) ?? misplaced(S, step) ?? locked(S, step, output) ?? doubled(S, output) ?? explain(output, ERRORS) ?? step.tip?.(S) ?? idle(S, output) ?? astray(S, step));
 /** Kroky, které počítají s repozitářem hry a s danou větví. */
 const inGame = (branch, ...steps) => steps.map((step) => ({ repo: HRA, branch, ...step }));
 
@@ -329,12 +336,15 @@ const MAP_2 = rows('1. Brána', '2. Dlouhá chodba', '3. Knihovna', '4. Sklep');
 const BEASTS = rows('Krysa', 'Kostlivec');
 /** Změnila se mapa tak, že z ní nic nezmizelo? Jak se bude chodba a sklep jmenovat, je na hráči. */
 const grown = (text) => text !== MAP && keeps(text, '1. Brána', '3. Knihovna') && linesOf(text).length > 3;
+const GROWN = `V mapě mají být čtyři místa: ${linesOf(MAP_2).map((one) => `„${one}“`).join(', ')}. Oprav ji v \`nano mapa.txt\``;
+/** Co je v souboru připravené do commitu. Úprava po git add v tom není. */
+const readied = (repo, name) => (repo && textOf(repo, get(repo.index, name))) ?? '';
 const GAME = [['Založ mapu hry', { 'mapa.txt': MAP }], ['Přidej popis hry', { 'README.md': README }]];
 const WEB = `${HOME}/web`;
 const FOUND = `${HOME}/nalez.txt`;
 const PAGE = rows('<h1>Krypta</h1>', '<p>Textová hra pro jednoho hráče.</p>');
 const DRAFT = `${PAGE}<p>Nově i ve dvou.</p>\n`;
-const SHOTS = { 'nahled.tmp': 'náhled stránky', 'stary.tmp': 'starší náhled' };
+const SHOTS = { 'nahled.tmp': 'Náhled 214, vykresleno za 0,8 s', 'stary.tmp': 'Náhled 198, vykresleno za 1,1 s' };
 const WEB_HISTORY = [
   ['Založ web hry', { 'index.html': PAGE.replace('Textová hra', 'Hra'), 'server.conf': rows('port=7777', 'hracu=20') }, KUBA],
   ['Přidej novinky', { 'novinky.txt': rows('Vyšla verze 1.0.') }],
@@ -357,7 +367,7 @@ const l2 = {
       check: (S) => Boolean(at(S)) && grown(disk(S, `${HRA}/mapa.txt`)) && saw(S, 'status', 'modified:   mapa.txt'), shows: ['Changes not staged for commit:', 'modified:   mapa.txt', 'ladeni.log'], done: 'Git hlásí, že mapa.txt je jiná',
       result: '`modified` je sledovaný soubor, který se liší od posledního commitu, a `not staged` znamená, že změna ještě není připravená. `ladeni.log` si píše sama hra, k tomu se dostaneš.',
       link: ['Pro Git: kontrola stavu souborů', book(RECORD, '_checking_status')],
-      tip: (S) => (disk(S, `${HRA}/mapa.txt`) !== MAP && !grown(disk(S, `${HRA}/mapa.txt`)) ? 'V mapě mají být čtyři místa: brána a knihovna zůstávají, chodba je dlouhá a přibyl sklep. Oprav ji v `nano mapa.txt` podle ukázky.' : null),
+      tip: (S) => (disk(S, `${HRA}/mapa.txt`) !== MAP && !grown(disk(S, `${HRA}/mapa.txt`)) ? `${GROWN}.` : null),
     }, {
       id: 'rozdil', title: 'Podívej se na rozdíl', on: 'notebook',
       why: 'Status řekne, který soubor se změnil. Co přesně je v něm jinak, ukáže `git diff`.',
@@ -370,16 +380,18 @@ const l2 = {
       id: 'pripravene', title: 'Zkontroluj, co půjde do commitu', on: 'notebook',
       why: 'Jakmile změnu připravíš, `git diff` ztichne. Porovnává složku s připravenými změnami a ty jsou teď stejné. Připravené proti poslednímu commitu ukáže volba `--staged`.',
       command: 'git add mapa.txt\ngit diff\ngit diff --staged', parts: [['git diff', 'co ještě není připravené'], ['--staged', 'co připravené je, tedy co půjde do commitu']],
-      check: (S) => /^\+(?!\+\+)/m.test(told(S, 'diff --staged')), shows: ['+4. Sklep'], done: 'vidíš přesně to, co se uloží',
+      check: (S) => /^\+(?!\+\+)/m.test(told(S, 'diff --staged')) && (grown(readied(at(S), 'mapa.txt')) || grown(saved(at(S), 'mapa.txt'))), shows: ['+4. Sklep'], done: 'vidíš přesně to, co se uloží',
       result: 'První `git diff` nevypsal nic, druhý ukázal celou změnu. Tohle si projdi před každým commitem, zabere to pár vteřin a najdeš, co tam nemá být.',
       link: ['Pro Git: připravené a nepřipravené změny', book(RECORD, '_git_diff_staged')],
+      tip: (S) => (![MAP, ''].includes(readied(at(S), 'mapa.txt')) && !grown(readied(at(S), 'mapa.txt')) ? `${GROWN}, přidej ji znovu přes \`git add mapa.txt\` a pusť \`git diff --staged\`.` : null),
     }, {
       id: 'ulozeni', title: 'Ulož změnu', on: 'notebook',
       why: 'Víš, co ukládáš, tak to ulož.',
       command: 'git commit -m "Přidej sklep a prodluž chodbu"', parts: [['-m', 'zpráva, která říká, co se změnilo']],
-      check: (S) => Boolean(at(S)) && ![MAP, ''].includes(saved(at(S), 'mapa.txt')), shows: ['1 file changed, 2 insertions(+), 1 deletion(-)'], done: 'nová mapa je v commitu',
+      check: (S) => Boolean(at(S)) && grown(saved(at(S), 'mapa.txt')), shows: ['1 file changed, 2 insertions(+), 1 deletion(-)'], done: 'nová mapa je v commitu',
       result: '`2 insertions, 1 deletion` sedí s tím, co jsi viděl v rozdílu: dva řádky přibyly, jeden zmizel.',
       link: ['git commit', doc('git-commit')],
+      tip: (S) => (![MAP, ''].includes(saved(at(S), 'mapa.txt')) ? `${GROWN} a ulož přes \`git commit -am "Oprav mapu"\`.` : null),
     }, {
       id: 'strucne', title: 'Projdi historii stručně', on: 'notebook',
       why: 'Celý `git log` je u většího projektu na několik obrazovek. Na hledání stačí jeden řádek na commit.',
@@ -421,7 +433,7 @@ const l2 = {
       why: 'Hráči se nepřipojí, protože v `server.conf` někdo změnil port ze 7777 na 7778 a do zprávy to nenapsal. V `~/web` najdi commit, který to udělal, a jeho číslo zapiš do `~/nalez.txt`. Rozepsanou úvodní stránku ulož. Náhledy `.tmp` do historie nepatří a `git status` je nemá ani nabízet.',
       goals: [
         { text: 'V ~/nalez.txt je číslo commitu, který změnil port, a žádného jiného.', check: (S) => { const repo = at(S, WEB); const ids = repo ? noted(S, repo, FOUND) : []; return ids.length === 1 && ids[0] === named(repo, 'Uprav úvodní text'); } },
-        { text: 'Rozepsaný index.html je v commitu.', check: (S) => keeps(saved(at(S, WEB), 'index.html'), ...DRAFT.trim().split('\n')) },
+        { text: 'Rozepsaný index.html je v commitu.', check: (S) => keeps(saved(at(S, WEB), 'index.html'), ...linesOf(DRAFT)) },
         { text: 'Oba soubory .tmp jsou dál ve složce, nejsou v žádném commitu, který vypíše git log --all, a git status hlásí, že není co uložit.', check: (S) => { const repo = at(S, WEB); return Boolean(repo) && Object.entries(SHOTS).every(([name, text]) => has(disk(S, `${WEB}/${name}`), text) && !leaked(repo, name, text)) && tidy(S, WEB); } },
       ],
       help: [
@@ -434,7 +446,7 @@ const l2 = {
         const repo = at(S, WEB);
         if (Object.entries(SHOTS).some(([name, text]) => leaked(repo, name, text))) return `Náhled \`.tmp\` je v historii a další commit ho z ní nevymaže. Vrátí to ${AGAIN}.`;
         if (Object.entries(SHOTS).some(([name, text]) => !has(disk(S, `${WEB}/${name}`), text))) return `Náhled \`.tmp\` ze složky zmizel a měl v ní zůstat. Vrátí ho ${AGAIN}.`;
-        return keeps(disk(S, `${WEB}/index.html`), ...DRAFT.trim().split('\n')) || ever(repo, 'index.html', '<p>Nově i ve dvou.</p>') ? null : `Rozepsaná úvodní stránka je pryč a v žádném commitu nebyla. Vrátí ji ${AGAIN}.`;
+        return keeps(disk(S, `${WEB}/index.html`), ...linesOf(DRAFT)) || ever(repo, 'index.html', '<p>Nově i ve dvou.</p>') ? null : `Rozepsaná úvodní stránka je pryč a v žádném commitu nebyla. Vrátí ji ${AGAIN}.`;
       },
       tip(S) {
         const repo = at(S, WEB);
@@ -459,6 +471,8 @@ function shrunk(S, name, text, ...lines) {
   const gone = lines.filter((one) => !has(text, one));
   return gone.length ? `V \`${name}\` chybí ${gone.map((one) => `„${one}“`).join(', ')}, nejspíš jsi napsal \`>\` místo \`>>\`. Doplň to v \`nano ${name}\`${at(S) && disk(S, `${HRA}/${name}`) === saved(at(S), name) ? ' a ulož dalším commitem' : ''}.` : null;
 }
+/** Rada, když by se do commitu nedostalo, co je v souboru teď: buď ho hráč nepřipravil, nebo ho po git add ještě upravil. */
+const stale = (S, name) => (readied(at(S), name) === disk(S, `${HRA}/${name}`) ? null : `Poslední úprava v \`${name}\` není připravená, do commitu by se nedostala. Přidej ji: \`git add ${name}\`.`);
 const BOT = `${HOME}/bot`;
 const BOT_CONF = rows('kanal=obecny', 'prodleva=5');
 const BOT_RULES = rows('Bot mluví jen v kanálu obecny.', 'Na nadávky neodpovídá.');
@@ -468,6 +482,8 @@ const PRIVATE = 'Poznámky ke službám, nikam neposílat.';
 const BOT_HISTORY = [
   ['Založ bota', { 'bot.conf': BOT_CONF, 'pravidla.txt': BOT_RULES }, KUBA], ['Zrychli odpovědi', { 'bot.conf': BOT_CONF.replace('=5', '=0') }, KUBA], ['Přidej návod', { 'navod.txt': BOT_GUIDE }],
 ];
+/** Obsah souboru o jeden commit zpátky. */
+const before = (repo, name) => textOf(repo, get(filesAt(repo, commitAt(repo, tip(repo))?.parents[0]), name)) ?? '';
 /** Je věž někde v historii větve, i když v posledním commitu být nemusí? */
 const towerIn = (repo) => line(repo).some(({ files }) => has(textOf(repo, get(files, 'mapa.txt')) ?? '', TOWER));
 const l3 = {
@@ -493,10 +509,10 @@ const l3 = {
       id: 'moc', title: 'Připrav omylem moc', on: 'notebook',
       why: 'Teď správně, s dvěma zobáčky. Potom připravíš všechno najednou a tím uděláš další častou chybu.',
       command: `echo "${TOWER}" >> mapa.txt\ngit add .\ngit status`, parts: [['>>', 'připíše na konec, zbytek souboru nechá'], ['git add .', 'připraví úplně všechno, co Git ve složce vidí']],
-      check: (S) => Boolean(get(at(S)?.index ?? {}, 'poznamky.txt')) && keeps(disk(S, `${HRA}/mapa.txt`), ...linesOf(MAP_2), TOWER) && saw(S, 'status', 'new file:   poznamky.txt'), shows: ['modified:   mapa.txt', 'new file:   poznamky.txt'], done: 'připravené jsou i soukromé poznámky',
+      check: (S) => Boolean(get(at(S)?.index ?? {}, 'poznamky.txt')) && [disk(S, `${HRA}/mapa.txt`), readied(at(S), 'mapa.txt')].every((text) => keeps(text, ...linesOf(MAP_2), TOWER)) && saw(S, 'status', 'new file:   poznamky.txt'), shows: ['modified:   mapa.txt', 'new file:   poznamky.txt'], done: 'připravené jsou i soukromé poznámky',
       result: 'S mapou se připravily i `poznamky.txt`, které jsou jen tvoje. Kdybys teď pustil commit, zůstanou v historii a s prvním odesláním na server je uvidí všichni. Od toho je `git status` před commitem.',
       link: ['git add', doc('git-add')],
-      tip: (S) => shrunk(S, 'mapa.txt', disk(S, `${HRA}/mapa.txt`), ...linesOf(MAP_2), TOWER),
+      tip: (S) => shrunk(S, 'mapa.txt', disk(S, `${HRA}/mapa.txt`), ...linesOf(MAP_2), TOWER) ?? (get(at(S)?.index ?? {}, 'poznamky.txt') ? stale(S, 'mapa.txt') : null),
     }, {
       id: 'vyndani', title: 'Vyndej soubor z připravených', on: 'notebook',
       why: 'S volbou `--staged` mění `git restore` jen seznam připravených změn. Na soubor ve složce nesáhne.',
@@ -509,15 +525,20 @@ const l3 = {
       id: 'vez', title: 'Ulož věž', on: 'notebook',
       why: 'Připravené je přesně to, co má být.',
       command: 'git commit -m "Přidej věž"', parts: [['commit', 'ulož připravené změny, tedy jen mapu']],
-      check: (S) => Boolean(at(S)) && keeps(saved(at(S), 'mapa.txt'), ...linesOf(MAP_2), TOWER), shows: ['1 file changed, 1 insertion(+)'], done: 'věž je v historii',
+      check: (S) => Boolean(at(S)) && keeps(saved(at(S), 'mapa.txt'), ...linesOf(MAP_2), TOWER) && before(at(S), 'mapa.txt') === MAP_2, shows: ['1 file changed, 1 insertion(+)'], done: 'věž je v historii',
       result: 'Commit má jediný soubor. Teď se ukáže, že hra s věží padá.',
       link: ['git commit', doc('git-commit')],
-      tip: (S) => (Boolean(at(S)) && !has(disk(S, `${HRA}/mapa.txt`), TOWER) ? `V mapě věž není. Připiš ji: \`echo "${TOWER}" >> mapa.txt\` a přidej přes \`git add mapa.txt\`.` : shrunk(S, 'mapa.txt', disk(S, `${HRA}/mapa.txt`), ...linesOf(MAP_2))),
+      tip(S) {
+        const [repo, map] = [at(S), disk(S, `${HRA}/mapa.txt`)];
+        const start = named(repo, GAME_3.at(-1)[0], ME);
+        if (start && saved(repo, 'mapa.txt') !== MAP_2) return `Tenhle commit mapu neuložil celou a další krok ho potřebuje v pořádku. Vezmi ho zpátky, soubory ti zůstanou: \`git reset --soft ${start.slice(0, 7)}\`. Potom mapu oprav v \`nano mapa.txt\`, přidej ji přes \`git add mapa.txt\` a ulož znovu.`;
+        return shrunk(S, 'mapa.txt', map, ...linesOf(MAP_2)) ?? (has(map, TOWER) ? stale(S, 'mapa.txt') : `V mapě věž není. Připiš ji: \`echo "${TOWER}" >> mapa.txt\` a přidej přes \`git add mapa.txt\`.`);
+      },
     }, {
       id: 'revert', title: 'Zruš commit dalším commitem', on: 'notebook',
       why: 'Commit, který už mají i ostatní, se z historie nevyhazuje. Přidá se k němu druhý, který udělá pravý opak. Říká se tomu revert a je to bezpečná cesta vždycky.',
       command: 'git revert --no-edit HEAD\ngit log --oneline', parts: [['HEAD', 'který commit zrušit; jde napsat i číslo staršího'], ['--no-edit', 'nech zprávu, kterou Git navrhne, a neotvírej editor']],
-      check: (S) => Boolean(at(S)) && towerIn(at(S)) && saved(at(S), 'mapa.txt') === MAP_2 && saw(S, 'log', 'Přidej věž'), shows: ['Revert "Přidej věž"', 'Přidej věž'], done: 'věž z mapy zmizela, ale v historii jsou oba commity',
+      check: (S) => Boolean(at(S)) && towerIn(at(S)) && saved(at(S), 'mapa.txt') === MAP_2 && saw(S, 'log', 'Revert "'), shows: ['Revert "Přidej věž"', 'Přidej věž'], done: 'věž z mapy zmizela, ale v historii jsou oba commity',
       result: 'Mapa je bez věže a v historii vidíš obojí: co se přidalo i že se to zrušilo. Kdo si historii stáhne, dostane opravu jako každou jinou změnu.',
       link: ['git revert', doc('git-revert')],
     }, {
@@ -556,7 +577,7 @@ const l3 = {
       },
       why: 'Bot v `~/bot` po commitu „Zrychli odpovědi“ zahltil kanál. Kolegové ten commit už mají, takže z historie zmizet nesmí, jen se musí zrušit. Někdo ti taky omylem přepsal `pravidla.txt` a `tajne.txt` je připravený do commitu, kam nepatří. V `navod.txt` máš rozepsanou větu a o tu nechceš přijít.',
       goals: [
-        { text: 'V posledním commitu má bot.conf zase prodlevu 5 a commit „Zrychli odpovědi“ v historii zůstal.', check: (S) => { const repo = at(S, BOT); const conf = saved(repo, 'bot.conf'); return keeps(conf, 'kanal=obecny', 'prodleva=5') && !has(conf, 'prodleva=0') && contains(repo, tip(repo), named(repo, 'Zrychli odpovědi')) && contains(repo, tip(repo), named(repo, 'Přidej návod', ME)); } },
+        { text: 'V posledním commitu má bot.conf zase kanál obecny a jedinou prodlevu 5 a commit „Zrychli odpovědi“ v historii zůstal.', check: (S) => { const repo = at(S, BOT); const conf = saved(repo, 'bot.conf'); return keeps(conf, 'kanal=obecny', 'prodleva=5') && conf.match(/prodleva/g).length === 1 && contains(repo, tip(repo), named(repo, 'Zrychli odpovědi')) && contains(repo, tip(repo), named(repo, 'Přidej návod', ME)); } },
         { text: 'pravidla.txt jsou ve složce i v posledním commitu v původním znění.', check: (S) => disk(S, `${BOT}/pravidla.txt`) === BOT_RULES && saved(at(S, BOT), 'pravidla.txt') === BOT_RULES },
         { text: 'tajne.txt leží dál ve složce, ale to, co v něm je, není připravené ani v žádném commitu, který vypíše git log --all.', check: (S) => { const repo = at(S, BOT); return Boolean(repo) && has(disk(S, `${BOT}/tajne.txt`), PRIVATE) && !holds(repo, repo.index, 'tajne.txt', PRIVATE) && !leaked(repo, 'tajne.txt', PRIVATE); } },
         { text: 'Rozepsaná věta v navod.txt je dál ve složce.', check: (S) => has(disk(S, `${BOT}/navod.txt`), HINT) },
@@ -820,7 +841,7 @@ const l5 = {
       why: 'Kuba začal v `~/obchod` slučovat větev `sleva` do main, narazil na konflikt a odešel domů. Dokonči to. Meč má stát 20, jak je v main, lektvar 8, jak je ve slevě. Štít zůstává za 15 a nový luk za 30 z ceníku zmizet nesmí.',
       goals: [
         { text: 'Větev sleva je sloučená do main a nic nezůstalo rozdělané.', check: (S) => { const repo = at(S, STORE); return Boolean(repo) && !repo.doing && Boolean(tip(repo, 'heads/main')) && contains(repo, tip(repo, 'heads/main'), named(repo, 'Zlevni na víkend')) && contains(repo, tip(repo, 'heads/main'), named(repo, 'Přidej luk a uprav meč', ME)); } },
-        { text: 'V main je v cenik.txt meč: 20, štít: 15, lektvar: 8 a luk: 30, každý jednou a nic dalšího.', check: (S) => { const list = saved(at(S, STORE), 'cenik.txt', 'main').split('\n').map((one) => one.trim()).filter(Boolean); return list.length === PRICES_DONE.length && PRICES_DONE.every((one) => list.includes(one)); } },
+        { text: 'V main je v cenik.txt meč: 20, štít: 15, lektvar: 8 a luk: 30, každý jednou a nic dalšího.', check: (S) => { const list = linesOf(saved(at(S, STORE), 'cenik.txt', 'main')); return list.length === PRICES_DONE.length && PRICES_DONE.every((one) => list.includes(one)); } },
         { text: 'V main je i sleva.txt z Kubovy větve a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, STORE)) && has(saved(at(S, STORE), 'sleva.txt', 'main'), 'Sleva platí do neděle.') && tidy(S, STORE) },
       ],
       help: [['cd ~/obchod', 'Do složky obchodu.'], ['git status', 'Konflikt je v cenik.txt.'], ['cat cenik.txt', 'Git označil celý ceník: nahoře je verze z main, dole ta ze slevy.'], ['nano cenik.txt', `Nech jen řádky, které platí. V souboru má být:\n${rows(...PRICES_DONE)}`], ['git add cenik.txt', 'Je vyřešený.'], ['git commit --no-edit', 'Dokonči sloučení.'], ['git status', 'Kontrola: není co uložit.']],
@@ -935,7 +956,7 @@ const l6 = {
       },
       why: 'V `~/wiki` máš klon firemní wiki a v něm rozepsanou práci: jiné hrací hodiny v `pravidla.md` a nový soubor `kontakty.md`. Dostaň obojí na server do main. Kuba tam mezitím taky něco poslal a jeho práce se ztratit nesmí.',
       goals: [
-        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => { const text = saved(hub(S, 'wiki'), 'pravidla.md', 'main'); return keeps(text, HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.') && !has(text, 'Hraje se od 18 do 22 hodin.') && !MARKS.test(text); } },
+        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => { const text = saved(hub(S, 'wiki'), 'pravidla.md', 'main'); return keeps(text, HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.') && text.match(/Hraje se/g).length === 1 && !MARKS.test(text); } },
         { text: 'Je tam i kontakty.md a Kubův doplněný návod.', check: (S) => has(saved(hub(S, 'wiki'), 'kontakty.md', 'main'), DISCORD) && keeps(saved(hub(S, 'wiki'), 'navod.md', 'main'), 'Hru spustíš příkazem ./krypta.', 'Ukončíš ji příkazem konec.') },
         { text: 'Tvoje ~/wiki má v main totéž co server a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, WIKI)) && at(S, WIKI).head === 'main' && tip(at(S, WIKI), 'heads/main') === tip(hub(S, 'wiki')) && tidy(S, WIKI) },
       ],
@@ -965,8 +986,14 @@ const LIGA_HISTORY = [
   ['Zdvojnásob startovné', { 'pravidla.txt': LIGA.rules.replace('100', '200') }, KUBA], ['Přidej třetí kolo', { 'rozpis.txt': LIGA.plan.replace('Finále: sobota 18:00', '3. kolo: pátek 18:00\nFinále: sobota 20:00') }, KUBA],
 ];
 /** Je ve větvi oprava na serveru startovné zase 100 mincí a jinak pravidla, jak byla? */
-const cheap = (repo) => { const text = saved(repo, 'pravidla.txt', 'oprava'); return keeps(text, ...LIGA.rules.trim().split('\n')) && text.match(/^\s*Startovné/gm).length === 1; };
+const cheap = (repo) => { const text = saved(repo, 'pravidla.txt', 'oprava'); return keeps(text, ...linesOf(LIGA.rules)) && text.match(/^\s*Startovné/gm).length === 1; };
 const openPull = (S, name, head) => hub(S, name).pulls.findLast((one) => one.head === head && one.base === 'main') ?? null;
+/** Řádky, které v pasti.txt na serveru byly, když ji Kuba četl. V opravě mají zůstat. */
+function reviewed(S) {
+  const [server, remark] = [hub(S, 'hra'), openPull(S, 'hra', 'pasti')?.said.find(({ text }) => text === REMARK)];
+  const [last] = line(server, 'pasti').filter((one) => one.at <= remark?.at && get(one.files, 'pasti.txt')).sort((a, b) => b.at - a.at);
+  return last ? linesOf(textOf(server, get(last.files, 'pasti.txt'))) : [];
+}
 /** Kuba pull request sloučí a větev na serveru smaže, jak se to na GitHubu dělá tlačítky. */
 function kubaMerges(S, name, head) {
   const repo = hub(S, name);
@@ -1019,10 +1046,10 @@ const l7 = {
       id: 'oprava', title: 'Doplň, co chtěl', on: 'notebook',
       why: 'Nový pull request kvůli tomu nezakládej. Patří k větvi, takže stačí poslat další commit do ní.',
       command: `echo "${WARNING}" >> pasti.txt\ngit commit -am "Přidej varování před jámou"\ngit push`, parts: [['git push', 'díky -u už ví kam']],
-      check: (S) => { const server = hub(S, 'hra'); const first = saved(server, 'pasti.txt', 'pasti'); return first !== '' && line(server, 'pasti').filter(({ files }) => get(files, 'pasti.txt')).length > 1 && first.split('\n').filter(Boolean).length > 1; }, shows: ['pasti -> pasti'], done: 'oprava je ve větvi na serveru',
+      check: (S) => { const [had, now] = [reviewed(S), linesOf(saved(hub(S, 'hra'), 'pasti.txt', 'pasti'))]; return had.every((one) => now.includes(one)) && now.some((one) => !had.includes(one)) && now.length > 1; }, shows: ['pasti -> pasti'], done: 'oprava je ve větvi na serveru',
       result: 'Pull request se doplnil sám a Kuba v něm vidí i nový commit.',
       link: ['Pro Git: úpravy v pull requestu', book(PULLS, '_iterating_on_a_pull_request')],
-      tip: (S) => { const text = saved(at(S), 'pasti.txt', 'pasti'); return has(text, WARNING) && linesOf(text).length < 2 ? `V \`pasti.txt\` zbylo jen varování a jáma zmizela, nejspíš jsi napsal \`>\` místo \`>>\`. Připiš ji v \`nano pasti.txt\`, ulož dalším commitem a pošli přes \`git push\`.` : null; },
+      tip: (S) => { const gone = shrunk(S, 'pasti.txt', saved(at(S), 'pasti.txt', 'pasti'), ...reviewed(S)); return gone && `${gone} Pošli to přes \`git push\`.`; },
     }),
     ...inGame(null, {
       id: 'slouceno', title: 'Převezmi sloučenou verzi', on: 'notebook',
@@ -1049,7 +1076,7 @@ const l7 = {
       goals: [
         { text: 'Na serveru je z větve oprava otevřený pull request do main.', check: (S) => openPull(S, 'liga', 'oprava')?.state === 'OPEN' && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
         { text: 'Ve větvi oprava na serveru je startovné zase 100 mincí a commit, který ho zdvojnásobil, je dál v historii.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); return Boolean(id) && cheap(repo) && contains(repo, id, named(repo, 'Zdvojnásob startovné')); } },
-        { text: 'Je v ní sloučená i větev finale. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); const text = saved(repo, 'rozpis.txt', 'oprava'); const list = text.split('\n').map((one) => one.trim()).filter((one) => /^(\d+\. kolo|Finále)/.test(one)); return Boolean(id) && !MARKS.test(text) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && has(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.') && list.join('\n') === LIGA_PLAN.join('\n'); } },
+        { text: 'Je v ní sloučená celá větev finale i se souborem finale.txt. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); const text = saved(repo, 'rozpis.txt', 'oprava'); const list = linesOf(text).filter((one) => /^(\d+\. kolo|Finále)/.test(one)); return Boolean(id) && !MARKS.test(text) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && has(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.') && list.join('\n') === LIGA_PLAN.join('\n'); } },
         { text: 'V main na serveru není nic, co tam nebylo.', check: (S) => tip(hub(S, 'liga')) === named(hub(S, 'liga'), 'Přidej třetí kolo') && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
       ],
       help: [

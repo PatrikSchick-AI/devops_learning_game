@@ -1,7 +1,7 @@
 // Git v kurzu, práce se složkou: nastavení, co se liší od posledního commitu, zápis souborů a slučování. Model repozitáře je ve vcs.js, příkazy ve vcs-cli.js a vcs-remote.js.
 import * as vfs from './fs.js';
 import { ignoredBy, writable } from './git.js';
-import { bases, changed, compare, contains, filesAt, get, mergeFiles, namesOf, newRepo, reach, same, saveCommit, short, textOf, tip } from './vcs.js';
+import { ORIGIN, bases, changed, commitAt, compare, contains, filesAt, get, mergeFiles, namesOf, newRepo, reach, same, saveCommit, short, textOf, tip } from './vcs.js';
 
 /** Chyba, kterou příkaz končí. `code` je návratový kód. */
 export class GitError extends Error {
@@ -18,8 +18,12 @@ export const EDITOR = (how) => `simulátor: skutečný Git by teď otevřel edit
 
 export const GLOBAL = (ctx) => `${ctx.home}/.gitconfig`;
 export const LOCAL = (path) => `${path}/.git/config`;
-const HEAD = /^\s*\[([\w.-]+)(?:\s+"(.*?)")?\]\s*/;
-const sectionOf = ([, name, sub]) => `${name.toLowerCase()}.${sub === undefined ? '' : `${sub}.`}`;
+const HEAD = /^\s*\[([A-Za-z\d.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*/;
+const sectionOf = ([, name, sub]) => `${name.toLowerCase()}.${sub === undefined ? '' : `${sub.replace(/\\(.)/g, '$1')}.`}`;
+/** Opak k sectionOf: hlavička pro `sekce.` nebo `sekce.podsekce.`. */
+const headOf = (section) => { const dot = section.indexOf('.'); return dot === section.length - 1 ? `[${section.slice(0, dot)}]` : `[${section.slice(0, dot)} "${section.slice(dot + 1, -1).replace(/["\\]/g, '\\$&')}"]`; };
+const linesOf = (fs, file) => { const lines = (vfs.textAt(fs, file) ?? '').split('\n'); return lines.at(-1) ? lines : lines.slice(0, -1); }; // soubor bez konce řádku má na konci taky platný řádek
+const save = (ctx, file, lines) => vfs.write(ctx.fs, file, lines.map((line) => `${line}\n`).join(''), ctx.user);
 const ESCAPED = { n: '\n', t: '\t', '"': '"', '\\': '\\' };
 /** Hodnota za rovnítkem: komentář a mezery na konci nepatří k ní, uvozovky je chrání. Undefined, když jí Git nerozumí. */
 function valueIn(text) {
@@ -58,8 +62,7 @@ export function readConfig(fs, file) {
 export function writeConfig(ctx, file, key, value) {
   const [dot, cut] = [key.indexOf('.') + 1, key.lastIndexOf('.') + 1];
   const [section, name] = [key.slice(0, dot).toLowerCase() + key.slice(dot, cut), key.slice(cut)];
-  const lines = (vfs.textAt(ctx.fs, file) ?? '').split('\n');
-  if (!lines.at(-1)) lines.pop(); // za posledním koncem řádku už nic není, soubor bez něj má na konci platný řádek
+  const lines = linesOf(ctx.fs, file);
   const rows = readConfig(ctx.fs, file);
   const mine = rows.filter(([one]) => one === section + name.toLowerCase());
   if (mine.length > 1) fail(`warning: ${key} has multiple values\n${value === null ? '' : `error: cannot overwrite multiple values with a single value\n       Use a regexp, --add or --replace-all to change ${key}.\n`}`, 5);
@@ -70,7 +73,7 @@ export function writeConfig(ctx, file, key, value) {
   if (at === undefined) {
     const last = lines.findLastIndex((line) => HEAD.test(line) && sectionOf(HEAD.exec(line)) === section);
     const next = lines.findIndex((line, n) => n > last && HEAD.test(line));
-    if (last < 0) lines.push(dot === cut ? `[${section.slice(0, -1)}]` : `[${section.slice(0, dot - 1)} "${section.slice(dot, -1)}"]`, row);
+    if (last < 0) lines.push(headOf(section), row);
     else lines.splice(Math.max(last, ...rows.map((one) => one[2]).filter((n) => n > last && (next < 0 || n < next))) + 1, 0, row);
   } else {
     const shared = mine[0][3] ? [HEAD.exec(lines[at])[0].trimEnd()] : []; // jméno sekce na stejném řádku zůstane
@@ -81,10 +84,48 @@ export function writeConfig(ctx, file, key, value) {
     const after = lines.findIndex((line, n) => n >= at && line.trim());
     if (value === null && HEAD.test(lines[head]) && !lines[head].replace(HEAD, '') && (after < 0 || HEAD.test(lines[after]))) lines.splice(head, 1);
   }
-  vfs.write(ctx.fs, file, lines.map((line) => `${line}\n`).join(''), ctx.user);
+  save(ctx, file, lines);
   return true;
 }
+/** Nastavení větve jde s ní: přejmenované větvi se přejmenuje celá sekce, smazané (`to` je null) zmizí. */
+export function moveBranchConfig({ ctx, path }, from, to) {
+  let mine = false;
+  const out = [];
+  for (const line of linesOf(ctx.fs, LOCAL(path))) {
+    const head = HEAD.exec(line);
+    if (head) mine = sectionOf(head) === `branch.${from}.`;
+    if (!mine) out.push(line);
+    else if (to !== null) {
+      const rest = head ? line.slice(head[0].length) : line;
+      if (head) out.push(headOf(`branch.${to}.`));
+      if (rest) out.push(head ? `\t${rest}` : rest);
+    }
+  }
+  save(ctx, LOCAL(path), out);
+}
 export const setting = (ctx, path, key) => [...readConfig(ctx.fs, GLOBAL(ctx)), ...(path ? readConfig(ctx.fs, LOCAL(path)) : [])].findLast(([one]) => one === key)?.[1] ?? null;
+
+/** Commit podle toho, co hráč napsal: větev, číslo nebo jeho začátek, HEAD, předek přes ~ a ^, záznam z reflogu. Null, když takový není. */
+export function resolve(repo, text) {
+  const [, name, back] = /^(.*?)((?:~\d*|\^\d*)*)$/s.exec(text);
+  const logged = /^(?:HEAD)?@\{(\d+)\}$/.exec(name);
+  if (!logged && /@\{|^-$|:|\.\.\./.test(name)) cannot(`zápis ${name}`);
+  if (logged && repo.log.length && Number(logged[1]) >= repo.log.length) fail(`fatal: log for 'HEAD' only has ${repo.log.length} entries\n`);
+  let id = logged ? repo.log[Number(logged[1])]?.id : ['HEAD', '@'].includes(name) ? tip(repo)
+    : ['heads/', 'remotes/', ''].map((head) => tip(repo, `${head}${name.replace(/^refs\//, '')}`)).find(Boolean) ?? (name === 'origin' ? tip(repo, ORIGIN) : null);
+  if (!id && /^[\da-f]{4,40}$/i.test(name)) {
+    const found = Object.keys(repo.objects).filter((one) => one.startsWith(name.toLowerCase()) && commitAt(repo, one));
+    if (found.length === 1) [id] = found;
+  }
+  for (const [, kind, count] of back.matchAll(/([~^])(\d*)/g)) {
+    const steps = count === '' ? 1 : Number(count);
+    if (kind === '^') id = steps ? commitAt(repo, id)?.parents[steps - 1] : id;
+    else for (let n = 0; n < steps && id; n += 1) id = commitAt(repo, id)?.parents[0];
+  }
+  return id ?? null;
+}
+/** Jméno, které větev mít nesmí. */
+export const badBranch = (name) => (name === '@' ? cannot('větev se jménem @') : !/^[^\s~^:?*[\\\x00-\x1f\x7f./-]([^\s~^:?*[\\\x00-\x1f\x7f]*[^\s~^:?*[\\\x00-\x1f\x7f./])?$/.test(name) || /\.\.|@\{|\/\/|\/\.|\.lock(\/|$)/.test(name) || name === 'HEAD');
 
 /** Kdo commit podepíše. */
 export function identity(ctx, path) {
@@ -201,8 +242,9 @@ export function advance(repo, id, what) {
 // ---------------------------------------------------------------- výpis
 
 const BYTES = new TextEncoder();
+const NAMED = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' };
 /** Jméno s českými písmeny píše Git v uvozovkách a po bajtech osmičkově. */
-export const quoted = (name) => (/[^ -~]|["\\]/.test(name) ? `"${[...BYTES.encode(name)].map((byte) => (byte > 126 || byte < 32 ? `\\${byte.toString(8).padStart(3, '0')}` : `${'"\\'.includes(String.fromCharCode(byte)) ? '\\' : ''}${String.fromCharCode(byte)}`)).join('')}"` : name);
+export const quoted = (name) => (/[^ -~]|["\\]/.test(name) ? `"${[...BYTES.encode(name)].map((byte) => (NAMED[byte] ? `\\${NAMED[byte]}` : byte > 126 || byte < 32 ? `\\${byte.toString(8).padStart(3, '0')}` : String.fromCharCode(byte))).join('')}"` : name);
 export const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 export const mode = ({ x }) => (x ? 100755 : 100644);
 
@@ -278,6 +320,12 @@ export function upstreamOf(ctx, path, branch) {
 // ---------------------------------------------------------------- větve
 
 /** Spojí místní větev s větví na serveru, ať git push a git pull vědí kam. */
+/** Která větev na serveru se myslí zápisem origin/x, remotes/origin/x nebo refs/remotes/origin/x. Samotné origin je její hlavní větev. Null, když žádná. */
+export function farName(repo, text) {
+  const name = text === 'origin' ? 'HEAD' : /^(?:(?:refs\/)?remotes\/)?origin\/(.+)$/.exec(text)?.[1];
+  if (!name || tip(repo, `heads/${text}`) || !tip(repo, `remotes/origin/${name}`)) return null;
+  return name === 'HEAD' ? 'main' : name;
+}
 export function follow({ ctx, path }, branch, remote) {
   writeConfig(ctx, LOCAL(path), `branch.${branch}.remote`, 'origin');
   writeConfig(ctx, LOCAL(path), `branch.${branch}.merge`, `refs/heads/${remote}`);

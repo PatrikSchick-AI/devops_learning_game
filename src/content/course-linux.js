@@ -194,6 +194,11 @@ function barred(S, user, path) {
   const up = shut(S, path, user, [1]);
   return up ? `Účet \`${user}\` se k \`${path}\` ani nedostane, nesmí projít přes \`${up}\`. Průchod vrátí \`${nodeAt(S, up).o === 'deploy' ? '' : 'sudo '}chmod a+x ${up}\`.` : null;
 }
+/** Odmítnutí patří účtu ze `sudo -u`, ne hráči. Často je to přesně to, co si chtěl ověřit. */
+function refused(S, output) {
+  const [, user] = /Permission denied/.test(output) ? /\bsudo -u (\w+)/.exec(last(S)) ?? [] : [];
+  return user ? `Odmítnutý je účet \`${user}\`, ne ty. Jestli tam nemá smět, máš to ověřené. Jestli má, podívej se přes \`ls -ld\` na práva souboru i složek nad ním.` : null;
+}
 /** Příkaz se zastavil o věc, která má být hráčova a patří rootovi: vznikla se `sudo` navíc. */
 function rooted(S, output) {
   const path = /(\/(?:home\/deploy|srv\/krypta)\/[^'\s]+)'?(?::| nesmíš psát).*/.exec(output)?.[1];
@@ -201,12 +206,13 @@ function rooted(S, output) {
   return mine ? `\`${short(mine)}\` patří účtu \`root\`, nejspíš kvůli \`sudo\` navíc. Vezmi si to zpátky: \`sudo chown -R deploy ${short(mine)}\`.` : null;
 }
 const locked = (folder) => `Do složky \`${folder}\` teď nevidíš nebo nesmíš, a tahle lekce to potřebuje. Vrátí to \`sudo chmod +rx ${quoted(folder)}\`.`;
-function gone(S, needs) {
+function gone(S, needs, as) {
   const all = (one) => needs.map((need) => lost(one, need)).find(Boolean);
   if (all(S)) return `${all(S)} a tahle lekce ho potřebuje. ${wayBack(S, all)}`.replace(/(složka a už není a tahle lekce) ho/, '$1 ji');
-  const closed = needs.map((need) => shut(S, need.name ? named(S, need.name, need.folder)[0] : [need].flat()[0])).find(Boolean);
+  const theirs = (path) => as && userOf(vps(S).fs, as) && !shut(S, path, as, [1]); // zavřené před hráčem, ale otevřené účtu, kterému to má patřit
+  const closed = needs.map((need) => (need.name ? named(S, need.name, need.folder)[0] : [need].flat()[0])).filter((path) => !theirs(path)).map((path) => shut(S, path)).find(Boolean);
   if (closed) return locked(closed);
-  const secret = needs.find((need) => Array.isArray(need) && !may(S, 'deploy', need[0], 4));
+  const secret = needs.find((need) => Array.isArray(need) && !theirs(need[0]) && !may(S, 'deploy', need[0], 4));
   return secret ? `Soubor \`${secret[0]}\` teď nepřečteš, a tahle lekce ho potřebuje. Právo \`r\` ti vrátí \`sudo chmod +r ${secret[0]}\`.` : null;
 }
 /** Proč hráč nemůže uložit soubor `name` ve své domovské složce, i když by měl. */
@@ -258,7 +264,9 @@ const ERRORS = [
   [/Operation not permitted/, 'Tohle patří někomu jinému, takže s tím hýbat nesmíš. Správce může, od toho je `sudo`. Nejdřív si ale rozmysli, jestli to opravdu chceš.'],
   [/cannot lock \/etc\/(passwd|group)/, 'Účty a skupiny smí měnit jen správce. Dej před příkaz `sudo`.'],
   [/(user|group) '(.+?)' already exists/, ([, kind, name]) => `${kind === 'user' ? 'Účet' : 'Skupina'} \`${name}\` už existuje. Znovu ${kind === 'user' ? 'ho' : 'ji'} zakládat nemusíš.`],
-  [/(?:group|user) '(.+?)' does not exist|no such user/, ([, name]) => `${name ? `\`${name}\`` : 'Takový účet'} server nezná. Je to překlep, nebo ho musíš nejdřív založit.`],
+  [/usermod: user '(.+?)' does not exist/, ([, name]) => `Účet \`${name}\` tu není. Jestli je to skupina, máš to přehozené: za \`-aG\` patří nejdřív skupina, potom účet. Jinak je to překlep, nebo účet teprve založ.`],
+  [/useradd: group (\S+) exists/, ([, name]) => `Skupina \`${name}\` už existuje a účet by si chtěl založit stejnojmennou. Jestli do ní chceš někoho přidat, je to \`sudo usermod -aG ${name} jméno\`. Jestli opravdu chceš takový účet, přidej \`-g ${name}\`.`],
+  [/(group|user) '(.+?)' does not exist|no such user/, ([, kind, name]) => `${name ? `${kind === 'user' ? 'Účet' : 'Skupinu'} \`${name}\`` : 'Takový účet'} server nezná. Je to překlep, nebo ${kind === 'group' ? 'ji' : 'ho'} musíš nejdřív založit.`],
   [/Interactive authentication required/, 'Služby smí ovládat jen správce. Dej před `systemctl` ještě `sudo`. Na `status` ho nepotřebuješ. Skutečný server by se místo téhle hlášky zeptal na heslo.'],
   [/not meant to be enabled/, 'Po startu serveru jde zapnout jen služba, která říká kdy. Chybí jí sekce `[Install]` s řádkem `WantedBy=multi-user.target`.'],
   [/has a bad unit file setting/, 'V souboru služby je chyba, takže ji systemd ani nezkusil spustit. Nejčastěji chybí `ExecStart=`, nebo cesta v něm nezačíná lomítkem. Důvod je v `systemctl status`.'],
@@ -569,10 +577,10 @@ const l3 = {
       id: 'cp-r', title: 'Zazálohuj celou složku', on: NAME,
       why: 'Než začneš přesouvat a mazat, udělej kopii. Samotné `cp` složku nevezme, pomůže třeba `-r`.',
       command: 'cp -r ~/pokus ~/pokus-zaloha\nls ~/pokus-zaloha', parts: [['-r', 'recursive: i se vším uvnitř'], ['~/pokus-zaloha', 'ještě neexistuje, takže tak se kopie bude jmenovat']],
-      check: (S) => portIn(S, `${SPARE}/config.ini`) === '8081', seen: (S) => listed(S, SPARE, 'config.ini'), shows: ['config.ini'], done: 'máš zálohu složky',
+      check: (S) => [SPARE, TRIAL].every((folder) => portIn(S, `${folder}/config.ini`) === '8081'), seen: (S) => listed(S, SPARE, 'config.ini'), shows: ['config.ini'], done: 'máš zálohu složky',
       result: 'Kdyby `pokus-zaloha` už existovala, kopie by skončila uvnitř ní jako `pokus-zaloha/pokus`. Na to se chytne každý, takže se po kopírování vždycky podívej.',
       link: ['cp(1): -r', coreutils('cp-invocation', 'cp-invocation')],
-      advice: (S) => (portIn(S, `${SPARE}/pokus/config.ini`) ? `Záloha už existovala, takže se kopie uložila dovnitř ní. Co v ní bylo předtím, si nech stranou: ${setAside(S, SPARE)}, a zkopíruj složku znovu.` : null),
+      advice: (S) => (portIn(S, `${SPARE}/pokus/config.ini`) ? `Záloha už existovala, takže se kopie uložila dovnitř ní. Co v ní bylo předtím, si nech stranou: ${setAside(S, SPARE)}, a zkopíruj složku znovu.` : portIn(S, `${SPARE}/config.ini`) === '8081' && !nodeAt(S, TRIAL) ? 'Složku jsi přejmenoval, takže je pořád jen jedna. Udělej z ní kopii zpátky: `cp -r ~/pokus-zaloha ~/pokus`.' : null),
     },
     {
       id: 'mv', title: 'Přejmenuj soubor', on: NAME,
@@ -642,7 +650,7 @@ const l3 = {
         if (!there && !saved(S)) return `Složka \`stahovani\` je pryč a v \`~/zaloha\` není všechno, co v ní bylo. ${back()}`;
         if (nodeAt(S, `${HOME}/mapy`)?.t === 'f') {
           const map = Object.keys(LOADED).find((name) => LOADED[name] === textOf(S, `${HOME}/mapy`) && !nodeAt(S, `${LOADS}/${name}`));
-          return `\`~/mapy\` je soubor, ne složka: cíl neexistoval, takže se na něj mapa přejmenovala. Vrať jí jméno: ${map && there ? `\`mv ~/mapy ${short(`${LOADS}/${map}`)}\`` : setAside(S, `${HOME}/mapy`)}, a složku nejdřív založ přes \`mkdir ~/mapy\`.`;
+          return `\`~/mapy\` je soubor, ne složka: cíl neexistoval, takže se mapa uložila pod tímhle jménem. ${map && there ? `Vrať ji: \`mv ~/mapy ${short(`${LOADS}/${map}`)}\`` : `Ukliď ho stranou: ${setAside(S, `${HOME}/mapy`)}`}, a složku nejdřív založ přes \`mkdir ~/mapy\`.`;
         }
         const [foreign] = foreignMaps(S);
         if (foreign) return `\`${short(foreign)}\` není ta mapa, která byla ve \`stahovani\`. Ukliď ji stranou: ${setAside(S, foreign)}.`;
@@ -860,7 +868,7 @@ const l5 = {
       id: 'chown', title: 'Předej složku skupině', on: NAME,
       why: 'Složka s mapami teď patří tobě a tvojí skupině. Vlastník můžeš zůstat, skupinu změň.',
       command: `sudo chown deploy:mapy ${MAPS}\nls -ld ${MAPS}`, parts: [['chown', 'change owner: změní vlastníka a skupinu'], ['deploy:mapy', 'vlastník, dvojtečka, skupina'], ['-d', 'ukaž složku samotnou, ne její obsah']],
-      check: (S) => nodeAt(S, MAPS)?.o === 'deploy' && nodeAt(S, MAPS)?.g === 'mapy', seen: (S) => now(S, 'ls', 'deploy +mapy'), shows: ['deploy mapy'], done: 'složka patří skupině mapy',
+      check: (S) => nodeAt(S, MAPS)?.o === 'deploy' && nodeAt(S, MAPS)?.g === 'mapy', seen: (S) => now(S, 'ls', 'deploy +mapy'), shows: [/^drwxr-xr-x .*deploy +mapy/m], done: 'složka patří skupině mapy',
       result: 'Práva jsou pořád `drwxr-xr-x`, takže skupina smí číst a vstoupit, ale nic nepřidá. Samotnou skupinu mění i `chgrp`.',
       link: ['chown(1)', ubuntu('chown', 1, 'description')],
       advice: (S) => (nodeAt(S, MAPS).o !== 'deploy' ? `Vlastník složky je teď \`${nodeAt(S, MAPS).o}\`. Má zůstat \`deploy\`, příkaz z kroku to srovná.` : null),
@@ -1173,7 +1181,7 @@ const l7 = {
     },
     {
       id: 'sam', title: 'Teď sám: turnaj jako služba',
-      needs: [[CUP_APP, PROGRAM], CUP_CONFIG, [SERVER, PROGRAM], CONFIG, `${UNITS}/`],
+      as: 'turnaj', needs: [[CUP_APP, PROGRAM], CUP_CONFIG, [SERVER, PROGRAM], CONFIG, `${UNITS}/`],
       why: `Turnajový server ve \`${CUP}\` pustil Kuba ručně z terminálu a v jeho nastavení je heslo rozhodčích, které si přečte kdokoli. Udělej z něj pořádnou službu. Využiješ věci ze všech sedmi lekcí.`,
       begin(S) {
         clear(S, CUP);
@@ -1213,7 +1221,7 @@ const l7 = {
         if (unit.failed && !may(S, 'turnaj', CUP_CONFIG, 4)) return `Účet \`turnaj\` nesmí přečíst \`${CUP_CONFIG}\`, takže program hned skončí. Komu soubor patří, ukáže \`ls -l\`.`;
         if (unit.failed && vps(S).procs.some(({ port, svc }) => port === 9000 && svc !== 'turnaj.service')) return 'Port 9000 pořád drží ručně spuštěný proces, takže se na něj služba nedostane. Nejdřív ukonči ten.';
         if (unit.failed && revives(S, 'turnaj')) return 'Příčina pádu je pryč, ale systemd to sám znovu nezkusí. Pusť službu: `sudo systemctl restart turnaj`.';
-        if (unit.failed) return /journalctl|status/.test(last(S)) || output.includes('Permission denied') ? null : 'Služba spadla. Důvod je v `journalctl -u turnaj -n 20`, hledej řádek, který napsal program sám.';
+        if (unit.failed) return /journalctl|status/.test(last(S)) || output.includes('Permission denied') ? null : 'Služba spadla. Důvod je v `journalctl -u turnaj -n 20`: napsal ho program sám, nebo je v řádku se `status=`.';
         if (running(S, 'turnaj') && !current(S, 'turnaj')) return 'Služba běží podle staré verze svého souboru. Načti ho přes `daemon-reload` a službu restartuj.';
         if (proc && proc.cmd !== CUP_APP) return `Služba spouští \`${proc.cmd}\`, turnajový server je ale \`${CUP_APP}\`. Oprav \`ExecStart=\`, načti soubor přes \`daemon-reload\` a službu restartuj.`;
         if (proc && proc.cwd !== CUP) return `Turnaj čte \`config.ini\` ze složky, ve které stojí, a to je teď \`${proc.cwd}\`. Do \`WorkingDirectory=\` patří \`${CUP}\`, potom \`daemon-reload\` a restart.`;
@@ -1302,14 +1310,21 @@ function ready(S, rows, step) {
   }
   return shown;
 }
-/** Příkaz v radě projde stejnou zkouškou jako ukázaný. Editor sám nic nezničí, tam jde jen o to, jestli do něj má přijít ukázka. */
+/** Příkazy v radě projdou stejnou zkouškou jako ukázané, každý ve světě po těch před ním. Editor sám nic nezničí, tam jde jen o to, jestli do něj má přijít ukázka. */
 function guarded(S, step, text) {
   if (!text || S.shell.at(-1).host !== NAME) return text;
-  const safe = text.replace(/`([^`]+)`/g, (whole, line) => {
-    const sample = step.file?.[1] ?? step.help?.find(([code]) => code === line)?.[1];
-    return /^(?:sudo )?nano /.test(line) && !sample ? whole : `\`${careful(S, [[line, sample]], step)[0][0]}\``;
-  });
+  const rows = [...text.matchAll(/`([^`]+)`/g)].map(([, line]) => [line, step.file?.[1] ?? step.help?.find(([code]) => code === line)?.[1]]);
+  const shown = careful(S, rows.map(([line, sample]) => (/^(?:sudo )?nano /.test(line) && !sample ? ['true'] : [line, sample])), step);
+  const safe = text.replace(/`[^`]+`/g, (whole) => { const [line] = shown.shift(); return line === 'true' ? whole : `\`${line}\``; });
   return safe === text ? text : `${safe} ${safe.includes(' && ') ? 'Část před `&&` napřed uklidí tvůj soubor, o který bys jinak přišel.' : 'Je v tom i něco, co nikde jinde nemáš, takže se to jen přejmenuje.'}`;
+}
+/** Napsal hráč v tomhle kroku, co krok ukazuje? Jinou cestou mohl uvidět nebo způsobit něco jiného, než co popisuje výklad. Krok smí platit i dřív než po posledním řádku. */
+function followed(S, step) {
+  const flat = (line) => line.trim().replace(/\s+/g, ' ').replace(/["']/g, '').replace(/ ?(?:&&|;) ?/g, '; ');
+  const typed = `; ${String(S.course.typed ?? '').split('\n').map(flat).join('; ')}; `;
+  const rows = step.command.split('\n').map((row) => `; ${flat(row)}; `);
+  const end = rows.findLastIndex((row) => typed.endsWith(row));
+  return end >= 0 && rows.slice(0, end).every((row) => typed.includes(row));
 }
 /** Co krok ukáže místo svého příkazu nebo postupu, když by hráč přišel o něco vlastního. */
 function instead(S, step) {
@@ -1322,9 +1337,9 @@ function instead(S, step) {
 
 /** Krok se `seen` platí, až když se hráč na výsledek i podíval. */
 const checked = (lesson) => ({ ...lesson, steps: lesson.steps.map((step) => ({
-  ...step, stands: step.stands ?? step.from,
+  ...step, stands: step.stands ?? step.from, ...(step.command && { shows: [...(step.shows ?? []), (S) => followed(S, step)] }),
   ...(step.seen && { state: step.check, check: (S) => step.check(S) && step.seen(S) }),
-  advice: (S, output) => (S.mode ? null : guarded(S, step, (step.seen && step.check(S) ? null : step.advice?.(S, output)) ?? rooted(S, output))), // v editoru se teprve píše a co už platí, to rada neopravuje
+  advice: (S, output) => (S.mode ? null : guarded(S, step, (step.seen && step.check(S) ? null : step.advice?.(S, output)) ?? refused(S, output) ?? rooted(S, output))), // v editoru se teprve píše a co už platí, to rada neopravuje
   instead: (S) => instead(S, step),
 })) });
 /** Nejdřív to, bez čeho se lekce dokončit nedá, i kdyby to chybělo až v některém z dalších kroků. Potom změna, která už platí a hráč si ji jen neověřil. */
@@ -1336,7 +1351,7 @@ function advice(S, step, output) {
   const helpless = (one) => !member(one, 'deploy', 'sudo') || !userOf(vps(one).fs, 'deploy');
   if (helpless(S)) return `Účet \`deploy\` už není v \`${PASSWD}\` nebo ve skupině \`sudo\`, takže si správce nepůjčíš a zpátky to neopravíš. ${wayBack(S, helpless)}`;
   if (step.goals && S.shell.at(-1).host !== NAME && step.id === 'sam' && S.course.lesson !== 'kde-jsem') return `Tohle okno je odhlášené a stojí na notebooku. Na server tě vrátí \`ssh ${NAME}\`.`;
-  const missing = gone(S, [`${HOME}/`, ...(step.from ? [`${step.from}/`] : []), ...ahead.flatMap(({ needs = [] }) => needs)]);
+  const missing = gone(S, [`${HOME}/`, ...(step.from ? [`${step.from}/`] : []), ...ahead.flatMap(({ needs = [] }) => needs)], step.as);
   if (missing) return missing;
   const there = standsIn(S);
   if (step.from && there && there !== step.from && there !== step.stands && step.command.split('\n').includes(last(S).trim())) return `Příkaz je dobře, jen stojíš ve složce \`${there}\` a krok vychází z \`${step.from}\`. Dostaneš se tam přes \`cd ${step.from}\`.`;

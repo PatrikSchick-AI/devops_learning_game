@@ -713,6 +713,10 @@ test('rada neopravuje, co už platí, a u chyby pojmenuje pravou příčinu', as
     ['uzivatele', 'g-w', ['chmod g=w /srv/krypta/mapy'], /`chmod g\+rwx \/srv\/krypta\/mapy`/],
     ['kde-jsem', 'relativni', ['cd /logs'], /`cd logs` bez lomítka/],
     ['prava', 'nobody', ['cd ~', 'sudo -u nobody cat config.ini'], /Napiš celou cestu/],
+    ['uzivatele', 'skupina', ['sudo groupadd mapy; sudo usermod -aG jana mapy'], /přehozené: za `-aG` patří nejdřív skupina/],
+    ['soubory', 'cp-r', ['mv ~/pokus ~/pokus-zaloha; ls ~/pokus-zaloha'], /`cp -r ~\/pokus-zaloha ~\/pokus`/],
+    ['soubory', 'sam', ['cp -r ~/stahovani ~/zaloha; mv ~/stahovani/drak.map ~/mapy'], /`mv ~\/mapy ~\/stahovani\/drak\.map`.*`mkdir ~\/mapy`/],
+    ['prava', 'sam', ['sudo -u nobody cat /srv/turnaj/losovani.sh'], /Odmítnutý je účet `nobody`, ne ty/],
     ['sluzby', 'enable', ['sudo systemctl enable kripta'], /`kripta\.service` systemd nezná/],
     ['sluzby', 'sam', ['sudo useradd -r turnaj; pkill turnaj-server', ['/etc/systemd/system/turnaj.service', unit('[Servce]')], 'sudo systemctl daemon-reload', 'sudo systemctl enable --now turnaj'], /soubor služby nevzal/],
   ]) {
@@ -721,6 +725,29 @@ test('rada neopravuje, co už platí, a u chyby pojmenuje pravou příčinu', as
     assert.equal(course.stepOf(S).id, step, slip.join('; '));
     assert.match(S.course.advice, says, slip.join('; '));
   }
+});
+
+test('výklad mluví o výpisu jen k tomu, kdo napsal, co krok ukazuje', async () => {
+  for (const { id } of LINUX_COURSE.lessons) assert.equal((await atTask(id)).box.S.course.apart, undefined, id);
+  for (const [id, step, ...lines] of [
+    ['procesy', 'term', 'kill -9 2214', 'rm /srv/krypta/nahledy.lock', 'ls /srv/krypta/*.lock'],
+    ['cteni', 'find', 'cd /srv/krypta', "find . -name '*.map'"],
+    ['cteni', 'grep', 'grep -i error /srv/krypta/logs/server.log'],
+    ['uzivatele', 'chown', 'chmod g+w /srv/krypta/mapy', 'sudo chown deploy:mapy /srv/krypta/mapy', 'ls -ld /srv/krypta/mapy'],
+  ]) {
+    const { S } = at(id, step);
+    type(S, ...lines);
+    assert.deepEqual(S.course.apart, [step], lines.join('; '));
+  }
+});
+
+test('zavřít složku služby před ostatními je správné řešení, ne závada', async () => {
+  const { S, go } = await task('sluzby');
+  go('sudo useradd -r -s /usr/sbin/nologin turnaj', 'sudo chown -R turnaj:turnaj /srv/turnaj', 'sudo chmod 750 /srv/turnaj');
+  assert.equal(S.course.advice, null);
+  assert.equal(goals(S)[1], true);
+  go('sudo chmod 600 /srv/turnaj'); // teď do ní nesmí ani služba
+  assert.match(S.course.advice, /`sudo chmod \+rx \/srv\/turnaj`/);
 });
 
 test('hlášky a čísla procesů odpovídají Ubuntu 24.04', () => {

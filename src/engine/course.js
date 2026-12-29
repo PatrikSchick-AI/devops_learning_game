@@ -59,6 +59,7 @@ export const nextLesson = (S) => { const { course, number } = lessonOf(S); retur
 function prepare(S) {
   S.course.mark = S.course.count;
   S.course.tries = 0;
+  delete S.course.typed;
   const note = stepOf(S)?.begin?.(S);
   if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
@@ -94,7 +95,7 @@ const described = (S, { shows = [] }, output) => {
   return shows.every((piece) => (typeof piece === 'function' ? piece(S, output) : typeof piece === 'string' ? screen.includes(piece) : piece.test(screen)));
 };
 /** K cíli vede víc cest a ne každá vypíše totéž. Vysvětlení pak nesmí tvrdit, že to hráč vidí. */
-const APART = 'Krok platí, jen jsi na to šel jinak, takže tvůj poslední výpis vypadá jinak. Kdo jde přesně podle kroků, vidí tohle: ';
+const APART = 'Krok platí, jen jsi na to šel jinak, takže tvůj výpis může vypadat jinak. Kdo jde přesně podle kroků, vidí tohle: ';
 const resultOf = (S, { id, result }) => (result && S.course.apart?.includes(id) ? APART + result : result ?? null);
 
 /** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
@@ -185,6 +186,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   };
   try {
     game.run(S, text, undefined, ask);
+    S.course.typed = `${S.course.typed ?? ''}\n${text}`.slice(-4000); // co hráč napsal v tomhle kroku
     if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;

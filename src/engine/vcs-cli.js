@@ -568,8 +568,7 @@ const VERBS = {
     const theirs = isHead(name) || badBranch(name) ? null : tip(repo, `remotes/origin/${name}`);
     if (!theirs && !tip(repo, `heads/${name}`)) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${farName(repo, name) ? `remote branch 'origin/${farName(repo, name)}'` : isHead(name) ? `'refs/heads/${repo.head}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
     busy();
-    const already = name === repo.head;
-    const first = !already && !tip(repo, `heads/${name}`);
+    const [already, first] = [name === repo.head, name !== repo.head && !tip(repo, `heads/${name}`)];
     if (first) repo.refs[`heads/${name}`] = theirs;
     switchTo(at, name);
     if (first) ctx.out(follow(at, name, name));

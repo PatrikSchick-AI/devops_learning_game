@@ -224,8 +224,7 @@ test('rada pojmenuje, co se stalo, a slepou uličku vrátí tlačítkem', async 
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'git merge --no-edit pokus'), /Začít úkol znovu/);
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'sed -i s/bile/cerne/ styl.txt', 'git commit -am noc', 'git switch -c noc', 'git switch main', 'git revert --no-edit HEAD', 'git switch noc', 'git merge --no-edit main'), /zase bílé/);
   assert.doesNotMatch(await hint('vetve', 'sam', 'cd ~/web', 'git branch -d main'), /git switch main/);
-  assert.match(await hint('konflikt', 'naraz', 'git switch mlha', 'git status'), /`git switch main`/);
-  for (const [step, said, ...lines] of [['naraz', /není, kde má být.*Od začátku/s, 'cd ~', 'rm -rf hra', 'ls'], ['zruseni', /zrušit nejde.*Od začátku/, 'git commit -am x'], ['co-ceka', /--abort`, ten ale zahodí/, 'git merge mlha']]) assert.match(await hint('konflikt', step, ...lines), said);
+  for (const [step, said, ...lines] of [['naraz', /`git switch main`/, 'git switch mlha', 'git status'], ['naraz', /není, kde má být.*Od začátku/s, 'cd ~', 'rm -rf hra', 'ls'], ['zruseni', /zrušit nejde.*Od začátku/, 'git commit -am x'], ['co-ceka', /--abort`, ten ale zahodí/, 'git merge mlha'], ['reseni', /smazaná, vrať ji přes `git restore mapa\.txt`/, 'git merge --abort', 'rm mapa.txt']]) assert.match(await hint('konflikt', step, ...lines), said);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git commit -am Hodiny', 'git push'), /git pull --no-rebase --no-edit/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git pull'), /Nejdřív ji ulož commitem/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git restore .', 'git pull'), /`pravidla.md`, je pryč.*Začít úkol znovu/);
@@ -340,7 +339,7 @@ test('krok nepustí dál, když se v něm ztratily cizí řádky, a poradí, jak
   await through('co-se-zmenilo', 'uprava',
     [['nano mapa.txt', ['4. Sklep\n'], 'git status'], 'uprava', /čtyři místa/],
     [['nano mapa.txt', ['1. Brána\n2. Temná chodba\n3. Knihovna\n4. Mučírna\n'], 'git status'], 'rozdil']);
-  await through('pull-request', 'vlastni-vetev', [['cd ~', CLONE], 'vlastni-vetev', /Takový repozitář na serveru není/]); // server úkolu vznikne až s ním, kroky mu neublíží
+  await through('pull-request', 'vlastni-vetev', [['cd ~', CLONE], 'vlastni-vetev', /Takový repozitář na serveru není/], [['cd ~/hra', 'git switch -c pasti', 'echo > pasti.txt', 'git add pasti.txt', 'git commit -m x'], 'vlastni-vetev', /nic není/]); // server úkolu vznikne až s ním, kroky mu neublíží
   const trap = (text) => ['nano pasti.txt', [text], 'git commit -am x', 'git push'];
   await through('pull-request', 'oprava',
     [['echo "Varování: prasklá podlaha" > pasti.txt', 'git commit -am v', 'git push'], 'oprava', /chybí „Jáma v chodbě“/],
@@ -359,6 +358,8 @@ test('krok nepustí dál, když se v něm ztratily cizí řádky, a poradí, jak
     [[change('A'), 'git switch main', change('B'), 'git push', 'git switch pasti', ...trap(TRAP + WARNING)], 'oprava', /nesloučí.*`git merge --no-edit origin\/main`/],
     [['git fetch', 'git merge --no-edit origin/main', 'nano README.md', ['A\nB\n'], 'git commit -am x', 'git push'], 'slouceno'], [onMain, 'uklid']);
   assert.match(termText(clash), /\nA\nB\n/);
+  assert.doesNotMatch(JSON.stringify(clash.hosts[GITHUB].git), /<<<<<<</, 'kontrola kroku na server nic nezapsala');
+  await through('vraceni', 'tvrde', [['echo A >> README.md; git commit -am A', 'git reset --hard HEAD~1', 'git log --oneline'], 'tvrde', /o jeden commit zpátky/]);
   const S = await through('vraceni', 'moc',
     [['echo "5. Věž" > mapa.txt', 'git add .', 'git status'], 'moc', /chybí „1\. Brána“.*`>` místo `>>`/],
     // Oprava v editoru se do připravených změn nedostane sama a commit by uložil zkrácenou mapu.

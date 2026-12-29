@@ -569,7 +569,7 @@ const l3 = {
       check: (S) => { const repo = at(S); return Boolean(repo) && has(saved(repo, 'mapa.txt'), TOWER) && repo.log.some(({ id }) => !contains(repo, tip(repo), id) && commitAt(repo, id).msg.startsWith('Revert')) && disk(S, `${HRA}/mapa.txt`) === saved(repo, 'mapa.txt') && read(S, `${HRA}/mapa.txt`, TOWER); }, shows: [TOWER, (S, output) => !output.includes('6. Půda')], done: 'větev stojí zase na věži a revert v ní není',
       result: 'Věž je zpátky a revert z větve zmizel. S ním ale zmizela i rozepsaná půda. To je na `reset --hard` to nebezpečné: neuložené změny ve sledovaných souborech zahodí a na nic se neptá.',
       link: ['git reset: --hard', option('git-reset', '--hard')],
-      tip: (S) => (Boolean(at(S)) && !towerIn(at(S)) && undone(S) ? `Vrátil ses moc daleko, commit s věží ve větvi není. ${goBack(S, 'příkazy kroku znovu')}` : rescue(S, 'mapa.txt') ?? (at(S) && tip(at(S)) === undone(S) && /reset --hard/.test(S.history.at(-1) ?? '') ? 'Stojíš na revertu, věž je ještě o jeden commit zpátky. Pusť příkazy kroku znovu.' : null)),
+      tip: (S) => (Boolean(at(S)) && !towerIn(at(S)) && undone(S) ? `Vrátil ses moc daleko, commit s věží ve větvi není. ${goBack(S, 'příkazy kroku znovu')}` : rescue(S, 'mapa.txt') ?? (at(S) && tip(at(S)) === undone(S) && /reset --hard/.test(S.history.slice(-2).join()) ? 'Stojíš na revertu, věž je ještě o jeden commit zpátky. Pusť příkazy kroku znovu.' : null)),
     }, {
       id: 'denik', title: 'Najdi vyhozený commit', on: 'notebook',
       why: 'Commit vyhozený z větve hned nezmizí. Git si na tvém počítači píše deník, kde všude jsi stál, a říká mu reflog.',
@@ -766,7 +766,7 @@ const PRICES_DONE = ['meč: 20', 'štít: 15', 'lektvar: 8', 'luk: 30'];
 function unasked(S) {
   const repo = at(S);
   if (!repo || repo.doing || together(repo, 'mlha') || disk(S, `${HRA}/mapa.txt`) === saved(repo, 'mapa.txt')) return null;
-  return `Sloučení teď neběží, takže Git tvoji úpravu jako řešení nebere. Ulož ji commitem, ať o ni nepřijdeš: ${keep(S)}. Potom pusť \`git merge --no-edit mlha\` a konflikt vyřeš.`;
+  return `Sloučení teď neběží, takže Git tvoji úpravu jako řešení nebere. ${disk(S, `${HRA}/mapa.txt`).trim() ? `Ulož ji commitem, ať o ni nepřijdeš: ${keep(S)}` : 'Mapa je prázdná nebo smazaná, vrať ji přes `git restore mapa.txt`'}. Potom pusť \`git merge --no-edit mlha\` a konflikt vyřeš.`;
 }
 const together = (repo, branch) => Boolean(repo) && !repo.doing && contains(repo, tip(repo, 'heads/main'), tip(repo, `heads/${branch}`));
 const l5 = {
@@ -1008,7 +1008,7 @@ const LIGA_HISTORY = [
 const cheap = (repo) => { const text = saved(repo, 'pravidla.txt', 'oprava'); return keeps(text, ...linesOf(LIGA.rules)) && only(text, /^startovné ?[:=–-]|startovné.*\d.*minc/i, 'Startovné: 100 mincí'); };
 const planned = (repo) => { const text = saved(repo, 'rozpis.txt', 'oprava'); return !torn(text) && only(text, /(kolo|finále)( ?[:–-]|.*\d:\d)/i, ...LIGA_PLAN) && keeps(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.'); };
 const openPull = (S, name, head) => hub(S, name).pulls.findLast((one) => one.head === head && one.base === 'main') ?? null;
-const bare = (S) => (at(S) && tip(at(S), 'heads/pasti') && !filled(at(S), 'pasti.txt', 'pasti') ? 'V `pasti.txt` ve větvi pasti nic není, Kuba by neměl co číst. Napiš tam past, ulož ji commitem a pošli.' : null);
+const bare = (S) => (at(S) && get(filesAt(at(S), tip(at(S), 'heads/pasti')), 'pasti.txt') && !filled(at(S), 'pasti.txt', 'pasti') ? 'V `pasti.txt` ve větvi pasti nic není, Kuba by neměl co číst. Napiš tam past, ulož ji commitem a pošli.' : null);
 /** Řádky, které v pasti.txt na serveru byly, když ji Kuba četl. V opravě mají zůstat. */
 const reviewed = (S) => linesOf(S.facts['kuba:pasti'] ?? '');
 /** Soubory po sloučení větve do main na serveru. Když se obě strany perou, null: tlačítko na webu pak nejde zmáčknout. */
@@ -1018,10 +1018,11 @@ function merged(repo, head) {
   const made = common.length === 1 && mergeFiles(repo, ...[common[0], ...sides].map((id) => filesAt(repo, id)), ['main', head]);
   return made && !made.unable && !namesOf(made.unmerged).length ? made.files : null;
 }
+/** Šla by větev pasti sloučit? Zkouší se to na kopii, kontrola smí svět jen číst. */
+const mergeable = (S) => { const repo = hub(S, 'hra'); return Boolean(merged({ ...repo, objects: { ...repo.objects } }, 'pasti')); };
 /** Kuba pull request sloučí a větev na serveru smaže, jak se to na GitHubu dělá tlačítky. */
 function kubaMerges(S, name, head) {
-  const repo = hub(S, name);
-  const pull = openPull(S, name, head);
+  const [repo, pull] = [hub(S, name), openPull(S, name, head)];
   const [files, ends] = [merged(repo, head), [tip(repo), tip(repo, `heads/${head}`)]];
   if (!pull || !files) return;
   repo.refs['heads/main'] = saveCommit(repo, { files, parents: ends, who: KUBA, at: S.clock, msg: `Merge pull request #${pull.number} from krypta/${head}\n\n${pull.title}` });
@@ -1039,7 +1040,7 @@ const l7 = {
       command: `git switch -c pasti\necho "Jáma v chodbě" > pasti.txt\ngit add pasti.txt\ngit commit -m "Přidej pasti"`, parts: [['pasti', 'jméno větve, uvidí ho i ostatní, takže ať něco říká']],
       check: (S) => Boolean(at(S)) && filled(at(S), 'pasti.txt', 'pasti'), shows: ['[pasti '], done: 've větvi pasti je první commit',
       result: 'Zatím o větvi víš jen ty. Na serveru není.',
-      link: ['Pro Git: jak se na GitHubu spolupracuje', book(PULLS, '_github_flow')],
+      link: ['Pro Git: jak se na GitHubu spolupracuje', book(PULLS, '_github_flow')], tip: bare,
     }),
     ...inGame('pasti', {
       id: 'vetev-na-server', title: 'Pošli větev na server', on: 'notebook',
@@ -1068,14 +1069,13 @@ const l7 = {
       id: 'oprava', title: 'Doplň, co chtěl', on: 'notebook',
       why: 'Nový pull request kvůli tomu nezakládej. Patří k větvi, takže stačí poslat další commit do ní.',
       command: `echo "${WARNING}" >> pasti.txt\ngit commit -am "Přidej varování před jámou"\ngit push`, parts: [['git push', 'díky -u už ví kam']],
-      check: (S) => { const [had, now] = [reviewed(S), linesOf(saved(hub(S, 'hra'), 'pasti.txt', 'pasti'))]; return keeps(now.join('\n'), ...had) && now.some((one) => !had.includes(one) && WARNS.test(one)) && Boolean(merged(hub(S, 'hra'), 'pasti')); }, shows: ['pasti -> pasti'], done: 'oprava je ve větvi na serveru',
+      check: (S) => { const [had, now] = [reviewed(S), linesOf(saved(hub(S, 'hra'), 'pasti.txt', 'pasti'))]; return keeps(now.join('\n'), ...had) && now.some((one) => !had.includes(one) && WARNS.test(one)) && mergeable(S); }, shows: ['pasti -> pasti'], done: 'oprava je ve větvi na serveru',
       result: 'Pull request se doplnil sám a Kuba v něm vidí i nový commit.',
       link: ['Pro Git: úpravy v pull requestu', book(PULLS, '_iterating_on_a_pull_request')],
       tip(S) {
-        const [had, text] = [reviewed(S), saved(at(S), 'pasti.txt', 'pasti')];
+        const [had, text, server] = [reviewed(S), saved(at(S), 'pasti.txt', 'pasti'), saved(hub(S, 'hra'), 'pasti.txt', 'pasti')];
         const gone = shrunk(S, 'pasti.txt', text, ...had);
-        const server = saved(hub(S, 'hra'), 'pasti.txt', 'pasti');
-        if (keeps(server, ...had) && WARNS.test(server) && !merged(hub(S, 'hra'), 'pasti')) return 'Varování na serveru je, ale větev `pasti` tam změnila totéž místo co `main`, a takovou Kuba tlačítkem nesloučí. Spoj je u sebe: `git fetch` a `git merge --no-edit origin/main`. Konflikt vyřeš, ulož a pošli.';
+        if (keeps(server, ...had) && WARNS.test(server) && !mergeable(S)) return 'Varování na serveru je, ale větev `pasti` tam změnila totéž místo co `main`, a takovou Kuba tlačítkem nesloučí. Spoj je u sebe: `git fetch` a `git merge --no-edit origin/main`. Konflikt vyřeš, ulož a pošli.';
         return gone ? `${gone} Pošli to přes \`git push\`.` : linesOf(text).some((one) => !had.includes(one)) && !torn(text) && !WARNS.test(text) ? `Kuba chce v \`pasti.txt\` řádek s varováním. Připiš ho: \`echo "${WARNING}" >> pasti.txt\`, ulož commitem a pošli.` : null;
       },
     }),

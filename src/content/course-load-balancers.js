@@ -3,7 +3,7 @@
 import { explain } from './course-errors.js';
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, curl, draft, given, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, testKey, webKey, whole } from '../engine/nginx.js';
+import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, answersTo, curl, draft, given, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, testKey, webKey, whole } from '../engine/nginx.js';
 
 // ---------------------------------------------------------------- odkazy
 
@@ -81,19 +81,30 @@ const shares = (found) => Object.entries(found).map(([who, count]) => `${/^\d/.t
 const pooled = (conf, name) => poolOf(conf, name, LB);
 /**
  * Null, když se weby o hráče dělí přesně v poměru `wanted`, jinak věta o tom, jak to teď dopadá.
- * Zkouší celá kola vah: v kratší zkoušce by váhy 5 a 2 vypadaly jako 2 a 1.
+ * Zkouší celá kola vah: v kratší zkoušce by váhy 5 a 2 vypadaly jako 2 a 1. Kola delší než 40 jen dopočítá z vah.
  */
 function skewed(S, wanted, name = PLAY) {
-  const weights = (pooled(loaded(lb(S)), name)?.servers ?? []).filter(({ down, backup }) => !down && !backup).map(({ weight }) => weight);
-  const round = Math.min(weights.reduce((sum, one) => sum + one, 0) / weights.reduce(gcd, 0) || 1, 40);
+  const parts = {};
+  for (const one of pooled(loaded(lb(S)), name)?.servers ?? []) {
+    const who = websOf(S).find(({ priv }) => priv === one.ip)?.name ?? one.ip;
+    if (!one.down && !one.backup) parts[who] = (parts[who] ?? 0) + one.weight;
+  }
+  const total = Object.values(parts).reduce((sum, one) => sum + one, 0);
+  const whole = total / Object.values(parts).reduce(gcd, 0) || 1;
+  const round = Math.min(whole, 40);
   const each = Object.values(wanted).reduce((sum, one) => sum + one);
   const times = round * Math.ceil(6 / (round * each));
   const found = tally(S, times * each, name);
-  return same(found, Object.fromEntries(Object.entries(wanted).map(([who, part]) => [who, part * times]))) ? null : `Když přijde ${times * each} požadavků, dostane ${shares(found)}.`;
+  if (!same(found, Object.fromEntries(Object.entries(wanted).map(([who, part]) => [who, part * times])))) return `Když přijde ${times * each} požadavků, dostane ${shares(found)}.`;
+  if (Object.entries(wanted).every(([who, part]) => parts[who] * each === part * total)) return null;
+  const count = whole * Math.ceil(5 / whole);
+  return `Když přijde ${count} požadavků, dostane ${shares(Object.fromEntries(Object.entries(parts).map(([who, part]) => [who, (part * count) / total])))}.`;
 }
 /** Servery skupiny, do které jde hra: jejich adresy, porty a volby. */
 const group = (S, conf = loaded(lb(S))) => pooled(conf, PLAY)?.servers ?? [];
 const member = (S, n, conf) => group(S, conf).find((one) => one.ip === ip(n));
+/** Neposílá balancer na web-0`n` nikoho kvůli nastavení, ne proto, že web zrovna stojí? */
+const resting = (S, n) => running(lb(S), 'nginx') && !group(S).some((one) => one.ip === ip(n) && !one.down);
 /** Proč web-0`n` ještě není záloha, nebo null. */
 function notSpare(S, n) {
   const one = member(S, n);
@@ -102,7 +113,7 @@ function notSpare(S, n) {
   if (one.down) return `web-0${n} je odstavený přes \`down\`, takže nedostane nikoho, ani když ostatní spadnou. Zálohu z něj udělá volba \`backup\`.`;
   return one.backup ? null : `web-0${n} teď dostává hráče normálně. Zálohu z něj udělá volba \`backup\`.`;
 }
-const knows = (S, name) => Boolean(loaded(lb(S))?.sites.some(({ names }) => names.includes(name)));
+const knows = (S, name) => Boolean(loaded(lb(S))?.sites.some(({ names }) => answersTo(names, name)));
 /** Kolik serverů teď vyřizuje pomalý požadavek. */
 const busy = (S) => Object.values(lb(S).lb.peers).flat().filter(({ open }) => open.some((until) => until > S.clock)).length;
 /** Kolik požadavků z notebooku se zaměstnanému serveru vyhnulo. */
@@ -203,11 +214,11 @@ function asleep(S, step) {
 
 // ---------------------------------------------------------------- úkoly
 
-/** Jméno, pod kterým zůstane soubor hráče vedle. Cizí obsah nikdy nepřepíše. */
+/** Volné jméno, pod kterým zůstane soubor hráče vedle. Obsazené přeskočí, i kdyby v něm bylo totéž. */
 function aside(fs, path) {
   for (let n = 1; ; n += 1) {
     const name = `${path}.moje${n > 1 ? n : ''}`;
-    if (!fs[name] || fs[name].c === fs[path].c) return name;
+    if (!fs[name]) return name;
   }
 }
 /**
@@ -602,19 +613,19 @@ const l4 = {
       id: 'odstav', title: 'Odstav server dopředu', on: 'lb-01', window: 2,
       why: 'Kdybys web-01 prostě vypnul, nginx by na to přišel až na něčím požadavku. Navíc by se přerušily požadavky, které web-01 zrovna vyřizuje. Volba `down` ho vyřadí předem: nové požadavky na něj nejdou a rozdělané doběhnou.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, RESTING], parts: [[`server ${ip(1)}:8080 down;`, 'server ve skupině zůstává, jen na něj nic neposílej'], [LOAD, 'kontrola a načtení']],
-      check: (S) => settled(S) && !tally(S, 6)['web-01'] && ['web-02', 'web-03'].every((name) => tally(S, 6)[name]), shows: ['test is successful'], done: 'na web-01 už žádný požadavek nejde',
+      check: (S) => settled(S) && resting(S, 1) && ['web-02', 'web-03'].every((name) => tally(S, 6)[name]), shows: ['test is successful'], done: 'na web-01 už žádný požadavek nejde',
       result: 'Řádek by šel i smazat, ale takhle je vidět, že web-01 existuje a jen odpočívá. Vrátíš ho smazáním jednoho slova.',
       link: ['nginx: down', upstream('down')],
-      advice: (S) => (tally(S, 6)['web-01'] ? `Na web-01 pořád chodí požadavky. Na konec jeho řádku, před středník, patří \`down\`.` : 'Odstavený má být jen web-01, web-02 a web-03 mají hráče obsluhovat dál.'),
+      advice: (S) => (!resting(S, 1) ? `Balancer s web-01 pořád počítá. Na konec jeho řádku, před středník, patří \`down\`.` : 'Odstavený má být jen web-01, web-02 a web-03 mají hráče obsluhovat dál.'),
     },
     {
       id: 'restart', title: 'Restartuj ho za provozu', on: 'notebook', window: 1,
       why: 'Teď si s web-01 můžeš dělat, co chceš. Restartuj celý stroj a podívej se, kdo hráče obsluhuje.',
       command: `ssh web-01 sudo reboot\n${loop(4)}`, parts: [['sudo reboot', 'restartuje celý server; spojení se tím přeruší, to je v pořádku'], ['for i in 1 2 3 4; do … done', 'čtyři hráči, kteří přišli po něm']],
-      check: (S) => Boolean(web(S, 1).booted) && [2, 3].every((n) => given(S, 'notebook').some(({ by }) => by === `web-0${n}`)) && seen(S, 'notebook', 'Tady web-02.', 'Tady web-03.'), shows: ['Tady web-02.', 'Tady web-03.'], done: 'web-01 se restartoval a hráče obsluhují web-02 a web-03',
+      check: (S) => Boolean(web(S, 1).booted) && resting(S, 1) && [2, 3].every((n) => given(S, 'notebook').some(({ by }) => by === `web-0${n}`)) && seen(S, 'notebook', 'Tady web-02.', 'Tady web-03.'), shows: ['Tady web-02.', 'Tady web-03.'], done: 'web-01 se restartoval a hráče obsluhují web-02 a web-03',
       result: 'Hráče obsluhují web-02 a web-03. Na odstavený web-01 balancer nikoho neposílá, takže jeho restart nikdo nepoznal a v `error.log` kvůli němu nepřibyl ani řádek. Ve hře příkaz počká, až stroj naběhne. Ve skutečnosti se terminál vrátí hned a web chybí ještě půl minuty nebo déle. Takhle po jednom obejdeš všechny servery: odstavit, opravit, vrátit.',
       link: ['nginx: down', upstream('down')],
-      advice: (S) => (web(S, 1).booted ? 'Restart proběhl. Ještě se čtyřikrát zeptej hry.' : null),
+      advice: (S) => (!resting(S, 1) ? `Balancer s web-01 zase počítá, takže na něj posílá hráče. Na lb-01 vrať v \`${FILE}\` na konec jeho řádku \`down\` a nginx načti: \`${LOAD}\`.` : web(S, 1).booted ? 'Restart proběhl. Ještě se čtyřikrát zeptej hry.' : null),
     },
     {
       id: 'vahy', title: 'Dej silnějšímu víc a jeden si nech bokem', on: 'lb-01', window: 2,
@@ -649,7 +660,7 @@ const l4 = {
       id: 'sam', title: 'Teď sám: disk, který dosluhuje', begin: (S) => plant(S, WEIGHTS, TRIO),
       why: `web-02 hlásí, že mu odchází disk, a technik ho jde vyměnit. Kurz ti pustil všechny weby a skupina je zase bez voleb. web-01 je dvakrát silnější než web-03. A přibyl server web-04 s adresou \`${ip(4)}\` a hrou na portu 8080, který má být jen záloha.`,
       goals: [
-        { text: 'Na web-02 nejde žádný požadavek a služba krypta-web je na něm zastavená.', check: (S) => !running(web(S, 2), 'web') && !group(S).some((one) => one.ip === ip(2) && !one.down) },
+        { text: 'Na web-02 nejde žádný požadavek a služba krypta-web je na něm zastavená.', check: (S) => !running(web(S, 2), 'web') && resting(S, 2) },
         { text: 'web-01 dostává přesně dvakrát víc požadavků než web-03 a nikdo nedostane chybu.', check: (S) => !skewed(S, DOUBLE) },
         { text: 'web-04 odpovídá, jen když nejede ani web-01, ani web-03.', check: (S) => ['web-01', 'web-03'].every((name, i) => !tally(without(S, i ? 3 : 1), 4)['web-04']) && same(tally(without(S, 1, 3), 4), { 'web-04': 4 }) },
         LIVE,

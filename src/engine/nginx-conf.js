@@ -116,8 +116,10 @@ function workers(read, [count], at) {
   if (!['auto', '1'].includes(count)) beyond('jiný počet workerů než jeden', at);
 }
 
+/** Jména skupin a adresy porovnává nginx bez ohledu na velká a malá písmena. */
+const alike = (a, b) => a.toLowerCase() === b.toLowerCase();
 function group(read, [name], at) {
-  if (read.conf.groups.some((one) => one.name === name)) fail(`duplicate upstream "${name}" in ${at}`);
+  if (read.conf.groups.some((one) => alike(one.name, name))) fail(`duplicate upstream "${name}" in ${at}`);
   const made = { name, method: null, servers: [], at };
   read.conf.groups.push(made);
   return made;
@@ -188,7 +190,7 @@ function place(read, words, at, node) {
   const path = words.length === 2 ? words[1] : glued;
   if (!['', '=', '^~', '~', '~*'].includes(kind)) fail(`invalid location modifier "${kind}" in ${at}`);
   if (kind.startsWith('~') || path.startsWith('@')) beyond('regulární výraz nebo pojmenované místo v location', at);
-  if (node.places.some((one) => one.path === path && (one.kind === '=') === (kind === '='))) fail(`duplicate location "${path}" in ${at}`);
+  if (node.places.some((one) => one.path === path && (one.kind === '=') === (kind === '='))) read.twice ??= `duplicate location "${path}" in ${at}`;
   const made = { kind, path, headers: null, parent: node };
   node.places.push(made);
   return made;
@@ -200,12 +202,12 @@ function inside(read, words, at) {
 }
 function pass(read, [url], at, node) {
   if (node.pass) fail(`"proxy_pass" directive is duplicate in ${at}`);
-  if (url.includes('$') || url.startsWith('https://')) beyond('proměnná nebo https v proxy_pass', at);
-  if (!url.startsWith('http://')) fail(`invalid URL prefix in ${at}`);
+  if (url.includes('$') || /^https:\/\//i.test(url)) beyond('proměnná nebo https v proxy_pass', at);
+  if (!/^http:\/\//i.test(url)) fail(`invalid URL prefix in ${at}`);
   const [, host, port, uri] = /^([^:/?]*)(?::([^/?]*))?(.*)$/.exec(url.slice(7));
   if (port !== undefined && !isPort(port)) fail(`invalid port in upstream "${url.slice(7)}" in ${at}`);
   if (!host) fail(`no host in upstream "${url.slice(7)}" in ${at}`);
-  node.pass = { host, port: port === undefined ? null : Number(port), uri: uri || null, at };
+  node.pass = { host, scheme: url.slice(0, 7), port: port === undefined ? null : Number(port), uri: uri || null, at };
 }
 function answers(read, [code, text = null], at, node) {
   if (node.returns) return; // první return vyhraje
@@ -262,16 +264,18 @@ function link(read) {
   for (const one of conf.sites.flatMap(({ places }) => places)) {
     if (!one.pass) continue;
     const { host, port, at } = one.pass;
-    const own = conf.groups.find(({ name }) => name === host);
+    const own = conf.groups.find(({ name }) => alike(name, host));
     if (own && port !== null) fail(`upstream "${host}" may not have port ${port} in ${at}`);
     const ip = locate(read, host);
     if (!own && !ip) fail(`host not found in upstream "${host}" in ${at}`);
     const server = { weight: 1, max_fails: 1, fail_timeout: 10, backup: false, down: false, ip, port: port ?? 80, at };
-    one.pass.group = own ?? { name: port === null || port === 80 ? host : `${host}:${port}`, method: null, servers: [server], direct: true, at };
+    one.pass.shown = port === null || port === 80 ? host : `${host}:${port}`;
+    one.pass.group = own ?? { name: one.pass.shown, method: null, servers: [server], direct: true, at };
   }
+  if (read.twice) fail(read.twice);
   for (const { value, at } of read.values) {
     for (const [, braced, plain] of value.matchAll(VARIABLE)) {
-      const name = braced ?? plain;
+      const name = (braced ?? plain)?.toLowerCase();
       if (!name) continue;
       if (KNOWN.includes(name) || name.startsWith('http_')) continue;
       if (OTHER.test(name)) beyond(`proměnná $${name}`, at);
@@ -315,4 +319,4 @@ export function parse(files, own = []) {
   return conf;
 }
 /** Dosadí proměnné. */
-export const fill = (text, values) => text.replace(VARIABLE, (whole, braced, plain) => (braced ?? plain ? values(braced ?? plain) : null) ?? '');
+export const fill = (text, values) => text.replace(VARIABLE, (whole, braced, plain) => (braced ?? plain ? values((braced ?? plain).toLowerCase()) : null) ?? '');

@@ -34,6 +34,30 @@ http {
 }
 `;
 const WELCOME = '/usr/share/nginx/html/index.html';
+const WELCOME_TEXT = `<!DOCTYPE html>
+<html>
+<head>
+<title>Welcome to nginx!</title>
+<style>
+html { color-scheme: light dark; }
+body { width: 35em; margin: 0 auto;
+font-family: Tahoma, Verdana, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<h1>Welcome to nginx!</h1>
+<p>If you see this page, the nginx web server is successfully installed and
+working. Further configuration is required.</p>
+
+<p>For online documentation and support please refer to
+<a href="http://nginx.org/">nginx.org</a>.<br/>
+Commercial support is available at
+<a href="http://nginx.com/">nginx.com</a>.</p>
+
+<p><em>Thank you for using nginx.</em></p>
+</body>
+</html>
+`;
 const UNIT = '/etc/systemd/system/krypta-web.service';
 
 // ---------------------------------------------------------------- svět
@@ -41,7 +65,7 @@ const UNIT = '/etc/systemd/system/krypta-web.service';
 /** Udělá ze serveru balancer s nginxem. `text` je obsah conf.d/krypta.conf. `names` jsou stroje, které zná z /etc/hosts. */
 export function addBalancer(S, host, text, names = []) {
   Object.assign(host.fs, {
-    '/etc/nginx': vfs.dir(), [CONF]: vfs.dir(), [MAIN]: vfs.file(MAIN_TEXT), [`${CONF}/krypta.conf`]: vfs.file(text), '/var/log/nginx': vfs.dir(), [WELCOME]: vfs.file('<h1>Welcome to nginx!</h1>\n'),
+    '/etc/nginx': vfs.dir(), [CONF]: vfs.dir(), [MAIN]: vfs.file(MAIN_TEXT), [`${CONF}/krypta.conf`]: vfs.file(text), '/var/log/nginx': vfs.dir(), [WELCOME]: vfs.file(WELCOME_TEXT),
     '/etc/hosts': vfs.file(`127.0.0.1 localhost\n127.0.1.1 ${host.name}\n${names.map((name) => `${S.hosts[name].priv} ${name}\n`).join('')}`),
   });
   host.lb = { files: {}, pid: 0, serial: 0, failed: false, peers: {}, given: [] };
@@ -97,6 +121,17 @@ function append(host, path, line) {
   const node = host.fs[path];
   if (node?.t !== 'f') return; // smazaný log drží nginx otevřený, dokud se nenačte znovu
   node.c = `${node.c}${line}\n`.split('\n').slice(-600).join('\n');
+}
+const moment = (line) => Date.parse(`${(/\[(\d+)\/(\w+)\/(\d+):([\d:]+)/.exec(line) ?? []).slice(1).join(' ')} GMT`) / 1000 || 0;
+/** Požadavek zapíše nginx až ve chvíli `at`, kdy ho vyřídil. Pomalý proto patří až za ty, které ho mezitím předběhly. */
+function noteRequest(host, at, line) {
+  append(host, LOGS.access, line);
+  const node = host.fs[LOGS.access];
+  if (node?.t !== 'f') return;
+  const rows = node.c.split('\n').slice(0, -2);
+  let place = rows.length;
+  while (place && moment(rows[place - 1]) > at) place -= 1;
+  if (place < rows.length) node.c = `${rows.toSpliced(place, 0, line).join('\n')}\n`;
 }
 
 // ---------------------------------------------------------------- vybírání serveru
@@ -184,12 +219,14 @@ function siteAnswer(host, { path, headers, from }) {
   return say('Tady nic není.\n', 404);
 }
 
+const wild = (pattern, name) => (pattern.startsWith('.') ? name === pattern.slice(1) || name.endsWith(pattern) : pattern.startsWith('*.') ? name.endsWith(pattern.slice(1)) : pattern.endsWith('.*') && name.startsWith(pattern.slice(0, -1)));
+/** Patří jméno webu se jmény `names`, ať už celé, nebo přes hvězdičku? */
+export const answersTo = (names, name) => names.includes(name) || names.some((pattern) => wild(pattern, name));
 /** Web, kterému požadavek patří: nejdřív adresa a port, potom jméno. Bez shody první v pořadí, nebo `default_server`. */
 function siteFor(conf, ip, port, name) {
   const exact = conf.sites.filter(({ listen }) => listen.some((one) => one.ip === ip && one.port === port));
   const sites = exact.length ? exact : conf.sites.filter(({ listen }) => listen.some((one) => one.ip === '0.0.0.0' && one.port === port));
-  const wild = (pattern) => (pattern.startsWith('*.') ? name.endsWith(pattern.slice(1)) : pattern.endsWith('.*') && name.startsWith(pattern.slice(0, -1)));
-  return sites.find(({ names }) => names.includes(name)) ?? sites.find(({ names }) => names.some(wild)) ?? sites.find(({ listen }) => listen.some((one) => one.first && one.port === port)) ?? sites[0] ?? null;
+  return sites.find(({ names }) => names.includes(name)) ?? sites.find(({ names }) => answersTo(names, name)) ?? sites.find(({ listen }) => listen.some((one) => one.first && one.port === port)) ?? sites[0] ?? null;
 }
 
 /** Místo v nastavení webu, kam cesta patří: přesná shoda, jinak nejdelší začátek. */
@@ -232,7 +269,8 @@ function nginxAnswer(S, host, request, depth) {
     answer = text === undefined ? page(path === '/' ? 403 : 404) : { code: 200, type: 'text/html', body: text, size: bytes(text) };
   }
   if (answer.by) lb.given = [...lb.given, { from: request.asker, by: answer.by, dodged: Boolean(answer.dodged) }].slice(-60);
-  append(host, LOGS.access, `${from} - - [${accessTime(S.clock)}] "${method} ${path}${query} HTTP/1.1" ${answer.code} ${method === 'HEAD' ? 0 : answer.size} "-" "${headers['user-agent']}"`);
+  const at = S.clock + (answer.took ?? 0);
+  noteRequest(host, at, `${from} - - [${accessTime(at)}] "${method} ${path}${query} HTTP/1.1" ${answer.code} ${method === 'HEAD' ? 0 : answer.size} "-" "${headers['user-agent']}"`);
   return { ...answer, server: VERSION };
 }
 
@@ -240,10 +278,10 @@ function nginxAnswer(S, host, request, depth) {
 const GONE = { code: 499, type: '', body: '', size: 0, gone: true };
 /** Předá požadavek serveru ze skupiny. Když se s ním nespojí, zkusí další, dokud nějaký zbývá. */
 function forward(S, host, { place, values, log, path, query, method, headers, from, until = Infinity }, depth) {
-  const { group, uri } = place.pass;
+  const { group, uri, shown, scheme } = place.pass;
   const target = (uri === null ? path : uri + path.slice(place.path.length)) + query;
   const level = [place, place.parent, place.parent.parent].find((one) => one?.headers);
-  const set = Object.fromEntries([['host', group.name], ...(level?.headers ?? []).map(({ name, value }) => [name.toLowerCase(), fill(value, values(group.name))])]);
+  const set = Object.fromEntries([['host', shown], ...(level?.headers ?? []).map(({ name, value }) => [name.toLowerCase(), fill(value, values(shown))])]);
   const sent = { ...headers, ...set };
   const peers = members(host.lb, group);
   const pick = chooser(group, peers, from, S.clock);
@@ -260,18 +298,18 @@ function forward(S, host, { place, values, log, path, query, method, headers, fr
       const open = (one) => one.open.filter((end) => end > S.clock);
       const dodged = peers.some((other) => other.state !== state && open(other.state).length > open(state).length);
       state.open = [...open(state), ...(wait ? [S.clock + Math.min(wait, patience)] : [])];
-      return wait > patience ? GONE : { ...got, dodged };
+      return wait > patience ? { ...GONE, took: patience } : { ...got, dodged };
     }
     if (wait > patience) { S.clock = until; return GONE; }
     S.clock += wait;
-    log({ 104: 'recv() failed (104: Connection reset by peer) while reading response header from upstream', 110: 'upstream timed out (110: Connection timed out) while connecting to upstream', 111: 'connect() failed (111: Connection refused) while connecting to upstream', 113: 'connect() failed (113: No route to host) while connecting to upstream' }[got.broken], `http://${server.ip}:${server.port}${target}`);
+    log({ 104: 'recv() failed (104: Connection reset by peer) while reading response header from upstream', 110: 'upstream timed out (110: Connection timed out) while connecting to upstream', 111: 'connect() failed (111: Connection refused) while connecting to upstream', 113: 'connect() failed (113: No route to host) while connecting to upstream' }[got.broken], `${scheme}${server.ip}:${server.port}${target}`);
     const failed = page(got.broken === 110 ? 504 : 502);
     if (pick.single) return failed;
     Object.assign(state, { fails: state.fails + 1, accessed: S.clock, checked: S.clock });
     if (server.max_fails) state.effective = Math.max(0, state.effective - Math.trunc(server.weight / server.max_fails));
     if (left === 1) return failed;
   }
-  log('no live upstreams while connecting to upstream', `http://${group.name}${target}`);
+  log('no live upstreams while connecting to upstream', `${scheme}${group.name}${target}`);
   return page(502);
 }
 
@@ -392,7 +430,7 @@ function fetchOne(ctx, url, { flags, given, headers }, hops = 0) {
   }
   if (scheme === 'https') { format(0); return complain(35, 'OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number'); }
   if (got.took && !ctx.background) S.clock += got.took;
-  const head = headText(got, clock);
+  const head = headText(got, S.clock);
   talk(`* Connected to ${name} (${address}) port ${port}\n> ${method} ${path}${query} HTTP/1.1\n${Object.entries(sent).map(([key, value]) => `> ${key.replace(/(^|-)(\w)/g, (letter) => letter.toUpperCase())}: ${value}\n`).join('')}> \n${head.replace(/^/gm, '< ').replace(/< $/, '')}`);
   if (flags.has('L') && got.location && hops < 10) return fetchOne(ctx, got.location, { flags, given, headers }, hops + 1);
   talk(`* Connection #0 to host ${name} left intact\n`);

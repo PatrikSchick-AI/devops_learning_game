@@ -28,7 +28,7 @@ const write = (S, text, path = FILE) => type(S, `sudo nano ${path}`, [text]);
 
 test('nginx a curl vypíšou totéž co skutečný nginx 1.24 z Ubuntu 24.04 a posílají požadavky ve stejném pořadí', () => {
   addTopic({ id: 'zkouska-nginx', lessons: [{ id: 'zkouska-nginx' }], services, commands: { curl: { run: curl }, nginx: { run: nginx }, ss: { run: ss } } });
-  // Na konci je přes 400 souborů z kurzu s náhodným překlepem. Mlčící server měl v laboratoři jinou adresu, v záznamu je 192.0.2.77.
+  // Na konci je asi 500 souborů z kurzu s náhodnou změnou, u části i to, kdo potom odpoví. Mlčící server měl v laboratoři jinou adresu, v záznamu je 192.0.2.77.
   // Záznam: » a druh řádku. # scénář, > soubor do řádku s tečkou, ! web nebo čekání, $ na lb-01, ~ z notebooku, @ od druhého klienta.
   const lines = gunzipSync(fs.readFileSync(new URL('fixtures/nginx-1.24.txt.gz', import.meta.url))).toString().split('\n');
   const plain = (text) => text.replace(/\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d/g, 'CAS').replace(/\d+#\d+:/g, 'P:').replace(/Date: .*/g, 'Date').replace(/\[\d\d\/\w+\/[\d: +]+\]/g, '[CAS]').replace(/^\{ \[\d+ bytes data\]\n/gm, '').replace(/kill\(\d+/, 'kill(P').replace(/after \d+ milliseconds/, 'after N milliseconds').trimEnd();
@@ -64,11 +64,12 @@ test('nginx a curl vypíšou totéž co skutečný nginx 1.24 z Ubuntu 24.04 a p
       const [host, user] = FRAMES[kind];
       Object.assign(S, { shell: [{ host, user: other ? 'deploy' : user, cwd: '/', sid: 1 }], clock: clock - 8, term: [], mode: null });
       game.run(S, other ?? rest);
+      clock = S.clock;
       assert.equal(plain(S.term.slice(1).map(({ s }) => s).join('')), plain(body.join('\n')), `${scene}: ${rest}`);
       compared += 1;
     }
   }
-  assert.equal(compared, 842);
+  assert.equal(compared, 1140);
 });
 
 test('co simulátor neumí, to řekne a nic nezmění', async () => {
@@ -329,6 +330,15 @@ test('úkol nepřepíše zálohu, kterou si hráč udělal pod stejným jménem'
   assert.match(termText(S), /zůstalo vedle: \/etc\/nginx\/conf\.d\/krypta\.conf\.moje2\./);
 });
 
+test('záloha se stejným obsahem si nechá svoje oprávnění', async () => {
+  const S = await atStep('jedny-dvere', 'pres-dvere');
+  const fs = S.hosts['lb-01'].fs;
+  write(S, `# moje\n${fs[FILE].c}`);
+  type(S, `sudo cp ${FILE} ${FILE}.moje`, `sudo chmod 600 ${FILE}.moje`, 'sudo systemctl reload nginx', 'exit', 'curl http://play.krypta.example');
+  assert.ok(course.isTask(S));
+  assert.deepEqual([fs[`${FILE}.moje`].m, Boolean(fs[`${FILE}.moje2`])], [0o600, true]);
+});
+
 test('listen s konkrétní adresou balanceru krok uzná', async () => {
   const S = await atStep('kdyz-server-spadne', 'kolik-pokusu');
   write(S, course.view(S).step.file.text.replace('listen 80', 'listen 203.0.113.5:80'));
@@ -342,6 +352,68 @@ test('poměr vah se zkouší na celém kole, takže 5 a 2 není dvakrát víc', 
     write(S, conf([`10.0.0.11:8080 weight=${weights[0]}`, `10.0.0.13:8080 weight=${weights[1]}`, '10.0.0.14:8080 backup']));
     type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web');
     assert.equal(S.course.finished, finished, `${weights}: ${S.course.advice}`);
+  }
+});
+
+test('poměr vah platí přesně i u dlouhého kola, takže 67 a 33 není dvakrát víc', async () => {
+  for (const [weights, finished] of [[[67, 33], false], [[1001, 500], false], [[66, 33], true], [[1000, 500], true]]) {
+    const S = await onBalancer('udrzba-bez-vypadku');
+    write(S, conf([`10.0.0.11:8080 weight=${weights[0]}`, `10.0.0.13:8080 weight=${weights[1]}`, '10.0.0.14:8080 backup']));
+    type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web');
+    assert.equal(S.course.finished, finished, `${weights}: ${S.course.advice}`);
+    if (!finished) assert.match(S.course.advice, new RegExp(`dostane web-01 ${weights[0]}, web-03 ${weights[1]}\\.`));
+  }
+});
+
+test('zastavený web není odstavený server: krok chce změnu na balanceru', async () => {
+  const S = await atStep('udrzba-bez-vypadku', 'odstav');
+  course.switchWindow(S, 0);
+  type(S, 'ssh web-01 sudo systemctl stop krypta-web');
+  assert.equal(course.view(S).step.id, 'odstav');
+  assert.match(S.course.advice, /Na web-01 neběží web hry/);
+  type(S, 'ssh web-01 sudo reboot');
+  assert.match(S.course.advice, /Balancer s web-01 pořád počítá\. Na konec jeho řádku, před středník, patří `down`/);
+  // Kdo řádek po kroku zase vrátí, dostane při restartu radu, a ne pochvalu.
+  const back = await atStep('udrzba-bez-vypadku', 'restart');
+  course.switchWindow(back, 1);
+  write(back, back.hosts['lb-01'].fs[FILE].c.replace(' down', ''));
+  type(back, LOAD, 'okno 1', ...course.view(back).step.command.split('\n'));
+  assert.equal(course.view(back).step.id, 'restart');
+  assert.match(back.course.advice, /Balancer s web-01 zase počítá/);
+});
+
+test('Date i access.log mají čas odpovědi, takže sedí s error.log a pomalý požadavek je v logu poslední', async () => {
+  const times = (text) => [...text.matchAll(/\d\d:\d\d:\d\d(?= GMT| \[error\]| \+0000)/g)].map(([time]) => time);
+  const S = await onBalancer('kdyz-server-spadne');
+  write(S, conf(['100.0.0.13:8080']));
+  type(S, LOAD);
+  const shown = times(output(S, 'curl -i http://play.krypta.example; sudo tail -n 1 /var/log/nginx/error.log; sudo tail -n 1 /var/log/nginx/access.log'));
+  assert.equal(shown.length, 3);
+  assert.equal(new Set(shown).size, 1, `${shown}`);
+  const slow = await atStep('skutecna-adresa', 'pomaly');
+  type(slow, ...course.view(slow).step.command.split('\n'));
+  const log = output(slow, 'ssh lb-01 sudo tail -n 5 /var/log/nginx/access.log').trim().split('\n');
+  assert.deepEqual(log.map((line) => /GET (\S+)/.exec(line)[1]), ['/', '/', '/', '/', '/zebricek']);
+});
+
+test('velikost písmen ve jménu skupiny, v http:// a v proměnné nevadí, stejně jako skutečnému nginx', async () => {
+  for (const [from, to] of [['http://krypta', 'http://Krypta'], ['http://krypta', 'HTTP://krypta'], ['upstream krypta', 'upstream Krypta']]) {
+    const S = await atStep('skupina-serveru', 'skupina');
+    write(S, course.view(S).step.file.text.replace(from, to));
+    assert.equal(course.view(S).step.id, 'soubor-neni-vse', to);
+  }
+  const S = await atStep('skutecna-adresa', 'hlavicky');
+  write(S, course.view(S).step.file.text.replace('$remote_addr', '$Remote_Addr'));
+  type(S, LOAD);
+  assert.equal(course.view(S).step.id, 'uz-to-vi');
+});
+
+test('úkol s mapou uzná i jméno s hvězdičkou', async () => {
+  for (const name of ['*.krypta.example', '.krypta.example']) {
+    const S = await onBalancer('skupina-serveru');
+    write(S, conf(['10.0.0.11:8080', '10.0.0.12:8080', '10.0.0.13:8080']).replace('play.krypta.example', name));
+    type(S, 'sudo rm /etc/nginx/conf.d/mapa.conf', LOAD);
+    assert.ok(S.course.finished, `${name}: ${S.course.advice}`);
   }
 });
 

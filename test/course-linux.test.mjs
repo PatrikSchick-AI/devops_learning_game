@@ -649,6 +649,86 @@ test('v cestě zálohy přežijí i desítky hráčových souborů', async () =>
   assert.equal(new Set(Object.values(vps(box.S).fs).map(({ c }) => /^moje\d+$/m.exec(c ?? '')?.[0]).filter(Boolean)).size, 60);
 });
 
+test('vynechaný řádek postupu hráče o nic nepřipraví a dá se dohnat', async () => {
+  const { box, screen, player } = await atTask('soubory');
+  const notes = () => Object.values(vps(box.S).fs).filter(({ c }) => c === 'poklad\n').length;
+  screen.type('echo poklad > stahovani/moje.txt');
+  screen.help();
+  await player.follow(1); // bez zálohy
+  const { step, advice } = screen.view();
+  assert.ok(step.help.every(({ code }) => !code.startsWith('rm')), 'mazat ještě není co, záloha chybí');
+  assert.match(step.help.at(-1).text, /Pokračování se ukáže, až bude bezpečné: teď by zničilo ~\/stahovani\/config\.ini/);
+  assert.match(advice, /Vrať tam kopie: `cp ~\/mapy\/drak\.map ~\/mapy\/labyrint\.map ~\/stahovani\/`/);
+  assert.equal(notes(), 1);
+  await player.follow();
+  assert.ok(box.S.course.finished);
+  assert.equal(notes(), 1);
+  // Každý úkol, pokaždé bez jiného řádku a potom jen podle postupu.
+  for (const { id } of LINUX_COURSE.lessons) {
+    const { box: fresh, player: whole } = await atTask(id);
+    course.showHelp(fresh.S);
+    const ready = structuredClone(fresh.S);
+    await whole.follow();
+    for (let skip = 0; skip < LINUX_COURSE.lessons.find((one) => one.id === id).steps.at(-1).help.length; skip += 1) {
+      const again = { S: structuredClone(ready) };
+      const { follow } = createPlayer(screenOf(again, { reload: false }));
+      await follow(skip);
+      if (!again.S.course.finished) await follow();
+      assert.ok(again.S.course.finished, `${id} bez řádku ${skip + 1}: ${again.S.course.advice}`);
+    }
+  }
+});
+
+test('po běžném překlepu rada pojmenuje, co se stalo, a její příkaz to spraví', async () => {
+  for (const [id, step, slip, says, then] of [
+    ['soubory', 'mv', 'mv ~/pokus/config.ini ~/pokus/test.in', /teď jmenuje `~\/pokus\/test\.in`/, []],
+    ['soubory', 'cp', 'sudo rm -r ~/pokus; sudo mkdir -p ~/pokus/2027; cp /srv/krypta/config.ini ~/pokus/', /`~\/pokus` patří účtu `root`/, ['cp /srv/krypta/config.ini ~/pokus/']],
+    ['prava', 'slozka', 'mkdir -p /srv/krypta/tajne; chmod 700 /srv/krypta', /ani nedostane, nesmí projít přes `\/srv\/krypta`/, ['chmod 700 /srv/krypta/tajne', 'sudo -u nobody ls /srv/krypta/tajne']],
+    ['uzivatele', 'zkouska', 'chmod 770 /srv/krypta', /ani nedostane, nesmí projít přes `\/srv\/krypta`/, ['sudo -u jana touch /srv/krypta/mapy/jeskyne.map']],
+  ]) {
+    const { S } = at(id, step);
+    type(S, slip);
+    assert.match(S.course.advice, says, slip);
+    type(S, /`((?:mv|chmod|sudo chown) [^`]+)`/.exec(S.course.advice)[1], ...then, course.stepOf(S)?.command.split('\n').at(-1) ?? 'pwd');
+    assert.notEqual(course.stepOf(S).id, step, `${slip}: ${S.course.advice}`);
+  }
+  // `mv` bez cíle na konci přepíše druhou mapu první. V záloze jsou obě a postup je odtamtud vezme.
+  const { box, screen, player } = await atTask('soubory');
+  screen.type('cp -r ~/stahovani ~/zaloha; mv ~/stahovani/drak.map ~/stahovani/labyrint.map');
+  assert.match(box.S.course.advice, /`cp ~\/zaloha\/drak\.map ~\/zaloha\/labyrint\.map ~\/mapy\/`/);
+  screen.help();
+  await player.follow();
+  assert.ok(box.S.course.finished, box.S.course.advice);
+});
+
+test('příkaz v radě projde stejnou zkouškou jako ukázaný', () => {
+  const { S } = at('prava', 'x');
+  type(S, 'echo poklad > /srv/krypta/logs/moje.tmp', 'chmod u+x uklid.sh');
+  const [, line] = /teď ho ještě spusť: `([^`]+)`/.exec(S.course.advice);
+  assert.equal(line, 'mv /srv/krypta/logs/moje.tmp /srv/krypta/logs/moje.tmp_stary && ~/uklid.sh');
+  type(S, line);
+  assert.equal(course.stepOf(S).id, '640');
+  says(S, 'cat /srv/krypta/logs/moje.tmp_stary', 'poklad\n');
+});
+
+test('soubor služby platí tak, jak ho čte systemd, ne jak je zapsaný', () => {
+  const { S } = at('sluzby', 'jednotka');
+  const [path, text] = course.stepOf(S).file;
+  const after = (content) => { const one = structuredClone(S); save(one, path, content); return one; };
+  for (const same of [text.replaceAll('=', ' = '), text.replace(/ExecStart=(.*)/, 'ExecStart="$1"'), text.replace('/srv/krypta-test\n', '/srv/krypta-test/\n'), text.replace('on-failure', 'always')]) {
+    const one = after(same);
+    assert.equal(course.stepOf(one).id, 'zapni', same);
+    type(one, ...course.stepOf(one).command.split('\n'));
+    assert.match(termText(one), /restart counter is at 5\.\n[^]*Start request repeated too quickly/, 'výklad mluví o pěti pokusech');
+    assert.equal(course.stepOf(one).id, 'log');
+  }
+  for (const row of ['[Service]', 'User=deploy', 'WorkingDirectory=/srv/krypta-test', 'ExecStart=/srv/krypta/krypta-server', 'Restart=on-failure', '[Install]', 'WantedBy=multi-user.target']) {
+    const one = after(text.replace(`${row}\n`, ''));
+    assert.equal(course.stepOf(one).id, 'jednotka', `bez řádku ${row}`);
+    assert.match(one.course.advice, /něco v něm chybí nebo je jinak než v ukázce/);
+  }
+});
+
 test('správný příkaz ve špatné složce není rozbitý svět', async () => {
   const { S } = at('kde-jsem', 'pwd');
   type(S, 'cd /srv', 'pwd', 'pwd', 'pwd');

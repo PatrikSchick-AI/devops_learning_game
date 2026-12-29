@@ -4,7 +4,7 @@ import * as vfs from '../engine/fs.js';
 import { GROUP, PASSWD, groupOf, groupsOf, userOf, users } from '../engine/accounts.js';
 import { addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
 import { addProcess, commands, homeOf, inStep, isLock, program, services, tick, whole } from '../engine/linux.js';
-import { boots, putAside, reboot, systemctl } from '../engine/services.js';
+import { boots, parseUnit, putAside, reboot, systemctl } from '../engine/services.js';
 import { makeContext, runText } from '../engine/shell.js';
 import { START_CLOCK, rehearsal } from '../engine/world.js';
 
@@ -166,8 +166,8 @@ const last = (S) => S.history.at(-1) ?? '';
 const wayBack = (S, wrong) => (S.course.backup && !wrong(S.course.backup) ? 'Vrať se tlačítkem „Začít úkol znovu“.' : 'Vrať se tlačítkem „Od začátku“.');
 /** Soubory se jménem `name` kdekoli pod složkou. */
 const named = (S, name, folder) => Object.keys(vps(S).fs).filter((path) => vfs.base(path) === name && path.startsWith(`${folder}/`) && nodeAt(S, path).t === 'f');
-/** Složka nad `path`, do které deploy nevidí nebo nesmí vstoupit. */
-const shut = (S, path) => Object.keys(vps(S).fs).filter((up) => up === '/' || path.startsWith(`${up}/`)).sort().find((up) => [1, 4].some((bit) => !vfs.can(nodeAt(S, up), 'deploy', bit, vps(S).fs)));
+/** Složka nad `path`, do které `user` nevidí nebo nesmí vstoupit. */
+const shut = (S, path, user = 'deploy', bits = [1, 4]) => Object.keys(vps(S).fs).filter((up) => up === '/' || path.startsWith(`${up}/`)).sort().find((up) => bits.some((bit) => !vfs.can(nodeAt(S, up), user, bit, vps(S).fs)));
 /** Co krok potřebuje a na serveru chybí, už to není ono nebo se k tomu hráč nedostane. Potřeba je cesta k souboru, cesta ke složce s lomítkem na konci, [cesta, text, který v souboru musí být], nebo { name, folder } pro soubor, který smí ležet kdekoli pod složkou. */
 function lost(S, need) {
   const [file, text] = need.name ? [named(S, need.name, need.folder).find((one) => !shut(S, one)) ?? named(S, need.name, need.folder)[0] ?? `${need.folder}/${need.name}`] : [need].flat();
@@ -189,6 +189,17 @@ const moveAway = (S, path, sudo = '') => `${sudo}mv ${short(path)} ${short(vfs.s
 const setAside = (...args) => `\`${moveAway(...args)}\``;
 /** Jak dostat zpátky všechna práva ke složce, která má být hráčova. */
 const regain = (S, path) => `${nodeAt(S, path).o === 'deploy' ? '' : `\`sudo chown deploy ${path}\` a `}\`chmod u+rwx ${path}\``;
+/** Práva složky samotné jsou v pořádku, jen k ní cizí účet neprojde, třeba když se `chmod` spustil o složku výš. */
+function barred(S, user, path) {
+  const up = shut(S, path, user, [1]);
+  return up ? `Účet \`${user}\` se k \`${path}\` ani nedostane, nesmí projít přes \`${up}\`. Průchod vrátí \`${nodeAt(S, up).o === 'deploy' ? '' : 'sudo '}chmod a+x ${up}\`.` : null;
+}
+/** Příkaz se zastavil o věc, která má být hráčova a patří rootovi: vznikla se `sudo` navíc. */
+function rooted(S, output) {
+  const path = /(\/(?:home\/deploy|srv\/krypta)\/[^'\s]+)'?(?::| nesmíš psát).*/.exec(output)?.[1];
+  const [mine] = path && /Permission denied|Operation not permitted|nesmíš psát/.test(output) ? Object.keys(vps(S).fs).filter((up) => `${path}/`.startsWith(`${up}/`) && ![HOME, APP].includes(up) && /^\/(home\/deploy|srv\/krypta)\//.test(up) && nodeAt(S, up).o === 'root').sort() : [];
+  return mine ? `\`${short(mine)}\` patří účtu \`root\`, nejspíš kvůli \`sudo\` navíc. Vezmi si to zpátky: \`sudo chown -R deploy ${short(mine)}\`.` : null;
+}
 const locked = (folder) => `Do složky \`${folder}\` teď nevidíš nebo nesmíš, a tahle lekce to potřebuje. Vrátí to \`sudo chmod +rx ${quoted(folder)}\`.`;
 function gone(S, needs) {
   const all = (one) => needs.map((need) => lost(one, need)).find(Boolean);
@@ -349,7 +360,7 @@ const l1 = {
       why: 'Každé okno terminálu má vlastní složku. Díky tomu můžeš v jednom pracovat a v druhém sledovat logy.',
       command: 'cd /var/log\nls', parts: [['/var/log', 'sem zapisuje systém a spousta programů']],
       check: (S) => standsIn(S, 1) === '/var/log', seen: (S) => listed(S, '/var/log', 'krypta'), shows: ['krypta'], done: 'druhé okno stojí ve /var/log',
-      result: 'První okno zůstalo doma. Přechod v jednom okně druhým nehne.',
+      result: 'První okno stojí pořád tam, kde stálo. Přechod v jednom okně druhým nehne.',
       link: ['path_resolution(7): kde cesta začíná', ubuntu('path_resolution', 7, 'Step_1:_start_of_the_resolution_process')],
     },
     {
@@ -505,6 +516,19 @@ const holds = (S, folder, names = Object.keys(LOADED)) => names.every((name) => 
 /** Úplná kopie smí ležet v ~/zaloha i v kterékoli složce pod ní. */
 const stored = (S) => Object.keys(vps(S).fs).find((path) => `${path}/`.startsWith(`${HOME}/zaloha/`) && holds(S, path));
 const saved = (S) => Boolean(stored(S));
+/** Po překlepu v novém jméně krok svůj soubor nenajde, i když nikam nezmizel. */
+function misnamed(S) {
+  if (nodeAt(S, `${TRIAL}/config.ini`) || nodeAt(S, `${TRIAL}/test.ini`)) return null;
+  const path = Object.keys(vps(S).fs).find((one) => one.startsWith(`${HOME}/`) && !one.startsWith(`${SPARE}/`) && !one.includes('_stary') && nodeAt(S, one).t === 'f' && portIn(S, one) === '8081');
+  return path ? `Soubor se teď jmenuje \`${short(path)}\`. Dej mu jméno, se kterým krok počítá: \`mv ${short(path)} ~/pokus/test.ini\`.` : null;
+}
+/** Co ze `stahovani` odešlo dřív, než to bylo v záloze, a kde to leží teď. */
+const strayed = (S) => (saved(S) || nodeAt(S, LOADS)?.t !== 'd' ? [] : Object.keys(LOADED).filter((name) => textOf(S, `${LOADS}/${name}`) !== LOADED[name])
+  .flatMap((name) => named(S, name, HOME).find((path) => textOf(S, path) === LOADED[name] && may(S, 'deploy', path, 4)) ?? []));
+/** Mapy, které zůstaly jen v záloze, třeba po `mv` bez cíle na konci. */
+const onlySpare = (S) => (saved(S) ? WANTED.filter((name) => ![LOADS, `${HOME}/mapy`].some((folder) => holds(S, folder, [name]))) : []);
+const fromSpare = (S) => `cp ${onlySpare(S).map((name) => short(`${stored(S)}/${name}`)).join(' ')} ~/mapy/`;
+const bringBack = (S) => `cp ${strayed(S).map(short).join(' ')} ~/stahovani/`;
 const WANTED = ['drak.map', 'labyrint.map'];
 /** Co má hráč v ~/mapy vlastního pod jménem mapy ze stahovani. Přesun by to přepsal. */
 const foreignMaps = (S) => WANTED.map((name) => `${HOME}/mapy/${name}`).filter((path) => nodeAt(S, path) && textOf(S, path) !== LOADED[vfs.base(path)]);
@@ -556,7 +580,7 @@ const l3 = {
       check: (S) => portIn(S, `${TRIAL}/test.ini`) === '8081' && !nodeAt(S, `${TRIAL}/config.ini`), seen: (S) => listed(S, TRIAL, 'test.ini'), shows: ['test.ini'], done: 'soubor se jmenuje test.ini',
       result: 'Na rozdíl od `cp` je soubor pořád jeden. Pozor, když cíl existuje, `mv` ho přepíše. Zeptá se jen u souboru, do kterého nesmíš psát.',
       link: ['mv(1)', ubuntu('mv', 1, 'description')],
-      advice: (S) => (nodeAt(S, `${TRIAL}/test.ini`) && nodeAt(S, `${TRIAL}/config.ini`) ? (textOf(S, `${TRIAL}/test.ini`) === textOf(S, `${TRIAL}/config.ini`) ? 'Soubory jsou teď dva a stejné, nejspíš jsi kopíroval. Pusť `mv` z kroku, `test.ini` se přepíše.' : `\`~/pokus/test.ini\` už existuje, je v něm něco jiného a \`mv\` by ho přepsal. Ukliď ho stranou: ${setAside(S, `${TRIAL}/test.ini`)}, a potom přejmenuj \`config.ini\`.`) : null),
+      advice: (S) => (nodeAt(S, `${TRIAL}/test.ini`) && nodeAt(S, `${TRIAL}/config.ini`) ? (textOf(S, `${TRIAL}/test.ini`) === textOf(S, `${TRIAL}/config.ini`) ? 'Soubory jsou teď dva a stejné, nejspíš jsi kopíroval. Pusť `mv` z kroku, `test.ini` se přepíše.' : `\`~/pokus/test.ini\` už existuje, je v něm něco jiného a \`mv\` by ho přepsal. Ukliď ho stranou: ${setAside(S, `${TRIAL}/test.ini`)}, a potom přejmenuj \`config.ini\`.`) : misnamed(S)),
     },
     {
       id: 'rm', title: 'Smaž soubor', on: NAME,
@@ -599,7 +623,8 @@ const l3 = {
       folder: `${HOME}/mapy`,
       rows(S) {
         const closed = Object.keys(LOADED).map((name) => `${LOADS}/${name}`).filter((path) => nodeAt(S, path)?.t === 'f' && !may(S, 'deploy', path, 4));
-        return [...closed.map((path) => [`sudo chmod a+r ${short(path)}`, 'Co nesmíš číst, to by cp vynechalo.']), ...this.help];
+        return [...closed.map((path) => [`sudo chmod a+r ${short(path)}`, 'Co nesmíš číst, to by cp vynechalo.']), ...(strayed(S).length ? [[bringBack(S), 'Do zálohy patří i to, co už jsi přesunul.']] : []),
+          ...this.help.flatMap((row) => (row[0].startsWith('mv ') && onlySpare(S).length ? [[fromSpare(S), 'Ve stahovani už nejsou, v záloze zůstaly.'], ...WANTED.filter((name) => holds(S, LOADS, [name])).map((name) => [`mv ~/stahovani/${name} ~/mapy/`, 'A co zbylo, to přesuň.'])] : [row]))];
       },
       result: 'Záloha, přesun, kontrola a až potom mazání. Tohle pořadí ti jednou zachrání večer.',
       link: ['rm(1)', ubuntu('rm', 1, 'description')],
@@ -620,9 +645,9 @@ const l3 = {
         }
         const [foreign] = foreignMaps(S);
         if (foreign) return `\`${short(foreign)}\` není ta mapa, která byla ve \`stahovani\`. Ukliď ji stranou: ${setAside(S, foreign)}.`;
-        const absent = WANTED.filter((name) => !nodeAt(S, `${HOME}/mapy/${name}`)).map((name) => short(`${spare}/${name}`));
-        if (!there && absent.length) return `Mapy v \`~/mapy\` nejsou, ale v záloze zůstaly. Zkopíruj je odtud: \`mkdir -p ~/mapy\` a \`cp ${absent.join(' ')} ~/mapy/\`.`;
+        if (onlySpare(S).length) return `Mapy v \`~/mapy\` nejsou, ale v záloze zůstaly. Zkopíruj je odtud: \`mkdir -p ~/mapy\` a \`${fromSpare(S)}\`.`;
         if (nodeAt(S, `${HOME}/zaloha`)?.t === 'f') return `Do \`~/zaloha\` nic neuložíš: je to soubor, ne složka. Přejmenuj ho: ${setAside(S, `${HOME}/zaloha`)}.`;
+        if (strayed(S).length) return `Záloha má přijít před přesunem a ve \`stahovani\` už není všechno. Vrať tam kopie: \`${bringBack(S)}\`. Potom teprve zálohuj.`;
         if (left && !saved(S)) return `V \`stahovani\` už není \`${left}\` tak, jak byl, a v \`~/zaloha\` chybí taky. Zálohuje se před přesunem. Jestli ho máš jinde, vrať ho zpátky. ${back()}`;
         return null;
       },
@@ -712,6 +737,7 @@ const l4 = {
       check: (S) => modeOf(S, SECRET) === 0o700 && saw(S, 'as:nobody', /cannot open directory '\S*tajne\/?': Permission denied/), shows: ['cannot open directory'], done: 'do složky tajne nikdo cizí nesmí',
       result: 'Bez `x` na složce se nikdo kromě roota nedostane ani k souboru uvnitř, i kdyby ten sám měl 777. A naopak: jestli soubor smíš smazat, rozhoduje `w` na složce, ne na souboru. V `/tmp` navíc každý maže jen svoje.',
       link: ['path_resolution(7): práva cestou', ubuntu('path_resolution', 7, 'Permissions')],
+      advice: (S) => barred(S, 'nobody', SECRET),
     },
     {
       id: '777', title: 'Podívej se, co udělá 777', on: NAME, spends: [PRICES],
@@ -805,7 +831,7 @@ const l5 = {
       why: 'Otisky hesel jsou zvlášť v `/etc/shadow` a ty na něj nesmíš. Správce se jmenuje `root` a smí všechno. `sudo` pod ním pustí jeden příkaz.',
       command: 'cat /etc/shadow\nsudo head -n 1 /etc/shadow', parts: [['sudo', 'tenhle jeden příkaz pusť jako root'], ['head -n 1', 'jen první řádek']],
       check: (S) => read(S, '/etc/shadow', 'root:*:'), shows: [/^root:\*:/m], done: 'přečetl jsi soubor jen pro správce',
-      result: 'První pokus skončil `Permission denied`, druhý prošel. Hvězdička znamená, že na roota se heslem přihlásit nejde. Tady se `sudo` na nic neptalo, jinde chce tvoje heslo.',
+      result: 'Bez `sudo` ti ho server neukáže a skončíš na `Permission denied`, se `sudo` ano. Hvězdička znamená, že na roota se heslem přihlásit nejde. Tady se `sudo` na nic neptalo, jinde chce tvoje heslo.',
       link: ['sudo(8)', ubuntu('sudo', 8, 'description')],
     },
     {
@@ -854,7 +880,7 @@ const l5 = {
       needs: [`${MAPS}/`], check: (S) => nodeAt(S, `${MAPS}/jeskyne.map`)?.o === 'jana', seen: (S) => now(S, 'ls', 'jeskyne', MAPS), shows: [/jana +jana .*jeskyne\.map/], done: 'Jana přidala mapu',
       result: 'Soubor patří Janě a její skupině. Kdybyste si měli mapy navzájem i přepisovat, musela by skupina `mapy` patřit i k souborům a mít u nich `w`.',
       link: ['sudo(8): -u', ubuntu('sudo', 8, 'u')],
-      advice: (S) => (!may(S, 'jana', MAPS, 2) ? 'Jana do složky zapisovat nesmí. Zkontroluj přes `id jana`, že je ve skupině `mapy`, a přes `ls -ld`, že ta skupina má u složky `rwx`.' : nodeAt(S, `${MAPS}/jeskyne.map`) ? `Soubor už tam je, ale nepatří Janě. Ukliď ho stranou přes ${setAside(S, `${MAPS}/jeskyne.map`, 'sudo ')} a založ ho znovu přes \`sudo -u jana\`.` : null),
+      advice: (S) => barred(S, 'jana', MAPS) ?? (!may(S, 'jana', MAPS, 2) ? 'Jana do složky zapisovat nesmí. Zkontroluj přes `id jana`, že je ve skupině `mapy`, a přes `ls -ld`, že ta skupina má u složky `rwx`.' : nodeAt(S, `${MAPS}/jeskyne.map`) ? `Soubor už tam je, ale nepatří Janě. Ukliď ho stranou přes ${setAside(S, `${MAPS}/jeskyne.map`, 'sudo ')} a založ ho znovu přes \`sudo -u jana\`.` : null),
     },
     {
       id: 'sam', title: 'Teď sám: přibyl Petr', needs: [`${APP}/`],
@@ -883,6 +909,7 @@ const l5 = {
         if (modeOf(S, ART) & 0o007) return `Do \`${ART}\` pořád smí i ostatní. Poslední číslice práv má být nula.`;
         const guest = nodeAt(S, ART) && stranger(S, ART, [1, 2, 4], 'deploy', 'petr', 'jana');
         if (guest) return `Do \`${ART}\` se dostane i účet \`${guest}\`, protože je ve skupině \`${groupOf(fs, nodeAt(S, ART))}\`. Odebere ho \`sudo gpasswd -d ${guest} ${groupOf(fs, nodeAt(S, ART))}\`.`;
+        if (nodeAt(S, ART) && barred(S, 'petr', ART)) return barred(S, 'petr', ART);
         if (nodeAt(S, ART) && member(S, 'petr', 'grafici') && !may(S, 'petr', ART, 2)) return `Petr do \`${ART}\` zapisovat nesmí. Podívej se přes \`ls -ld\`, které skupině složka patří a jestli má \`w\` a \`x\`.`;
         return null;
       },
@@ -954,7 +981,7 @@ const l6 = {
       id: 'pgrep', title: 'Zjisti jeho číslo a zámek', on: NAME,
       why: 'Když jméno znáš, číslo ti rovnou řekne `pgrep`. V návodech potkáš `ps aux | grep jméno`, na skutečném serveru v něm ale uvidíš i ten `grep`. Program si taky založil zámek, soubor, kterým říká „už běžím“.',
       command: `pgrep -a nahledy\nls ${APP}/*.lock`, parts: [['pgrep', 'najde procesy podle jména'], ['-a', 'k číslu přidá celý příkaz'], ['*.lock', 'všechny zámky ve složce hry']],
-      check: (S) => saw(S, 'pgrep', `${THUMBS_PID} ${THUMBS}`), seen: (S) => !nodeAt(S, LOCK(THUMBS)) || now(S, 'ls', 'nahledy.lock'), shows: ['nahledy.lock'], done: `víš, že nahledy má číslo ${THUMBS_PID}`,
+      check: (S) => saw(S, 'pgrep', `${THUMBS_PID} ${THUMBS}`), seen: (S) => !nodeAt(S, LOCK(THUMBS)) || now(S, 'ls', 'nahledy.lock'), shows: ['nahledy.lock', 'kopirka.lock'], done: `víš, že nahledy má číslo ${THUMBS_PID}`,
       result: 'Zámky jsou dva, každý patří jednomu programu. Hlídej, co se s nimi stane, až programy skončí.',
       link: ['pgrep(1)', ubuntu('pgrep', 1, 'description')],
     },
@@ -1049,6 +1076,11 @@ const unitText = (about, { user = 'deploy', folder, exec }) => `[Unit]\nDescript
 const TEST = '/srv/krypta-test';
 const TEST_UNIT = `${UNITS}/krypta-test.service`;
 const TEST_TEXT = unitText('Krypta Online, zkušební server', { folder: TEST, exec: SERVER });
+/** Řekne soubor systemd totéž co ukázka? Na mezerách, uvozovkách, pořadí ani popisu nezáleží, na chybějícím nadpisu sekce ano. */
+function asShown(text) {
+  const { problem, user, cwd, exec, restart, wanted } = parseUnit(text);
+  return !problem && user === 'deploy' && cwd === TEST && exec.replace(/^(["'])(.*)\1$/, '$2') === SERVER && ['on-failure', 'always'].includes(restart) && wanted.includes('multi-user.target');
+}
 const CUP_APP = `${CUP}/turnaj-server`;
 const CUP_CONFIG = `${CUP}/config.ini`;
 const CUP_UNIT = `${UNITS}/turnaj.service`;
@@ -1108,7 +1140,7 @@ const l7 = {
       why: `Zkušební server použije stejný program, jen v jiné složce s jiným nastavením. Vlastní služby patří do \`${UNITS}\`, kam smí zapisovat jen root.`,
       command: `sudo nano ${TEST_UNIT}`, parts: [['sudo nano', 'editor s právy správce'], ['krypta-test.service', 'jméno souboru je jméno služby']],
       then: ['Vlož do souboru tohle, ulož ho a zavři:'], file: [TEST_UNIT, TEST_TEXT],
-      check: (S) => !S.mode && [`WorkingDirectory=${TEST}`, `ExecStart=${SERVER}`, 'User=deploy', 'WantedBy=multi-user.target'].every((row) => lines(textOf(S, TEST_UNIT)).includes(row)), done: 'soubor služby je na místě',
+      check: (S) => !S.mode && asShown(textOf(S, TEST_UNIT)), done: 'soubor služby je na místě',
       result: 'Soubor je na disku, ale nic se ještě nespustilo. Teď službu načteš a zapneš.',
       link: ['systemd.exec(5): User=', ubuntu('systemd.exec', 5, 'user-group-identity')],
       advice: (S) => (S.mode || !nodeAt(S, TEST_UNIT) ? null : `Soubor \`krypta-test.service\` je na místě, ale něco v něm chybí nebo je jinak než v ukázce. Otevři ho znovu přes \`sudo nano ${TEST_UNIT}\`.`),
@@ -1117,7 +1149,7 @@ const l7 = {
       id: 'zapni', title: 'Načti ji a zapni', on: NAME,
       why: 'Po změně souboru služby patří `daemon-reload`. U úplně nové není nutný, ale je to dobrý zvyk. Volba `--now` u `enable` službu rovnou i spustí.',
       command: 'sudo systemctl daemon-reload\nsudo systemctl enable --now krypta-test\nsystemctl status krypta-test', parts: [['daemon-reload', 'znovu načti soubory služeb'], ['enable --now', 'zapni po startu a spusť hned'], ['status', 'protože „spuštěno“ ještě neznamená „běží“']],
-      check: (S) => enabled(S, 'krypta-test') && (unitOf(S, 'krypta-test').failed || running(S, 'krypta-test')), seen: (S) => now(S, 'systemctl', 'failed \\(Result|active \\(running\\)'), shows: ['failed (Result: exit-code)', 'status=1/FAILURE'], done: 'víš, že služba spadla',
+      check: (S) => enabled(S, 'krypta-test') && (unitOf(S, 'krypta-test').failed || running(S, 'krypta-test')), seen: (S) => now(S, 'systemctl', 'failed \\(Result|active \\(running\\)'), shows: ['failed (Result: exit-code)', 'status=1/FAILURE', 'Start request repeated too quickly'], done: 'víš, že služba spadla',
       result: '`enable --now` si nestěžoval, a přesto služba neběží. Program skončil s chybou, systemd ho zkusil zvednout, a když to pětkrát nevyšlo, vzdal to. Proto se po spuštění vždycky díváš na `status`.',
       link: ['systemctl(1): enable --now', ubuntu('systemctl', 1, 'Unit_File_Commands')],
     },
@@ -1207,11 +1239,11 @@ function tried(S, line) {
   runText(makeContext(copy, { host: NAME, user: 'deploy', cwd: S.shell.at(-1).cwd, emit() {}, muted: true }), line);
   return copy;
 }
-/** Soubor, o který by hráč příkazem přišel: přepsal se, nebo zmizel a stejný nikde jinde není. Nepočítají se zámky po programech, účty a soubory hry, které má krok zničit (`spends`). */
+/** Soubory, o které by hráč příkazem přišel: přepsaly se, nebo zmizely a stejný nikde jinde není. Nepočítají se zámky po programech, účty a soubory hry, které má krok zničit (`spends`). */
 function endangered(S, after, { spends = [] }) {
   const [{ fs }, next] = [vps(S), vps(after).fs];
   const left = Object.values(next).filter(({ t }) => t === 'f');
-  return Object.keys(fs).find((path) => {
+  return Object.keys(fs).filter((path) => {
     const { t, c, o, m } = fs[path];
     const same = (node) => node.c === c && node.o === o && node.m === m;
     if (t !== 'f' || [PASSWD, GROUP, '/etc/shadow'].includes(path) || isLock(fs, path) || left.some((node) => node.from === path && node.c.startsWith(c))) return false;
@@ -1227,7 +1259,7 @@ function rescue(S, line, text, next, step) {
   const ours = edited && nodeAt(S, edited)?.t === 'f' && lines(textOf(S, edited)).some((row) => !lines(text).includes(row));
   const alone = ours && !Object.entries(vps(S).fs).some(([path, { c }]) => path !== edited && c === textOf(S, edited));
   const folder = step.folder && nodeAt(S, step.folder)?.t === 'f' && line === `mkdir ${short(step.folder)}` ? step.folder : null;
-  const path = (alone && edited) || folder || endangered(S, next, step);
+  const path = (alone && edited) || folder || endangered(S, next, step)[0];
   if (!path) return null;
   const whole = inner && path.startsWith(`${inner}/`) ? inner : path;
   const sudo = sudoIn(S, vfs.parent(whole));
@@ -1254,10 +1286,33 @@ function careful(S, rows, step) {
     return saves.length ? [[...saves, line].join(' && '), `V cestě máš vlastní soubor: ${saves[0].replace(/^sudo /, '').slice(0, 2)} ho nejdřív uklidí stranou a && pustí zbytek, jen když se to povede. ${text}`] : [line, text];
   });
 }
+/** Postup jen po řádek, na který je ještě brzo: zničil by teď hned jediný exemplář, nebo maže složku, i když ostatní cíle neplatí. Kdo vynechal zálohu, nesmí pod ní najít `rm`, jako by ji měl. */
+function ready(S, rows, step) {
+  const early = step.goals.filter(({ check }) => !check(S)).length > 1;
+  const shown = careful(S, rows, step);
+  for (const [at, [line]] of shown.entries()) {
+    const after = tried(S, line);
+    const only = endangered(S, after, step).find((path) => textOf(S, path) && !Object.values(vps(after).fs).some(({ c }) => c === textOf(S, path)));
+    if (at && (only || (early && rows[at][0].startsWith('rm -r ')))) {
+      const why = only ? `až bude bezpečné: teď by zničilo ${short(only)}, a to nikde jinde nemáš` : 'až bude hotové všechno před ním';
+      return shown.slice(0, at).map(([code, text], n) => [code, n === at - 1 ? `${text} Pokračování se ukáže, ${why}.` : text]);
+    }
+  }
+  return shown;
+}
+/** Příkaz v radě projde stejnou zkouškou jako ukázaný. Editor sám nic nezničí, tam jde jen o to, jestli do něj má přijít ukázka. */
+function guarded(S, step, text) {
+  if (!text || S.shell.at(-1).host !== NAME) return text;
+  const safe = text.replace(/`([^`]+)`/g, (whole, line) => {
+    const sample = step.file?.[1] ?? step.help?.find(([code]) => code === line)?.[1];
+    return /^(?:sudo )?nano /.test(line) && !sample ? whole : `\`${careful(S, [[line, sample]], step)[0][0]}\``;
+  });
+  return safe === text ? text : `${safe} ${safe.includes(' && ') ? 'Část před `&&` napřed uklidí tvůj soubor, o který bys jinak přišel.' : 'Je v tom i něco, co nikde jinde nemáš, takže se to jen přejmenuje.'}`;
+}
 /** Co krok ukáže místo svého příkazu nebo postupu, když by hráč přišel o něco vlastního. */
 function instead(S, step) {
   if (S.shell.at(-1).host !== NAME || (step.goals && !S.course.helped)) return null;
-  if (step.goals) return { help: careful(S, step.rows?.(S) ?? step.help, step) };
+  if (step.goals) return { help: ready(S, step.rows?.(S) ?? step.help, step) };
   const command = careful(S, step.command.split('\n').map((line) => [line, step.file?.[1]]), step).map(([line]) => line).join('\n');
   const by = /^(?:sudo )?(mv|cp) /m.exec(command)?.[1];
   return command === step.command ? null : { command, parts: [[by, `${by === 'cp' ? 'schová kopii tvého souboru' : 'uklidí stranou tvůj soubor'}, o který bys jinak přišel`], ...(command.includes(' && ') ? [['&&', 'zbytek pustí, jen když se to povede']] : []), ...step.parts] };
@@ -1267,7 +1322,7 @@ function instead(S, step) {
 const checked = (lesson) => ({ ...lesson, steps: lesson.steps.map((step) => ({
   ...step, stands: step.stands ?? step.from,
   ...(step.seen && { state: step.check, check: (S) => step.check(S) && step.seen(S) }),
-  advice: (S, output) => (S.mode ? null : step.advice?.(S, output)), // v editoru se teprve píše
+  advice: (S, output) => (S.mode ? null : guarded(S, step, step.advice?.(S, output) ?? rooted(S, output))), // v editoru se teprve píše
   instead: (S) => instead(S, step),
 })) });
 /** Nejdřív to, bez čeho se lekce dokončit nedá, i kdyby to chybělo až v některém z dalších kroků. Potom změna, která už platí a hráč si ji jen neověřil. */
@@ -1290,7 +1345,7 @@ export const LINUX_COURSE = {
   id: 'linux', name: 'Linux', title: 'Linux na serveru', skill: 'linux', errors: ERRORS,
   about: 'Vyznat se na serveru: najít a upravit soubor, rozumět právům, ukončit proces a rozjet službu.',
   overview: 'Server je simulovaný a jen tvůj. Ve hře na něm nic nerozbiješ, každá lekce začíná s čistým.', pretend: 'Server je jen jako, na skutečné soubory hra nesahá.',
-  lessons: [l1, l2, l3, l4, l5, l6, l7].map(checked), advice, services, whole, commands, program, tick,
+  lessons: [l1, l2, l3, l4, l5, l6, l7].map(checked), advice: (S, step, output) => guarded(S, step, advice(S, step, output)), services, whole, commands, program, tick,
   missing: {
     adduser: 'účet založí `sudo useradd -m -s /bin/bash jméno`, do skupiny ho přidá `sudo usermod -aG skupina jméno`', userdel: 'mazání účtů simulátor neumí', deluser: 'mazání účtů simulátor neumí', groupdel: 'mazání skupin simulátor neumí',
     passwd: 'hesla účtů lekce nemění', su: 'pod jiným účtem pustí příkaz `sudo -u jméno příkaz`', ln: `odkazy ${LATER}`, umask: `výchozí práva ${LATER}`, file: 'druh souboru ukáže první znak v `ls -l`', which: `hledání programů ${LATER}`,

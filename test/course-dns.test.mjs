@@ -681,7 +681,7 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
   for (const [note, right] of [
     ['IPv6:2001:db8::192.0.2.80', false], ['IPv6:::ffff:192.0.2.80', false], ['www.arena.example:IPv6:2001:db8:0:0:0:0:192.0.2.80/', false], ['http://IPv6:2001:db8::192.0.2.80', false], ['IPv6:2001:db8::192.0.2.80/96', false],
     ['www.arena.example:A:192.0.2.80', true], ['web::192.0.2.80', true], ['web:192.0.2.80:80:nginx', true], ['web:192.0.2.80 IPv6:2001:db8::192.0.2.79', true], ['web:192.0.2.80 stara:192.0.2.79', false],
-    ['IPv6:2001:db8::1/IPv4:192.0.2.80', true], ['web:192.0.2.80 IPv6:2001:db8::1/IPv4:192.0.2.79', false],
+    ['IPv6:2001:db8::1/IPv4:192.0.2.80', true], ['web:192.0.2.80 IPv6:2001:db8::1/IPv4:192.0.2.79', false], ['www.arena.example:7200:A:192.0.2.80', true], ['web:192.0.2.80 www.arena.example:7200:A:192.0.2.79', false],
   ]) {
     const { screen } = await atTask('kdo-odpovida');
     screen.type(`echo dns.arena.example ${note} > arena.txt`);

@@ -37,6 +37,8 @@ SSH má devět lekcí: první přihlášení, vlastní klíče, klíč na server
 
 Git má sedm lekcí: první repozitář, co se změnilo, vracení, větve, konflikt, vzdálený repozitář a pull request. Server, kolega Kuba i pull requesty jsou vymyšlené, hra nic nikam neposílá a skutečné repozitáře na disku nevidí.
 
+Sítě mají čtyři lekce: adresa a síť, vnitřní a veřejné adresy, cesta ven a co ping nedokazuje. TCP/IP taky čtyři: port a program, podání ruky v `tcpdump`, odmítnutí proti tichu s firewallem a stavy spojení. Obě témata sdílejí jednu simulovanou síť s domácím routerem a dvěma servery. Skutečné sítě ani firewallu počítače se hra nedotkne a žádný paket neposílá.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:

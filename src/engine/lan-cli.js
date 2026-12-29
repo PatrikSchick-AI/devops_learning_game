@@ -1,0 +1,556 @@
+// Příkazy kurzů Sítě a TCP/IP nad sítí z lan.js: ip, ping, tracepath, curl, nc, ss, tcpdump, ufw a systemctl pro programy na portech.
+// Výpisy odpovídají Ubuntu 24.04 (iproute2 6.1, iputils 20240117, curl 8.5, tcpdump 4.99.4, ufw 0.36.2), porovnává je test/lan.test.mjs.
+import * as net from './net.js';
+import { clockText, noteSeen, stamp } from './world.js';
+import { windowsOf } from './openssh.js';
+import { GATE, addressIn, callers, cardOf, dial, hangUp, inNet, isIp, listeners, lookup, networkOf, nextPort, parseNet, routesOf, sessions, sourceOf, startDaemon, stopDaemon, trip, whole as wholeLan } from './lan.js';
+import { fits, nullable } from './course-save.js';
+
+const fail = (ctx, text, code = 1) => { ctx.err(`${text}\n`); return code; };
+const unable = (ctx, tool, what) => fail(ctx, `simulátor: ${tool} tu neumí ${what}, nic se nezměnilo`);
+/** Vypíše text a zapamatuje si, že ho hráč viděl. */
+const show = (ctx, key, text) => { ctx.out(text); noteSeen(ctx.S, `${key}:${ctx.host}`, text); return 0; };
+const PORTS = { 22: 'ssh', 53: 'domain', 80: 'http', 443: 'https', 5432: 'postgresql', 8080: 'http-alt', 8081: 'tproxy' };
+const portName = (port) => PORTS[port] ?? String(port);
+/** Volby `flags` bez hodnoty a `valued` s hodnotou: { flags, values, words }, nebo { strange }. */
+function read(args, flags, valued = '') {
+  const got = { flags: new Set(), values: {}, words: [] };
+  for (let i = 0; i < args.length; i += 1) {
+    if (!/^-./.test(args[i])) { got.words.push(args[i]); continue; }
+    for (let j = 1; j < args[i].length; j += 1) {
+      const letter = args[i][j];
+      if (valued.includes(letter)) { got.values[letter] = args[i].slice(j + 1) || args[(i += 1)] || ''; break; }
+      if (!flags.includes(letter)) return { strange: args[i].startsWith('--') ? args[i] : `-${letter}` };
+      got.flags.add(letter);
+    }
+  }
+  return got;
+}
+/** Kdo s kým mluvil, zůstane v tabulce sousedů. */
+const meet = (S, host, { next, dev, mac }) => { if (next) host.net.seen[next] = { dev, mac: mac ?? null, t: S.clock }; };
+
+// ---------------------------------------------------------------- ip
+
+const local = (mac) => { const b = mac.split(':'); return `fe80::${[(parseInt(b[0], 16) ^ 2).toString(16).padStart(2, '0') + b[1], `${b[2]}ff`, `fe${b[3]}`, b[4] + b[5]].map((part) => part.replace(/^0+(?=.)/, '')).join(':')}`; };
+const LO = { name: 'lo', mac: '00:00:00:00:00:00', addrs: [{ ip: '127.0.0.1', len: 8 }] };
+const broadcast = ({ ip, len }) => { const bits = 2 ** (32 - len); return networkOf(ip, len).split('.').map((part, at) => Number(part) + (Math.floor((bits - 1) / 2 ** (24 - 8 * at)) % 256)).join('.'); };
+function cardText(one, at, { four, link }) {
+  const lo = one === LO;
+  const forever = '       valid_lft forever preferred_lft forever\n';
+  return `${at + 1}: ${one.name}: <${lo ? 'LOOPBACK' : 'BROADCAST,MULTICAST'},UP,LOWER_UP> mtu ${lo ? 65536 : 1500} qdisc ${lo ? 'noqueue' : 'fq_codel'} state ${lo ? 'UNKNOWN' : 'UP'} ${link ? 'mode DEFAULT ' : ''}group default qlen 1000\n${
+    four ? '' : `    link/${lo ? 'loopback' : 'ether'} ${one.mac} brd ${lo ? one.mac : 'ff:ff:ff:ff:ff:ff'}\n`}${link ? '' : one.addrs.map((addr, n) => `    inet ${addr.ip}/${addr.len} ${lo ? 'scope host lo' : `${addr.set || addr.len > 30 ? '' : `brd ${broadcast(addr)} `}scope global ${one.addrs.slice(0, n).some(({ ip, len }) => len === addr.len && len < 32 && inNet(ip, addr.ip, len)) ? 'secondary ' : ''}${one.name}`}\n${forever}`).join('')}${
+    link || four ? '' : `    inet6 ${lo ? '::1/128 scope host' : `${local(one.mac)}/64 scope link`} \n${forever}`}`;
+}
+const routeText = ({ to, via, dev, proto, src }) => `${to.replace(/\/32$/, '')} ${via ? `via ${via} ` : ''}dev ${dev} ${proto ? `proto ${proto} ` : ''}${via ? '' : `scope link ${src ? `src ${src} ` : ''}`}\n`;
+const DENIED = 'RTNETLINK answers: Operation not permitted';
+/** `ip` bere i zkrácenou adresu: 10.0.50/24 je 10.0.50.0/24. */
+const net4 = (word) => { const [ip, ...len] = word.split('/'); return parseNet([/^\d+(\.\d+){0,2}$/.test(ip) ? `${ip}${'.0'.repeat(4 - ip.split('.').length)}` : ip, ...len].join('/')); };
+const badPrefix = (word) => `Error: any valid prefix is expected rather than "${word}".`;
+
+function ipAddr(ctx, verb, words, how) {
+  const { cards, routes } = ctx.H.net;
+  if (!'show'.startsWith(verb) && !['list', 'lst'].includes(verb)) {
+    if (!['add', 'del', 'delete'].includes(verb)) return ['replace', 'change', 'flush'].includes(verb) ? unable(ctx, 'ip addr', verb) : fail(ctx, `Command "${verb}" is unknown, try "ip address help".`, 255);
+    const [word = '', dev, name, ...more] = words[0] === 'dev' ? [words[2], 'dev', words[1], ...words.slice(3)] : words;
+    const given = net4(word);
+    if (!given) return fail(ctx, badPrefix(word));
+    if (dev !== 'dev' || !name) return fail(ctx, 'Not enough information: "dev" argument is required.');
+    if (more.length) return unable(ctx, 'ip addr', `„${more.join(' ')}“`);
+    const card = cards.find((one) => one.name === name);
+    if (!card) return fail(ctx, name === 'lo' ? 'simulátor: adresy smyčky lo nech být' : `Cannot find device "${name}"`);
+    if (ctx.user !== 'root') return fail(ctx, DENIED, 2);
+    const at = card.addrs.findIndex(({ ip, len }) => ip === given.ip && (len === given.len || (verb !== 'add' && !word.includes('/'))));
+    if (verb === 'add') {
+      if (at >= 0) return fail(ctx, 'Error: ipv4: Address already assigned.', 2);
+      card.addrs.push({ ...given, set: true });
+      return 0;
+    }
+    if (at >= 0 && !word.includes('/')) ctx.err(`Warning: Executing wildcard deletion to stay compatible with old scripts.\n         Explicitly specify the prefix length (${word}/32) to avoid this warning.\n         This special behaviour is likely to disappear in further releases,\n         fix your scripts!\n`);
+    if (at < 0) return fail(ctx, 'Error: ipv4: Address not found.', 2);
+    card.addrs.splice(at, 1);
+    if (!card.addrs.length) ctx.H.net.routes = routes.filter((one) => one.dev !== name); // bez adresy zmizí i trasy přes tu kartu
+    return 0;
+  }
+  const name = words[0] === 'dev' ? words[1] : words[0];
+  const all = [LO, ...cards];
+  if (name && !all.some((one) => one.name === name)) return fail(ctx, `Device "${name}" does not exist.`);
+  return show(ctx, how.link ? 'link' : 'addr', all.map((one, at) => (name && one.name !== name ? '' : !how.brief ? cardText(one, at, how)
+    : `${one.name.padEnd(16)} ${(one === LO ? 'UNKNOWN' : 'UP').padEnd(14)} ${how.link ? `${one.mac} <${one === LO ? 'LOOPBACK' : 'BROADCAST,MULTICAST'},UP,LOWER_UP>` : [...one.addrs.map(({ ip, len }) => `${ip}/${len}`), ...(how.four ? [] : [one === LO ? '::1/128' : `${local(one.mac)}/64`])].join(' ')} \n`)).join(''));
+}
+
+function ipRoute(ctx, verb, words) {
+  const { S, H: host } = ctx;
+  if ('show'.startsWith(verb) || ['list', 'lst'].includes(verb)) {
+    if (words.length && words[0] !== 'default') return unable(ctx, 'ip route show', 'výběr, vypiš celou tabulku');
+    return show(ctx, 'route', routesOf(host).filter(({ to }) => !words.length || to === 'default').map(routeText).join(''));
+  }
+  if (verb === 'get') {
+    const { ip, len } = net4(words[0] ?? '') ?? {};
+    if (len !== 32) return fail(ctx, badPrefix(words[0] ?? ''));
+    if (words.length > 1) return unable(ctx, 'ip route get', `„${words.slice(1).join(' ')}“`);
+    const uid = ctx.user === 'root' ? 0 : 1000;
+    const { local: own } = trip(S, host, ip);
+    const route = own ? null : lookup(host, ip);
+    if (!own && !route) return fail(ctx, 'RTNETLINK answers: Network is unreachable', 2);
+    return show(ctx, `get:${ip}`, own ? `local ${ip} dev lo src ${ip} uid ${uid} \n    cache <local> \n` : `${ip} ${route.via && !trip(S, host, route.via).local ? `via ${route.via} ` : ''}dev ${route.dev} src ${sourceOf(host, route, ip)} uid ${uid} \n    cache \n`);
+  }
+  if (!['add', 'del', 'delete', 'replace'].includes(verb)) return ['change', 'append', 'flush', 'save', 'restore'].includes(verb) ? unable(ctx, 'ip route', verb) : fail(ctx, `Command "${verb}" is unknown, try "ip route help".`, 255);
+  const [word = '', ...rest] = words[0] === 'to' ? words.slice(1) : words;
+  const asked = word === 'default' ? { ip: '0.0.0.0', len: 0 } : net4(word);
+  if (!asked) return fail(ctx, badPrefix(word));
+  const given = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    if (['metric', 'proto', 'src', 'scope', 'onlink', 'table'].includes(rest[i])) return unable(ctx, 'ip route', rest[i]);
+    if (!['via', 'dev'].includes(rest[i])) return fail(ctx, `Error: either "to" is duplicate, or "${rest[i]}" is a garbage.`, 255);
+    given[rest[i]] = rest[i + 1] ?? '';
+  }
+  if (given.via !== undefined && !isIp(given.via)) return fail(ctx, `Error: inet address is expected rather than "${given.via}".`);
+  if (given.dev !== undefined && !cardOf(host, given.dev)) return fail(ctx, `Cannot find device "${given.dev}"`);
+  if (ctx.user !== 'root') return fail(ctx, DENIED, 2);
+  if (word !== 'default' && networkOf(asked.ip, asked.len) !== asked.ip) return fail(ctx, 'Error: Invalid prefix for given prefix length.', 2);
+  const to = asked.len ? `${asked.ip}/${asked.len}` : 'default';
+  const { routes } = host.net;
+  const near = routesOf(host).find((one) => one.link && one.to === to);
+  if (verb.startsWith('del')) {
+    const at = routes.findIndex((one) => one.to === to && (!given.via || one.via === given.via) && (!given.dev || one.dev === given.dev));
+    if (at < 0) return near ? unable(ctx, 'ip route del', 'smazat síť, která patří přímo ke kartě. Zmizí s adresou') : fail(ctx, 'RTNETLINK answers: No such process', 2);
+    routes.splice(at, 1);
+    return 0;
+  }
+  if (!given.via && !given.dev) return fail(ctx, 'RTNETLINK answers: No such device', 2);
+  const gate = given.via && routesOf(host).find((one) => one.link && (!given.dev || one.dev === given.dev) && networkOf(given.via, Number(one.to.split('/')[1])) === one.to.split('/')[0]);
+  if (given.via && !gate) return fail(ctx, 'Error: Nexthop has invalid gateway.', 2);
+  const at = routes.findIndex((one) => one.to === to);
+  if (verb === 'add' && (at >= 0 || near)) return fail(ctx, 'RTNETLINK answers: File exists', 2);
+  routes.splice(at < 0 ? routes.length : at, at < 0 ? 0 : 1, { to, ...(given.via ? { via: given.via } : {}), dev: given.dev ?? gate.dev });
+  return 0;
+}
+
+function ipNeigh(ctx, verb, words) {
+  if (!'show'.startsWith(verb)) return unable(ctx, 'ip neigh', verb);
+  if (words.length) return unable(ctx, 'ip neigh show', 'výběr, vypiš celou tabulku');
+  return show(ctx, 'neigh', Object.entries(ctx.H.net.seen).map(([ip, { dev, mac, t }]) => `${ip} dev ${dev} ${mac ? `lladdr ${mac} ${ctx.S.clock - t < 30 ? 'REACHABLE' : 'STALE'}` : 'FAILED'} \n`).join(''));
+}
+
+function ip(ctx, args) {
+  const words = [...args];
+  const how = { brief: false, four: false };
+  while (words[0]?.startsWith('-')) {
+    const flag = words.shift().replace(/^--/, '-');
+    if (['-br', '-brief'].includes(flag)) how.brief = true;
+    else if (flag === '-4') how.four = true;
+    else if (!['-c', '-color'].includes(flag)) return unable(ctx, 'ip', `volbu ${flag}`);
+  }
+  const [object, verb = 'show', ...rest] = words;
+  if (!object) return fail(ctx, 'Usage: ip [ OPTIONS ] OBJECT { COMMAND | help }\nTady jde ip addr, ip link, ip route a ip neigh.', 255);
+  const kind = ['address', 'route', 'link', 'neighbour'].find((name) => name.startsWith(object)) ?? (['neighbor', 'neigh'].includes(object) ? 'neighbour' : null);
+  if (!kind) return ['rule', 'netns', 'tunnel', 'maddress', 'monitor'].includes(object) ? unable(ctx, 'ip', object) : fail(ctx, `Object "${object}" is unknown, try "ip help".`);
+  if (kind === 'address') return ipAddr(ctx, verb, rest, how);
+  if (kind === 'link') return 'show'.startsWith(verb) ? ipAddr(ctx, 'show', rest, { ...how, link: true }) : unable(ctx, 'ip link', verb);
+  return (kind === 'route' ? ipRoute : ipNeigh)(ctx, verb, rest);
+}
+
+// ---------------------------------------------------------------- ping a tracepath
+
+/** Doba tam a zpátky v milisekundách. Blízko zlomek, do serverovny kolem dvanácti. */
+const lag = (S, { hops = [] }, at) => (hops.length > 1 && hops[0] === GATE.home ? 12.05 : 0.31 + hops.length * 0.02) + ((S.lan.n * 31 + at * 17) % 40) / 1000;
+/** Na co se hráč ptá: adresa, nebo null a chyba, jakou píše `tool`. */
+function target(ctx, tool, words, usage) {
+  if (words.length !== 1) return fail(ctx, words.length ? `simulátor: ${tool} tu bere jednu adresu, ne ${words.length}` : usage, 2) && null;
+  return addressIn(ctx.H, words[0]) ?? (fail(ctx, `${tool}: ${words[0]}: Name or service not known`, 2) && null);
+}
+
+function ping(ctx, args) {
+  const { S, H: host } = ctx;
+  const { flags, values, words, strange } = read(args, 'n4', 'cWi');
+  if (strange) return unable(ctx, 'ping', `volbu ${strange}`);
+  if (values.c !== undefined && !/^[1-9]\d*$/.test(values.c)) return fail(ctx, `ping: invalid argument: '${values.c}'${/^-?\d+$/.test(values.c) ? ': out of range: 1 <= value <= 9223372036854775807' : ''}`);
+  const ip = target(ctx, 'ping', words, 'ping: usage error: Destination address required');
+  if (!ip) return 2;
+  void flags;
+  const count = Math.min(Number(values.c ?? 4), 20);
+  const path = trip(S, host, ip);
+  if (path.fail === 'network') return fail(ctx, 'ping: connect: Network is unreachable', 2);
+  S.lan.n += 1;
+  meet(S, host, path);
+  const good = !path.fail && (path.local || path.at.net || path.at.ping);
+  if (path.at || path.local) record(S, host, path, { ip, icmp: good, count });
+  const times = Array.from({ length: count }, (_, at) => (path.local ? 0.03 + at / 1000 : lag(S, path, at)));
+  const short = (ms) => (ms < 1 ? ms.toFixed(3) : ms < 10 ? ms.toFixed(2) : ms.toFixed(1));
+  const rows = good ? times.map((ms, at) => `64 bytes from ${ip}: icmp_seq=${at + 1} ttl=${65 - path.hops.length} time=${short(ms)} ms\n`)
+    : path.fail === 'host' && !path.self ? times.map((_, at) => `From ${path.src} icmp_seq=${at + 1} Destination Host Unreachable\n`) : [];
+  const spent = (count - 1) * (good || path.fail === 'host' ? 1001 : 1024) + (count > 1 ? 2 : 0);
+  const mean = times.reduce((sum, ms) => sum + ms, 0) / count;
+  const spread = Math.sqrt(times.reduce((sum, ms) => sum + (ms - mean) ** 2, 0) / count);
+  show(ctx, `ping:${ip}`, `PING ${words[0]} (${ip}) 56(84) bytes of data.\n${rows.join('')}\n--- ${words[0]} ping statistics ---\n${count} packets transmitted, ${good ? count : 0} received, ${path.fail === 'host' && !path.self ? `+${count} errors, ` : ''}${good ? 0 : 100}% packet loss, time ${spent}ms\n${
+    good ? `rtt min/avg/max/mdev = ${[Math.min(...times), mean, Math.max(...times), spread].map((ms) => ms.toFixed(3)).join('/')} ms\n` : path.fail === 'host' ? `pipe ${Math.min(count, 4)}\n` : '\n'}`);
+  if (values.c === undefined) ctx.err('simulátor: skutečný ping běží, dokud ho nezastaví Ctrl+C. Tady přestal sám po čtyřech, počet se říká volbou -c\n');
+  return good ? 0 : 1;
+}
+
+function tracepath(ctx, args) {
+  const { S, H: host } = ctx;
+  const { flags, values, words, strange } = read(args, 'n4', 'm');
+  if (strange) return unable(ctx, 'tracepath', `volbu ${strange}`);
+  if (!flags.has('n')) return fail(ctx, 'simulátor: tracepath tu běží jen s -n. Bez něj hledá ke každé adrese jméno a stroje v téhle síti žádná nemají');
+  const limit = values.m === undefined ? 30 : Number(values.m);
+  if (!(limit >= 1 && limit <= 255)) return fail(ctx, `tracepath: invalid argument: '${values.m}'`);
+  const ip = target(ctx, 'tracepath', words, 'Usage\n  tracepath [options] <destination>', 1);
+  if (!ip) return 1;
+  const path = trip(S, host, ip);
+  if (path.fail === 'network') return show(ctx, `trace:${ip}`, ' 1:  send failed\n     Resume: pmtu 65535 \n') || 1;
+  meet(S, host, path);
+  const line = (n, one, ms, more = '') => `${String(n).padStart(2)}:  ${one.padEnd(51)}${ms.toFixed(3).padStart(8)}ms ${more}\n`;
+  let text = path.local ? '' : ' 1?: [LOCALHOST]                      pmtu 1500\n';
+  if (path.fail === 'host') return show(ctx, `trace:${ip}`, `${text}${line(1, path.src, 3059.042, '!H')}     Resume: pmtu 1500 \n`);
+  // Cíl odpovídá na zkušební UDP. Firewall ho zahodí, takže poslední skok mlčí, i když stroj běží.
+  const deaf = Boolean(path.fail || (!path.local && path.at.fire?.on));
+  const heard = path.hops.slice(0, deaf && !path.fail ? -1 : undefined).slice(0, limit);
+  const far = heard.length === path.hops.length && !deaf;
+  heard.forEach((hop, at) => {
+    const last = far && at === path.hops.length - 1;
+    const ms = at ? lag(S, path, at) : 0.04;
+    if (!at && !path.local) text += line(1, hop, ms + 0.02, last ? 'reached' : '');
+    text += line(at + 1, hop, ms, last ? 'reached' : '');
+  });
+  for (let n = heard.length + 1; !far && n <= limit; n += 1) text += `${String(n).padStart(2)}:  no reply\n`;
+  text += far ? `     Resume: pmtu ${path.local ? 65535 : 1500} hops ${heard.length} back ${heard.length} \n` : `     Too many hops: pmtu 1500\n     Resume: pmtu 1500 \n`;
+  return show(ctx, `trace:${ip}`, text);
+}
+
+// ---------------------------------------------------------------- tcpdump
+
+const DUMP = (mode) => fits({ dev: 'string', count: nullable('number'), got: 'number', all: 'number', names: 'boolean', filter: { proto: nullable('string'), host: [['string']], port: [['string']] } }, mode.capture);
+const captures = (S) => windowsOf(S).filter(({ mode }) => mode?.capture).map((one) => ({ one, capture: one.mode.capture, host: S.hosts[one.shell.at(-1).host] }));
+const passes = ({ proto, host, port }, { icmp, a, ap, b, bp }) => (!proto || proto === (icmp ? 'icmp' : 'tcp'))
+  && host.every(([side, ip]) => (side !== 'dst' && a === ip) || (side !== 'src' && b === ip)) && port.every(([side, n]) => !icmp && ((side !== 'dst' && ap === Number(n)) || (side !== 'src' && bp === Number(n))));
+const closing = ({ got, all }) => `${got} packet${got === 1 ? '' : 's'} captured\n${all} packet${all === 1 ? '' : 's'} received by filter\n0 packets dropped by kernel\n`;
+
+/** Pakety jednoho spojení tak, jak jdou drátem: { from: 'C' nebo 'S', text, wait }. */
+function packets(S, { icmp, count = 1, state, size = 0, talk }) {
+  const n = S.lan.n;
+  if (icmp !== undefined) return Array.from({ length: count }, (_, at) => [{ from: 'C', wait: at, text: `ICMP echo request, id ${1000 + n}, seq ${at + 1}, length 64` }, ...(icmp ? [{ from: 'S', text: `ICMP echo reply, id ${1000 + n}, seq ${at + 1}, length 64` }] : [])]).flat();
+  const [x, y, ta, tb] = [1285252860, 3705260347, 131684802, 458750578].map((base) => (base + n * 7654321) % 4294967295);
+  const syn = `Flags [S], seq ${x}, win 64240, options [mss 1460,sackOK,TS val ${ta} ecr 0,nop,wscale 10], length 0`;
+  if (state === 'timeout') return Array.from({ length: count }, (_, at) => ({ from: 'C', wait: at * 1.024, text: syn.replace(String(ta), String(ta + at * 1024)) }));
+  if (state === 'refused') return [{ from: 'C', text: syn }, { from: 'S', text: `Flags [R.], seq 0, ack ${x + 1}, win 0, length 0` }];
+  const row = (from, flags, win, length = 0, more = '') => ({ from, text: `Flags [${flags}], ${more}win ${win}, options [nop,nop,TS val ${from === 'C' ? ta + 12 : tb + 12} ecr ${from === 'C' ? tb : ta + 12}], length ${length}` });
+  const open = [{ from: 'C', text: syn }, { from: 'S', text: `Flags [S.], seq ${y}, ack ${x + 1}, win 65160, options [mss 1460,sackOK,TS val ${tb} ecr ${ta},nop,wscale 10], length 0` }, row('C', '.', 63, 0, 'ack 1, ')];
+  if (!talk) return open;
+  const [q, r] = [76, 129 + size];
+  const http = talk === 'http' ? [row('C', 'P.', 63, `${q - 1}: HTTP: GET / HTTP/1.1`, `seq 1:${q}, ack 1, `), row('S', '.', 64, 0, `ack ${q}, `), row('S', 'P.', 64, `${r - 1}: HTTP: HTTP/1.1 200 OK`, `seq 1:${r}, ack ${q}, `), row('C', '.', 63, 0, `ack ${r}, `)] : [];
+  const [c, s] = http.length ? [q, r] : [1, 1];
+  return [...open, ...http, row('C', 'F.', 63, 0, `seq ${c}, ack ${s}, `), row('S', 'F.', 64, 0, `seq ${s}, ack ${c + 1}, `), row('C', '.', 63, 0, `ack ${s + 1}, `)];
+}
+
+/** Ukáže spojení všem tcpdumpům, kolem kterých jde. `from` volá, `path` je výsledek dial() nebo trip(). */
+function record(S, from, path, { ip, port, client = nextPort(S), ...what }) {
+  for (const { one, capture, host } of captures(S)) {
+    const ends = [...(host === from ? [['C', path.dev, path.src]] : []), ...(host === path.at && host !== from ? [['S', host.net.cards.find(({ addrs }) => addrs.some((addr) => addr.ip === ip))?.name, path.seen]] : [])];
+    for (const [side, dev, mine] of ends) {
+      if (dev !== capture.dev) continue;
+      const rtt = lag(S, path, 0) / 1000;
+      let t = S.clock + ((S.lan.n * 0.137) % 0.9);
+      let before = side;
+      for (const { from: sender, text, wait } of packets(S, { icmp: what.icmp, ...what })) {
+        t += wait ? Math.min(wait, 1.03) : sender === before || sender === side ? 0.000021 : rtt;
+        before = sender;
+        const packet = sender === 'C' ? { a: mine, ap: client, b: ip, bp: port } : { a: ip, ap: port, b: mine, bp: client };
+        if (!passes(capture.filter, { ...packet, icmp: what.icmp !== undefined })) continue;
+        capture.all += 1;
+        if (capture.got === capture.count) continue;
+        capture.got += 1;
+        const end = (addr, n) => (what.icmp !== undefined ? addr : `${addr}.${capture.names ? portName(n) : n}`);
+        const line = `${clockText(t, true)}.${String(Math.floor((t % 1) * 1e6)).padStart(6, '0')} IP ${end(packet.a, packet.ap)} > ${end(packet.b, packet.bp)}: ${text}\n`;
+        one.term.push({ k: 'out', s: line });
+        S.facts[`dump:${host.name}`] = `${S.facts[`dump:${host.name}`] ?? ''}${line}`.slice(-4000);
+      }
+    }
+    if (capture.got !== capture.count) continue;
+    one.term.push({ k: 'out', s: closing(capture) });
+    one.mode = null;
+  }
+}
+
+function tcpdump(ctx, args) {
+  const { flags, values, words, strange } = read(args, 'n', 'ic');
+  if (strange) return unable(ctx, 'tcpdump', `volbu ${strange}`);
+  const dev = values.i ?? 'eth0';
+  if (values.c !== undefined && !/^[1-9]\d*$/.test(values.c)) return fail(ctx, `tcpdump: invalid packet count ${values.c}`);
+  const filter = { proto: null, host: [], port: [] };
+  for (let i = 0, side = 'any'; i < words.length; i += 1) {
+    const word = words[i];
+    const next = words[i + 1];
+    if (['tcp', 'icmp'].includes(word) && !filter.proto) filter.proto = word;
+    else if (['src', 'dst'].includes(word) && next) { side = word; continue; }
+    else if (word === 'port' && next) {
+      const known = Object.keys(PORTS).find((port) => PORTS[port] === next) ?? next;
+      if (!/^\d+$/.test(known)) return fail(ctx, `tcpdump: unknown port '${next}'`);
+      filter.port.push([side, known]);
+      i += 1;
+    } else if ((word === 'host' && isIp(next ?? '')) || (side !== 'any' && isIp(word))) {
+      filter.host.push([side, word === 'host' ? next : word]);
+      if (word === 'host') i += 1;
+    } else if (['udp', 'arp', 'or', 'not', 'net', 'ip', 'ip6', 'portrange', '||', '!'].includes(word)) return unable(ctx, 'tcpdump', `ve filtru „${word}“`);
+    else if (!(['and', '&&'].includes(word) && i && next)) return fail(ctx, "tcpdump: can't parse filter expression: syntax error");
+    side = 'any';
+  }
+  if (ctx.user !== 'root') return fail(ctx, `tcpdump: ${dev}: You don't have permission to perform this capture on that device\n(socket: Operation not permitted)`);
+  if (dev === 'any') return unable(ctx, 'tcpdump', '-i any, vyber jednu kartu');
+  if (dev !== 'lo' && !cardOf(ctx.H, dev)) return fail(ctx, `tcpdump: ${dev}: No such device exists\n(No such device exists)`);
+  if (!ctx.tty || ctx.toFile || ctx.background || ctx.scripted) return fail(ctx, 'simulátor: tcpdump pusť přímo z terminálu, bez roury a bez přesměrování');
+  if (dev === 'eth0' && ctx.host !== 'notebook' && !filter.port.length && filter.proto !== 'icmp' && !filter.host.length) return fail(ctx, 'simulátor: bez filtru by se na eth0 valilo tvoje vlastní SSH a nic jiného bys neviděl. Přidej port, třeba port 80');
+  ctx.err(`tcpdump: verbose output suppressed, use -v[v]... for full protocol decode\nlistening on ${dev}, link-type EN10MB (Ethernet), snapshot length 262144 bytes\n`);
+  delete ctx.S.facts[`dump:${ctx.host}`];
+  ctx.mode = { type: 'hold', host: ctx.host, forwards: [], capture: { dev, count: values.c === undefined ? null : Number(values.c), got: 0, all: 0, names: !flags.has('n'), filter } };
+  return 0;
+}
+
+// ---------------------------------------------------------------- curl a nc
+
+/** Zkusí spojení: co z něj vidí obě strany, a co po něm zůstane. */
+function call(ctx, ip, port, { count = 6, talk = null } = {}) {
+  const { S, H: host } = ctx;
+  const got = dial(S, host, ip, port);
+  const client = nextPort(S);
+  meet(S, host, got);
+  if (got.at) record(S, host, got, { ip, port, client, count, state: got.state, size: got.body?.length, talk });
+  if (got.state === 'open' && talk) S.lan.past = [...S.lan.past.filter(({ until }) => until > S.clock), { host: host.name, local: `${got.src}:${client}`, peer: `${ip}:${port}`, until: S.clock + 60 }].slice(-30);
+  return got;
+}
+const curl = (ctx, args) => net.curl(ctx, args, (name, port, limit, whole) => {
+  const ip = addressIn(ctx.H, name);
+  if (!ip) return { error: [6, `Could not resolve host: ${name}`] };
+  const wait = Number(limit) > 0 && Number(limit) < 130 ? Number(limit) : null;
+  const { state, body, hops } = call(ctx, ip, port, { count: wait ? Math.max(1, Math.floor(wait)) : 9, talk: 'http' });
+  if (state === 'open') return { body };
+  const after = `Failed to connect to ${name} port ${port} after`;
+  const error = state === 'timeout' ? [28, !wait ? `${after} 132705 ms: Couldn't connect to server` : whole ? `Connection timed out after ${wait * 1000 + 2} milliseconds` : `${after} ${wait * 1000 + 2} ms: Timeout was reached`]
+    : [7, `${after} ${state === 'noroute' ? 3087 : state === 'unreachable' || hops.length < 3 ? 0 : 12} ms: Couldn't connect to server`];
+  noteSeen(ctx.S, `curl:${ctx.host}:${ip}:${port}`, `curl: (${error[0]}) ${error[1]}`);
+  return { error };
+});
+const REASON = { timeout: 'Connection timed out', refused: 'Connection refused', noroute: 'No route to host', unreachable: 'Network is unreachable' };
+
+function nc(ctx, args) {
+  const { flags, values, words, strange } = read(args, 'znv4', 'w');
+  if (strange) return unable(ctx, 'nc', `volbu ${strange}`);
+  if (words.length !== 2) return fail(ctx, 'usage: nc [-46CDdFhklNnrStUuvZz] [destination] [port]');
+  if (!flags.has('z')) return fail(ctx, 'simulátor: nc tu jen zkouší, jestli je port otevřený: nc -zv adresa port');
+  const [name, port] = [words[0], Number(words[1])];
+  if (!(port > 0 && port < 65536)) return fail(ctx, `nc: port number ${/^\d+$/.test(words[1]) ? 'too large' : 'invalid'}: ${words[1]}`);
+  const ip = addressIn(ctx.H, name);
+  if (!ip) return fail(ctx, `nc: getaddrinfo for host "${name}" port ${port}: Name or service not known`);
+  const { state } = call(ctx, ip, port, { count: Math.min(Number(values.w ?? 6), 6), talk: 'nc' });
+  const text = state === 'open' ? `Connection to ${name} ${port} port [tcp/${PORTS[port] ?? '*'}] succeeded!` : `nc: connect to ${name} port ${port} (tcp) ${state === 'timeout' && values.w ? 'timed out: Operation now in progress' : `failed: ${REASON[state]}`}`;
+  if (flags.has('v')) { ctx.err(`${text}\n`); noteSeen(ctx.S, `nc:${ctx.host}:${ip}:${port}`, text); }
+  return state === 'open' ? 0 : 1;
+}
+
+/** Pro ssh: kam adresa vede a co cestou stojí. `wire` si přihlášení nechá, aby šlo poznat, že o cestu přišlo. */
+function reach(ctx, name, port) {
+  const ip = addressIn(ctx.H, name);
+  if (!ip) return { ip: null, host: null };
+  const { state, at, src, seen } = call(ctx, ip, port);
+  return { ip, host: at?.net ? at : null, fail: REASON[state] ?? null, wire: { src, seen, to: ip, port: nextPort(ctx.S) } };
+}
+
+// ---------------------------------------------------------------- ss
+
+const STATES = { listening: 'LISTEN', listen: 'LISTEN', established: 'ESTAB', 'syn-sent': 'SYN-SENT', 'time-wait': 'TIME-WAIT', 'close-wait': 'CLOSE-WAIT' };
+/** Všechna spojení stroje, jak je vidí jádro. */
+export function sockets(S, host) {
+  const row = (state, local, peer, more = {}) => ({ state, recv: 0, send: 0, local, peer, ...more });
+  const root = { owner: 'root' };
+  return [
+    ...listeners(S, host).map(({ bind, port, name, pid, queue = 4096 }) => row('LISTEN', `${bind}:${port}`, '0.0.0.0:*', { send: queue, name, pid, owner: name === 'ssh' ? 'dev' : 'root' })),
+    ...sessions(S).flatMap(({ src, seen, to, port, client, server }) => [...(client === host.name ? [row('ESTAB', `${src}:${port}`, `${to}:22`, { name: 'ssh', pid: 4100, owner: S.hosts[client].user ?? 'dev' })] : []), ...(server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2210, ...root })] : [])]),
+    ...callers(S).flatMap(({ host: from, at, state, src, seen, target: { ip, port }, socket, name, pid }) => {
+      const mine = 40000 + (pid % 9000);
+      const kind = state === 'open' ? 'ESTAB' : state === 'timeout' ? 'SYN-SENT' : null;
+      return [...(from === host && kind ? [row(kind, `${src}:${mine}`, `${ip}:${port}`, { send: kind === 'ESTAB' ? 0 : 1, name, pid, ...root })] : []), ...(at === host && state === 'open' ? [row('ESTAB', `${ip}:${port}`, `${seen}:${mine}`, { name: socket.name, pid: socket.pid, ...root })] : [])];
+    }),
+    ...S.lan.past.filter((one) => one.host === host.name && one.until > S.clock).map(({ local: mine, peer }) => row('TIME-WAIT', mine, peer)),
+    ...Object.values(host.daemons).flatMap(({ stuck, port, name, pid }) => stuck.map((peer) => row('CLOSE-WAIT', `${host.ip}:${port}`, peer, { recv: 1, name, pid, ...root }))),
+    ...(host.sshd?.active ? [row('LISTEN', '[::]:22', '[::]:*', { send: 128, name: 'sshd', pid: 903, ...root })] : []),
+  ];
+}
+
+function ss(ctx, args) {
+  const { flags, words, strange } = read(args, 'tlnapH4');
+  if (strange) return unable(ctx, 'ss', `volbu ${strange}`);
+  if (!flags.has('t')) return fail(ctx, 'simulátor: ss tu ukazuje jen spojení TCP, přidej -t');
+  if (words.length && words[0] !== 'state') return unable(ctx, 'ss', `filtr „${words.join(' ')}“, jen state a jeho jméno`);
+  const only = STATES[words[1]];
+  if (words.length && !only) return fail(ctx, `ss: wrong state name: ${words[1] ?? ''}`, 255);
+  if (words.length > 2) return unable(ctx, 'ss', `za jménem stavu „${words.slice(2).join(' ')}“`);
+  const rows = sockets(ctx.S, ctx.H).filter(({ state, local: at }) => (only ? state === only : flags.has('l') ? state === 'LISTEN' : flags.has('a') || state !== 'LISTEN') && !(flags.has('4') && at.startsWith('[')));
+  const cut = (end) => { const at = end.lastIndexOf(':'); const port = end.slice(at + 1); return [end.slice(0, at + 1), flags.has('n') || port === '*' ? port : portName(Number(port))]; };
+  const table = rows.map((one) => [only ? '' : one.state, String(one.recv), String(one.send), ...cut(one.local), ...cut(one.peer), flags.has('p') && one.name && (ctx.user === 'root' || ctx.user === one.owner) ? `users:(("${one.name}",pid=${one.pid},fd=3))` : '']);
+  const head = [only ? '' : 'State', 'Recv-Q', 'Send-Q', 'Local Address:', 'Port', 'Peer Address:', 'Port', 'Process'];
+  const wide = head.map((word, at) => Math.max(word.length, ...table.map((line) => line[at].length)));
+  const print = (line, gap) => `${only ? '' : `${line[0].padEnd(wide[0])} `}${line[1].padEnd(wide[1])} ${line[2].padEnd(wide[2])} ${line[3].padStart(wide[3])}${line[4].padEnd(wide[4])} ${line[5].padStart(wide[5])}${line[6].padEnd(wide[6])}${gap}${line[7]}`.trimEnd();
+  return show(ctx, 'ss', `${[...(flags.has('H') ? [] : [print(head, '')]), ...table.map((line) => print(line, ' '))].join('\n')}\n`);
+}
+
+// ---------------------------------------------------------------- ufw
+
+const PROFILE = { OpenSSH: 22 };
+const same = (a, b) => ['port', 'proto', 'from', 'v6', 'name'].every((key) => (a[key] ?? null) === (b[key] ?? null));
+const ruleTo = ({ port, proto, name }) => name ?? (port === null ? 'Anywhere' : `${port}${proto ? `/${proto}` : ''}`);
+const ruleText = (rule) => `${rule.action} ${rule.from ? `from ${rule.from}${rule.port === null ? '' : ` to any port ${rule.port}${rule.proto ? ` proto ${rule.proto}` : ''}`}` : ruleTo(rule)}`;
+const ordered = ({ rules }) => [...rules.filter(({ v6 }) => !v6), ...rules.filter(({ v6 }) => v6)];
+
+/** Pravidlo z toho, co hráč napsal: { port, proto, from, name }, nebo { error }. */
+function parseRule(words) {
+  const rule = { port: null, proto: null, from: null, name: null };
+  const port = (word) => { const known = Object.keys(PORTS).find((one) => PORTS[one] === word) ?? word; return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? Number(known) : null; };
+  if (words.length === 1 && words[0] !== 'from') {
+    const [word, proto = null, more] = words[0].split('/');
+    if (Object.hasOwn(PROFILE, words[0])) return { ...rule, port: PROFILE[words[0]], proto: 'tcp', name: words[0] };
+    if (/^\d+[:,]/.test(word)) return { error: 'simulátor: ufw tu bere v jednom pravidle jeden port, nic se nezměnilo' };
+    if (port(word) === null) return { error: /^\d+$/.test(word) ? 'ERROR: Bad port' : `ERROR: Could not find a profile matching '${words[0]}'` };
+    if (more !== undefined || (proto && !['tcp', 'udp'].includes(proto))) return { error: 'ERROR: Bad port' };
+    return { ...rule, port: port(word), proto: proto ?? (/^\d+$/.test(word) ? null : 'tcp') };
+  }
+  const rest = [...words];
+  let to = false;
+  while (rest.length) {
+    const [key, value] = rest.splice(0, 2);
+    if (['in', 'out', 'on', 'comment', 'log', 'log-all', 'app'].includes(key)) return { error: `simulátor: ufw tu neumí pravidlo s „${key}“, nic se nezměnilo` };
+    if (value === undefined || !['from', 'to', 'port', 'proto'].includes(key)) return { error: 'ERROR: Invalid syntax' };
+    if (key === 'from' && value !== 'any') {
+      const given = parseNet(value);
+      if (!given) return { error: 'ERROR: Bad source address' };
+      rule.from = `${networkOf(given.ip, given.len)}${given.len < 32 ? `/${given.len}` : ''}`;
+      if (given.len < 32 && given.ip !== networkOf(given.ip, given.len)) rule.changed = true;
+    } else if (key === 'to') {
+      if (value !== 'any') return { error: 'simulátor: ufw tu bere jen „to any“, nic se nezměnilo' };
+      to = true;
+    } else if (key === 'port') {
+      if (!to) return { error: 'simulátor: port za adresou odesílatele je port, ze kterého volá. Ten skoro nikdy nechceš, napiš „to any port“' };
+      if ((rule.port = port(value)) === null) return { error: 'ERROR: Bad port' };
+    } else if (key === 'proto') {
+      if (!['tcp', 'udp'].includes(value)) return { error: 'ERROR: Unsupported protocol \'' + value + '\'' };
+      rule.proto = value;
+    }
+  }
+  return rule;
+}
+
+function ufwStatus(ctx, how) {
+  const { on, rules } = ctx.H.fire;
+  if (how && !['verbose', 'numbered'].includes(how)) return fail(ctx, 'ERROR: Invalid syntax');
+  if (!on) return show(ctx, 'ufw', 'Status: inactive\n');
+  const pad = how === 'numbered' ? '     ' : '';
+  const line = (rule, at) => {
+    const v6 = rule.v6 ? ' (v6)' : '';
+    const to = how === 'verbose' && rule.name ? `22/tcp (${rule.name}${v6})` : `${ruleTo(rule)}${v6}`;
+    return `${how === 'numbered' ? `[${String(at + 1).padStart(2)}] ` : ''}${to.padEnd(26)} ${`${rule.action.toUpperCase()}${how ? ' IN' : ''}`.padEnd(11)} ${(rule.from ?? `Anywhere${v6}`).padEnd(26)}\n`;
+  };
+  return show(ctx, 'ufw', `Status: active\n${how === 'verbose' ? 'Logging: on (low)\nDefault: deny (incoming), allow (outgoing), deny (routed)\nNew profiles: skip\n' : ''}${
+    rules.length ? `\n${pad}To                         Action      From\n${pad}--                         ------      ----\n${ordered(ctx.H.fire).map(line).join('')}` : ''}\n`);
+}
+
+function ufw(ctx, args) {
+  const { H: { fire }, S } = ctx;
+  const force = args[0] === '--force';
+  const [verb, ...rest] = force ? args.slice(1) : args;
+  if (!verb) return fail(ctx, 'ERROR: not enough args');
+  if (ctx.user !== 'root') return fail(ctx, 'ERROR: You need to be root to run this script');
+  const sure = (question) => {
+    const said = force ? 'y' : ctx.ask && !ctx.background ? ctx.ask(question).trim().toLowerCase() : 'n';
+    if (['y', 'yes'].includes(said)) return true;
+    ctx.out('Aborted\n');
+    return false;
+  };
+  const twin = (rule, text) => ctx.out(rule.from ? `${text}\n` : `${text}\n${text} (v6)\n`);
+  if (verb === 'status') return ufwStatus(ctx, rest[0]);
+  if (verb === 'show' && rest[0] === 'added') return show(ctx, 'ufw', `Added user rules (see 'ufw status' for running firewall):\n${fire.rules.filter(({ v6 }) => !v6).map((rule) => `ufw ${ruleText(rule)}\n`).join('') || '(None)\n'}`);
+  if (verb === 'enable') {
+    if (S.shell.length > 1 && !sure('Command may disrupt existing ssh connections. Proceed with operation (y|n)? ')) return 0;
+    fire.on = true;
+    ctx.out('Firewall is active and enabled on system startup\n');
+    return 0;
+  }
+  if (verb === 'disable') { fire.on = false; ctx.out('Firewall stopped and disabled on system startup\n'); return 0; }
+  if (verb === 'reload') { ctx.out(fire.on ? 'Firewall reloaded\n' : 'Firewall not enabled (skipping reload)\n'); return 0; }
+  if (verb === 'default' && [['deny', 'incoming'], ['allow', 'outgoing'], ['deny'], ['incoming', 'deny'], ['outgoing', 'allow']].some((one) => one.join() === rest.join())) {
+    const way = rest.includes('outgoing') ? ['outgoing', 'allow'] : ['incoming', 'deny'];
+    ctx.out(`Default ${way[0]} policy changed to '${way[1]}'\n(be sure to update your rules accordingly)\n`);
+    return 0;
+  }
+  if (['default', 'limit', 'insert', 'prepend', 'route', 'reset', 'logging', 'app', 'show', 'version', '--dry-run'].includes(verb)) return unable(ctx, 'ufw', [verb, ...rest].join(' '));
+  const word = fire.on ? 'Rule' : 'Rules';
+  if (verb === 'delete' && /^\d+$/.test(rest.join(' '))) {
+    const rule = ordered(fire)[Number(rest[0]) - 1];
+    if (!rule) return fail(ctx, `ERROR: Could not find rule '${rest[0]}'`);
+    if (!sure(`Deleting:\n ${ruleText(rule)}\nProceed with operation (y|n)? `)) return 0;
+    fire.rules.splice(fire.rules.indexOf(rule), 1);
+    ctx.out(fire.on ? `Rule deleted${rule.v6 ? ' (v6)' : ''}\n` : `Rules updated${rule.v6 ? ' (v6)' : ''}\n`);
+    return 0;
+  }
+  const [action, ...words] = verb === 'delete' ? rest : [verb, ...rest];
+  if (!['allow', 'deny', 'reject'].includes(action) || !words.length) return fail(ctx, 'ERROR: Invalid syntax');
+  const { error, changed, ...rule } = parseRule(words);
+  if (error) return fail(ctx, error);
+  if (changed) ctx.err('WARN: Rule changed after normalization\n');
+  const both = [{ ...rule, action, v6: false }, ...(rule.from ? [] : [{ ...rule, action, v6: true }])];
+  const olds = both.map((one) => fire.rules.find((old) => same(old, one)));
+  if (verb === 'delete') {
+    if (!olds.some((old) => old?.action === action)) twin(rule, 'Could not delete non-existent rule');
+    else twin(rule, fire.on ? 'Rule deleted' : 'Rules updated');
+    fire.rules = fire.rules.filter((old) => !(olds.includes(old) && old.action === action));
+    return 0;
+  }
+  if (olds.every((old) => old?.action === action)) twin(rule, 'Skipping adding existing rule');
+  else twin(rule, fire.on ? `Rule ${olds[0] ? 'updated' : 'added'}` : `${word} updated`);
+  both.forEach((one, at) => (olds[at] ? Object.assign(olds[at], { action }) : fire.rules.push(one)));
+  return 0;
+}
+
+// ---------------------------------------------------------------- systemctl a společné
+
+function daemonService(ctx, verb, name, deny) {
+  const { S, H: host } = ctx;
+  const unit = name.replace(/\.service$/, '');
+  const { active, about } = host.daemons[unit];
+  if (verb === 'is-active' || verb === 'is-enabled') { ctx.out(verb === 'is-enabled' ? 'enabled\n' : active ? 'active\n' : 'inactive\n'); return verb === 'is-enabled' || active ? 0 : 3; }
+  if (verb === 'status') {
+    show(ctx, 'unit', `${active ? '●' : '○'} ${name} - ${about}\n     Loaded: loaded (/etc/systemd/system/${name}; enabled; preset: enabled)\n     Active: ${active ? 'active (running)' : 'inactive (dead)'}\n\n${host.journal.filter((one) => one.unit === name).slice(-5).map(({ t, from, text }) => `${stamp(t)} ${host.name} ${from}: ${text}\n`).join('')}`);
+    return active ? 0 : 3;
+  }
+  if (!['start', 'stop', 'restart'].includes(verb)) return unable(ctx, 'systemctl', `${verb} ${name}`);
+  if (ctx.user !== 'root') return deny(`${verb} ${name}`);
+  if (verb === 'stop') { if (active) stopDaemon(S, host, unit); return 0; }
+  if ((verb === 'start' && active) || !startDaemon(S, host, unit)) return 0;
+  return fail(ctx, `Job for ${name} failed because the control process exited with error code.\nSee "systemctl status ${name}" and "journalctl -xeu ${name}" for details.`);
+}
+const services = ({ daemons = {} }) => Object.entries(daemons).map(([unit, { active }]) => ({ names: [`${unit}.service`], active, run: daemonService }));
+
+/** Po každém řádku: přihlášení bez cesty spadnou, programy, které někam volají, to zkusí znovu, a `held` je režim, který hráč zrušil přes Ctrl+C. */
+function after(S, held) {
+  if (held?.capture) S.term.push({ k: 'out', s: `\n${closing(held.capture)}` });
+  hangUp(S);
+  for (const one of callers(S)) if (one.state !== 'open' && one.at) record(S, one.host, one, { ip: one.target.ip, port: one.target.port, state: one.state, count: 2 });
+}
+const whole = (S, model) => wholeLan(S, model) && windowsOf(S).every(({ mode }) => !mode?.capture || (DUMP(mode) && Object.hasOwn(S.hosts[mode.host] ?? {}, 'net')));
+
+const NOT_HERE = 'lekce si vystačí s tím, co ukazují';
+/** Co téma o síti přidává do simulátoru. */
+export const LAN = {
+  services, whole, reach, after,
+  commands: {
+    ip: { help: 'karty a adresy (ip addr), cesty (ip route), sousedé (ip neigh)', run: ip },
+    ping: { help: 'zeptá se stroje, jestli odpovídá: ping -c 3 adresa', run: ping },
+    tracepath: { help: 'ukáže směrovače po cestě: tracepath -n adresa', run: tracepath },
+    curl: { help: 'stáhne stránku: curl --connect-timeout 3 http://adresa:port', run: curl },
+    nc: { help: 'zkusí, jestli je port otevřený: nc -zv adresa port', run: nc },
+    ss: { help: 'porty a spojení: ss -tlnp kdo poslouchá, ss -tan všechna spojení', run: ss },
+    tcpdump: { help: 'ukáže pakety na kartě: sudo tcpdump -n -i eth0 port 80', run: tcpdump },
+    hostname: { help: 'na kterém stroji jsi; -I ukáže jeho adresy', run: (ctx, args) => (args.length && args.join() !== '-I' ? unable(ctx, 'hostname', args.join(' ')) : show(ctx, 'hostname', `${args.length ? ctx.H.net.cards.flatMap(({ addrs }) => addrs.map((one) => one.ip)).join(' ') : ctx.host}\n`)) },
+    ufw: { help: 'firewall: sudo ufw status, allow, delete, enable', on: (host) => host !== 'notebook', run: ufw },
+  },
+  missing: Object.fromEntries([...['traceroute', 'mtr'].map((name) => [name, 'lekce používají tracepath']), ...['ifconfig', 'arp', 'route', 'netstat'].map((name) => [name, 'je to starší nástroj, dnes to umí ip a ss']), ...['telnet', 'ncat', 'nmap'].map((name) => [name, 'port tu zkouší nc -zv']),
+    ...['iptables', 'nft', 'netplan', 'nmcli', 'networkctl', 'dhclient', 'wget', 'dig', 'host', 'nslookup', 'resolvectl'].map((name) => [name, NOT_HERE])]),
+};

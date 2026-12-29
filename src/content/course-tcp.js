@@ -1,0 +1,426 @@
+// Kurz TCP/IP: čtyři lekce o portech, navázání spojení, firewallu a stavech spojení. Svět, rady a příkazy má společné s kurzem Sítě.
+// Výpisy odpovídají Ubuntu 24.04 (ss z iproute2 6.1, tcpdump 4.99.4, curl 8.5, ufw 0.36.2).
+import { windowsOf } from '../engine/openssh.js';
+import { PUBLIC_HOME, addDaemon, confText, dial, opens, startDaemon } from '../engine/lan.js';
+import { LAN, sockets } from '../engine/lan-cli.js';
+import { DB, ERRORS, FIREWALL, INNER, IP, advice, caller, got, netWorld, refusedConf, rfc, saw, setting, ubuntu, warning, webs } from './course-net.js';
+
+const SS_LINK = ['ss(8)', ubuntu('ss', 8, 'options')];
+const DUMP_LINK = ['tcpdump(8): jak číst výpis', ubuntu('tcpdump', 8, 'output-format')];
+const HANDSHAKE = ['RFC 9293: navázání spojení', rfc(9293, '3.5')];
+const HOME_IP = PUBLIC_HOME;
+
+const conf = (unit, about, bind, port) => confText(unit, about, { bind, port });
+const file = (unit) => `/etc/krypta/${unit}.conf`;
+const GAME = { name: 'krypta-server', about: 'Server hry', body: 'Krypta Online, server běží.' };
+const STATE = { name: 'krypta-stav', about: 'Stav serveru', body: 'Hráčů: 42, zátěž: 0.3' };
+const CHAT = { name: 'krypta-chat', about: 'Chat', body: 'Chat běží.' };
+const served = (one, unit, bind, port) => ({ ...one, conf: file(unit), set: { bind, port } });
+/** Odpovídá na adrese a portu z daného stroje právě tenhle program? */
+const reaches = (S, from, ip, port, name) => { const one = dial(S, S.hosts[from], ip, port); return one.state === 'open' && one.socket?.name === name; };
+/** Databáze je vidět z druhého serveru vnitřní sítí a z internetu ne. */
+const dbInside = (S, host, from) => opens(S, from, INNER[host], 5432) && !opens(S, 'notebook', IP[host], 5432);
+/** Služba, která běží podle starého nastavení, protože ji po úpravě nikdo nerestartoval. */
+const stale = (S, host, unit) => {
+  const one = S.hosts[host].daemons[unit];
+  const wanted = one.calls ? setting(S, host, one.conf, 'cil') : `${setting(S, host, one.conf, 'bind')}:${setting(S, host, one.conf, 'port')}`;
+  return one.active && wanted && !wanted.includes('null') && wanted !== (one.calls ? `${one.target.ip}:${one.target.port}` : `${one.bind}:${one.port}`) ? `Soubor \`${one.conf}\` je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.` : null;
+};
+const service = (S, host, unit) => refusedConf(S, host, unit) ?? stale(S, host, unit);
+const allows = (S, host, port, from = null) => S.hosts[host].fire.rules.some((one) => !one.v6 && one.action === 'allow' && one.port === port && one.from === from);
+
+const l1 = {
+  id: 'port-a-program', title: 'Port a program', about: 'Kdo na serveru poslouchá, na jaké adrese a proč se k němu zvenku někdy nedostaneš.',
+  setup: 'Adresa dovede paket ke stroji. Na jednom stroji ale běží programů víc: web, hra, databáze, SSH. Který z nich má paket dostat, určuje port, číslo od 1 do 65535.',
+  world: (seed) => netWorld(seed, (_, add) => {
+    webs(add);
+    add('vps-01', 'hra', served(GAME, 'hra', '0.0.0.0', 8080));
+    add('vps-01', 'stav', served(STATE, 'stav', '127.0.0.1', 9100));
+    add('vps-01', 'chat', { ...served(CHAT, 'chat', '0.0.0.0', 8080), run: false });
+  }),
+  steps: [
+    {
+      id: 'dva-porty', title: 'Jedna adresa, dva programy', on: 'notebook',
+      why: 'Web poslouchá na portu 80 a hra na 8080. Adresa je stejná, liší se jen číslo za dvojtečkou.',
+      command: `curl http://${IP['vps-01']}:80\ncurl http://${IP['vps-01']}:8080`, parts: [[':80', 'port webu; u http:// se dá vynechat, je to výchozí port'], [':8080', 'port hry']],
+      check: (S) => got(S, 'notebook', IP['vps-01']).includes('Tady vps-01') && got(S, 'notebook', IP['vps-01']).includes('Krypta'), shows: ['Krypta Online'], done: 'dostal jsi odpověď od dvou různých programů',
+      result: 'Dvakrát stejný stroj, pokaždé odpověděl jiný program. Některá čísla jsou zavedená: 22 je SSH, 80 a 443 web, 5432 PostgreSQL. Je to jen dohoda, program může poslouchat na kterémkoli volném.',
+      link: ['RFC 6335: rozdělení portů', rfc(6335, '6')],
+    },
+    {
+      id: 'kdo-posloucha', title: 'Kdo na serveru poslouchá', on: null,
+      why: 'Na serveru zjistíš všechny otevřené porty najednou, i s programy, které je drží.',
+      command: 'ssh vps-01\nsudo ss -tlnp', parts: [['ss', 'vypíše spojení a porty (sockets)'], ['-t', 'jen TCP'], ['-l', 'jen ty, kdo čekají na spojení (listening)'], ['-n', 'čísla portů, ne jména'], ['-p', 'i program; u cizích procesů chce sudo']],
+      check: (S) => saw(S, 'ss:vps-01', '0.0.0.0:8080', '"krypta-server"', '127.0.0.1:9100'), shows: ['"krypta-server"', '127.0.0.1:9100', '0.0.0.0:22'], done: 'víš, který program drží který port',
+      result: 'Důležitý je sloupec Local Address:Port. `0.0.0.0:8080` znamená „port 8080 na všech adresách tohohle stroje“. `127.0.0.1:9100` znamená „jen na smyčce“. Port 53 na 127.0.0.53 a 127.0.0.54 patří systému, překládá jména. `[::]:22` je totéž co 0.0.0.0 pro IPv6.',
+      link: SS_LINK, advice: (S) => (saw(S, 'ss:vps-01', '127.0.0.1:9100') ? 'Porty vidíš, programy ne. Bez `sudo` ukáže `ss` jen tvoje vlastní procesy.' : null),
+    },
+    {
+      id: 'smycka', title: 'Na serveru odpovídá', on: 'vps-01',
+      why: 'Na portu 9100 je služba se stavem serveru. Zeptej se jí rovnou tady.',
+      command: 'curl http://127.0.0.1:9100', parts: [['127.0.0.1', 'tenhle stroj sám']],
+      check: (S) => got(S, 'vps-01', '127.0.0.1').includes('Hráčů'), shows: ['Hráčů: 42'], done: 'služba běží a odpovídá',
+      result: 'Funguje. Kdo zkouší jen tohle, řekne „u mě to jede“ a jde domů.',
+      link: ['ip(7): adresa smyčky', ubuntu('ip', 7, 'INADDR_LOOPBACK')],
+    },
+    {
+      id: 'zvenku-ne', title: 'Zvenku ne', on: null,
+      why: 'Teď totéž z notebooku, na veřejnou adresu.',
+      command: `exit\ncurl http://${IP['vps-01']}:9100`, parts: [['exit', 'zpátky na notebook'], [':9100', 'stejný port, jiná adresa']],
+      check: (S) => saw(S, `curl:notebook:${IP['vps-01']}:9100`, '(7)'), shows: ["Couldn't connect to server"], done: 'víš, že běžící program ještě neznamená dostupný program',
+      result: 'Program běží, ale poslouchá jen na 127.0.0.1. Na veřejné adrese port 9100 nikdo nedrží, takže stroj spojení odmítl. U věcí, které mají zůstat uvnitř, je to správně. U hry by to byla chyba.',
+      link: ['ip(7): na jaké adrese program poslouchá', ubuntu('ip', 7, 'Address_format')],
+    },
+    {
+      id: 'prenastav', title: 'Změň, kde poslouchá', on: null,
+      why: 'Stav serveru chceš sledovat z domova. Na které adrese program poslouchá, má každý ve svém nastavení, často pod slovem `bind` nebo `listen`.',
+      command: `ssh vps-01\nsudo nano ${file('stav')}\nsudo systemctl restart stav\nsudo ss -tlnp`, parts: [['bind = 0.0.0.0', 'poslouchej na všech adresách'], ['restart stav', 'nastavení si program čte při startu']],
+      then: ['V editoru změň `bind` tak, aby soubor vypadal jako níž, ulož ho a zavři.'], file: [file('stav'), conf('stav', STATE.about, '0.0.0.0', 9100)],
+      check: (S) => reaches(S, 'notebook', IP['vps-01'], 9100, STATE.name) && saw(S, 'ss:vps-01', '0.0.0.0:9100'), shows: ['0.0.0.0:9100'], done: 'stav je vidět i zvenku',
+      result: 'Ve výpisu je teď `0.0.0.0:9100`. Místo nul může být i jedna konkrétní adresa stroje, třeba vnitřní 10.0.0.11. Pak port vidí jen vnitřní síť.',
+      link: SS_LINK, advice: (S) => service(S, 'vps-01', 'stav') ?? (reaches(S, 'notebook', IP['vps-01'], 9100, STATE.name) ? 'Nastavené to máš. Podívej se na porty: `sudo ss -tlnp`.' : null),
+    },
+    {
+      id: 'obsazeno', title: 'Obsazený port', on: 'vps-01',
+      why: 'Na jedné adrese a portu může poslouchat jen jeden program. Zkus spustit chat a přečti si, proč to nejde.',
+      command: 'sudo systemctl start chat\nsystemctl status chat', parts: [['start chat', 'spusť službu chat'], ['status chat', 'jak dopadla a co hlásila']],
+      check: (S) => saw(S, 'unit:vps-01', 'Address already in use'), shows: ['Address already in use'], done: 'víš, jak vypadá obsazený port',
+      result: '`bind 0.0.0.0:8080: Address already in use`: port 8080 už drží hra. Buď zastavíš tu, nebo dáš chatu v nastavení jiné číslo. Kdo port drží, řekne `sudo ss -tlnp`.',
+      link: ['ip(7): EADDRINUSE', ubuntu('ip', 7, 'EADDRINUSE')], advice: (S) => (S.hosts['vps-01'].daemons.chat.active ? 'Chat běží, takže port 8080 musel být volný. Pusť zase hru, `sudo systemctl start hra`, a chat zastav a zkus spustit znovu.' : saw(S, 'unit:vps-01', 'chat') ? null : /Job for chat/.test(S.term.slice(-3).map(({ s }) => s).join('')) ? 'Spustit nešel, přesně jak má. Proč, řekne `systemctl status chat`.' : null),
+    },
+    {
+      id: 'sam', title: 'Teď sám: tři služby na vps-02',
+      begin(S) {
+        const host = S.hosts['vps-02'];
+        addDaemon(S, host, 'hra', served(GAME, 'hra', '127.0.0.1', 8080));
+        addDaemon(S, host, 'databaze', served(DB, 'databaze', '0.0.0.0', 5432));
+        addDaemon(S, host, 'chat', served(CHAT, 'chat', '0.0.0.0', 8080));
+        return 'Na vps-02 někdo nainstaloval hru, databázi a chat.';
+      },
+      why: `Hra na vps-02 zvenku neodpovídá, databáze je naopak vidět z celého internetu a chat vůbec neběží. Nastavení mají v \`/etc/krypta\`. Chatu dej jiný volný port, je jedno který. Databázi má číst jen vps-01, vnitřní sítí, kde má vps-02 adresu ${INNER['vps-02']}.`,
+      goals: [
+        { text: 'Hra na vps-02 odpovídá z notebooku na portu 8080.', check: (S) => reaches(S, 'notebook', IP['vps-02'], 8080, GAME.name) },
+        { text: 'Databáze na portu 5432 odpovídá vps-01 vnitřní sítí a z internetu ne.', check: (S) => dbInside(S, 'vps-02', 'vps-01') },
+        { text: 'Chat běží na vlastním portu a z notebooku odpovídá.', check: (S) => { const { active, port } = S.hosts['vps-02'].daemons.chat; return active && reaches(S, 'notebook', IP['vps-02'], port, CHAT.name); } },
+      ],
+      help: [
+        ['exit', 'Z vps-01 zpátky na notebook.'], ['ssh vps-02', ''], ['sudo ss -tlnp', 'Hra je na 127.0.0.1, databáze na 0.0.0.0, chat nikde.'],
+        [`sudo nano ${file('hra')}`, `Všechny adresy. V souboru má být:\n${conf('hra', GAME.about, '0.0.0.0', 8080)}`], ['sudo systemctl restart hra', ''], [`sudo nano ${file('databaze')}`, `Jen vnitřní adresa. V souboru má být:\n${conf('databaze', DB.about, INNER['vps-02'], 5432)}`], ['sudo systemctl restart databaze', ''],
+        [`sudo nano ${file('chat')}`, `Port 8080 drží hra, vezmi třeba 8081. V souboru má být:\n${conf('chat', CHAT.about, '0.0.0.0', 8081)}`], ['sudo systemctl start chat', ''], ['sudo ss -tlnp', 'Tři programy, tři porty, každý na správné adrese.'],
+      ],
+      result: '0.0.0.0 pro svět, vnitřní adresa pro servery mezi sebou, 127.0.0.1 pro stroj samotný. Databáze na 0.0.0.0 je přesně to, co najdou roboti během pár hodin.',
+      link: SS_LINK,
+      advice(S) {
+        for (const unit of ['hra', 'databaze', 'chat']) {
+          const { active, bind } = S.hosts['vps-02'].daemons[unit];
+          const text = setting(S, 'vps-02', file(unit), 'bind');
+          if (stale(S, 'vps-02', unit)) return stale(S, 'vps-02', unit);
+          if (!active && unit !== 'chat') return refusedConf(S, 'vps-02', unit) ?? `Služba \`${unit}\` na vps-02 neběží. Spusť ji.`;
+          if (unit === 'databaze' && bind === '127.0.0.1') return 'Databáze teď poslouchá jen na smyčce, takže na ni nedosáhne ani vps-01. Dej jí vnitřní adresu vps-02.';
+          if (unit === 'databaze' && text === INNER['vps-01']) return 'V nastavení databáze musí být adresa stroje, na kterém běží, tedy vps-02.';
+        }
+        return null;
+      },
+    },
+  ],
+  summary: ['Port určuje, který program na stroji paket dostane.', '`sudo ss -tlnp` ukáže, kdo poslouchá. 127.0.0.1 je jen pro stroj sám, 0.0.0.0 pro všechny jeho adresy.', '„Address already in use“ znamená, že port už drží jiný program.'],
+};
+
+const dumped = (S, ...pieces) => pieces.every((piece) => (S.facts['dump:vps-01'] ?? '').includes(piece));
+const listens = (S, port) => dumped(S, `.${port}`) || windowsOf(S).some(({ mode }) => mode?.capture && mode.host === 'vps-01' && mode.capture.filter.port.some(([, one]) => one === String(port)));
+const LISTENING = (S, output) => output.includes('listening on eth0');
+/** Kolik paketů kroku ještě chybí a proč. */
+const quiet = (port) => (S) => (windowsOf(S).some(({ mode }) => mode?.capture) ? null : `V prvním okně už \`tcpdump\` neběží a tohle spojení nezachytil. Přepni se tam a pusť ho znovu, s portem ${port}.`);
+const DUMP = (n, port) => `sudo tcpdump -n -i eth0 -c ${n} tcp port ${port}`;
+const l2 = {
+  id: 'podani-ruky', title: 'Podání ruky', about: 'Co se pošle, než se spojení naváže. SYN, SYN-ACK a ACK ve výpisu tcpdump.',
+  setup: 'Než si dva programy řeknou první slovo, musí se jejich stroje domluvit. Na to stačí tři pakety. Dneska je uvidíš na vlastní oči: v jednom okně budeš poslouchat na serveru, ze druhého budeš volat.',
+  world: (seed) => netWorld(seed, (_, add) => { webs(add); add('vps-01', 'stav', served(STATE, 'stav', INNER['vps-01'], 9100)); }),
+  steps: [
+    {
+      id: 'odposlech', title: 'Poslouchej na serveru', on: null, window: 1,
+      why: '`tcpdump` ukazuje pakety, které projdou kartou. Bez filtru by jich byly tisíce, hlavně tvoje vlastní SSH, takže si řekneš jen o port 80 a jen o první tři.',
+      command: `ssh vps-01\n${DUMP(3, 80)}`, parts: [['sudo', 'odposlouchávat kartu smí jen správce'], ['-n', 'čísla místo jmen'], ['-i eth0', 'na téhle kartě (interface)'], ['-c 3', 'po třech paketech skonči'], ['tcp port 80', 'filtr: jen TCP a jen port 80']],
+      check: (S) => listens(S, 80), shows: [LISTENING], done: 'tcpdump čeká na pakety',
+      result: 'Okno teď drží `tcpdump` a čeká. Další příkaz proto patří do druhého okna, přepneš se nad terminálem.',
+      link: ['pcap-filter(7): co chytat', ubuntu('pcap-filter', 7, 'port')],
+    },
+    {
+      id: 'tri-pakety', title: 'Zavolej z druhého okna', on: 'notebook', window: 2,
+      why: 'Otevři web a vrať se do prvního okna. Budou v něm tři řádky.',
+      command: `curl http://${IP['vps-01']}`, parts: [['curl', 'naváže spojení na port 80 a řekne si o stránku']],
+      check: (S) => dumped(S, 'Flags [S],', 'Flags [S.],', 'Flags [.],'), shows: [(S) => dumped(S, `${HOME_IP}.`, `> ${IP['vps-01']}.80: Flags [S],`)], done: 'zachytil jsi podání ruky',
+      result: `V prvním okně jsou tři řádky, čti je takhle: kdo > komu a za \`Flags\` proč. \`[S]\` je SYN: „chci se spojit“. \`[S.]\` je SYN-ACK, tečka je ACK: „slyším tě a chci taky“. \`[.]\` je ACK: „platí“. Teprve teď je spojení navázané. U volajícího je za adresou náhodné vysoké číslo, jeho vlastní port, podle kterého se odpověď vrátí správnému programu. Zbytek řádku teď řešit nemusíš.`,
+      link: HANDSHAKE, advice: quiet(80),
+    },
+    {
+      id: 'cely-hovor', title: 'Celý rozhovor', on: 'vps-01', window: 1,
+      why: 'Tři pakety byl jen začátek. Pusť `tcpdump` znovu a nech ho chytit všech deset.',
+      command: DUMP(10, 80), parts: [['-c 10', 'tolik paketů má jedna malá stránka i se začátkem a koncem']],
+      check: (S) => windowsOf(S).some(({ mode }) => mode?.capture && mode.host === 'vps-01' && !(mode.capture.count < 10)) || dumped(S, 'HTTP/1.1 200 OK', 'Flags [F.]'), shows: [LISTENING], done: 'tcpdump zase čeká',
+      result: 'A zase do druhého okna.',
+      link: ['tcpdump(8): volby', ubuntu('tcpdump', 8, 'options')],
+    },
+    {
+      id: 'data-a-konec', title: 'Data a rozloučení', on: 'notebook', window: 2,
+      why: 'Zavolej ještě jednou a podívej se do prvního okna, co přišlo po podání ruky.',
+      command: `curl http://${IP['vps-01']}`, parts: [['curl', 'stejná stránka jako před chvílí']],
+      check: (S) => dumped(S, 'HTTP: GET / HTTP/1.1', 'HTTP/1.1 200 OK', 'Flags [F.]'), shows: [(S) => dumped(S, 'Flags [P.]')], done: 'viděl jsi spojení od začátku do konce',
+      result: 'Po podání ruky jdou data, `[P.]`: tvoje otázka `GET /` a odpověď `200 OK`. Číslo za `length` je počet bajtů. Každá strana potvrzuje, co dostala, a co se ztratí, to se pošle znovu. Nakonec obě strany pošlou `[F.]`, FIN: „už nic nepošlu“.',
+      link: ['RFC 9293: konec spojení', rfc(9293, '3.6')], advice: quiet(80),
+    },
+    {
+      id: 'zavreny-port', title: 'Co když tam nikdo není', on: 'vps-01', window: 1,
+      why: 'Na portu 8099 nikdo neposlouchá. Podívej se, co server udělá, když na něj někdo zavolá.',
+      command: DUMP(2, 8099), parts: [['port 8099', 'port, který nikdo nedrží']],
+      check: (S) => listens(S, 8099), shows: [LISTENING], done: 'tcpdump čeká na portu 8099',
+      result: '`tcpdump` poslouchá na kartě, ne na portu, takže mu nevadí, že tam žádný program není.',
+      link: ['pcap-filter(7): co chytat', ubuntu('pcap-filter', 7, 'port')],
+    },
+    {
+      id: 'reset', title: 'Odmítnutí', on: 'notebook', window: 2,
+      why: 'Zavolej na něj z druhého okna.',
+      command: `curl http://${IP['vps-01']}:8099`, parts: [[':8099', 'port bez programu']],
+      check: (S) => dumped(S, '.8099', 'Flags [S],', 'Flags [R.],'), shows: ["Couldn't connect to server"], done: 'víš, jak vypadá odmítnuté spojení',
+      result: 'V prvním okně jsou jen dva řádky: `[S]` a hned `[R.]`, RST: „tady nikdo není, konec“. Odpověděl sám systém, protože žádný program na portu 8099 nečeká. `curl` proto skončil hned.',
+      link: ['RFC 9293: odmítnuté spojení', rfc(9293, '3.5.2')], advice: quiet(8099),
+    },
+    {
+      id: 'sam', title: 'Teď sám: kdo to klepe',
+      begin(S) {
+        addDaemon(S, S.hosts['vps-02'], 'hlidac', { about: 'Hlídač serverů', conf: file('hlidac'), calls: true, set: { cil: `${INNER['vps-01']}:9000` } });
+        return 'Na vps-02 začal běžet hlídač, který každou chvíli volá na vps-01.';
+      },
+      why: `Hlídač na vps-02 má vnitřní sítí, tedy přes kartu \`eth1\`, číst stav z vps-01 od programu \`krypta-stav\`, a nedaří se mu to. Zjisti, na který port hlídač klepe a na kterém \`krypta-stav\` opravdu poslouchá. Pak hlídače oprav, nastavení má v \`${file('hlidac')}\`. Stav nesmí být vidět z internetu.`,
+      goals: [
+        { text: 'Hlídač na vps-02 je spojený s programem krypta-stav na vps-01.', check: (S) => { const one = caller(S, 'vps-02', 'hlidac'); return one?.state === 'open' && one.socket?.name === STATE.name; } },
+        { text: 'krypta-stav z internetu dál neodpovídá.', check: (S) => { const { active, port } = S.hosts['vps-01'].daemons.stav; return active && !opens(S, 'notebook', IP['vps-01'], port); } },
+      ],
+      help: [
+        ['sudo tcpdump -n -i eth1 -c 2 tcp', `V prvním okně, na vps-01. Hlídač volá z ${INNER['vps-02']} na port 9000 a dostává \`[R.]\`, odmítnutí.`], ['sudo ss -tlnp', 'V prvním okně. krypta-stav poslouchá na portu 9100.'],
+        ['ssh vps-02', 'V druhém okně.'], [`sudo nano ${file('hlidac')}`, `V druhém okně. V souboru má být:\n${confText('hlidac', 'Hlídač serverů', { cil: `${INNER['vps-01']}:9100` })}`], ['sudo systemctl restart hlidac', 'V druhém okně.'],
+        ['ss -tan', 'V druhém okně. Přibylo spojení ESTAB na port 9100.'],
+      ],
+      result: '`tcpdump` ti řekl, co přes síť opravdu jde, ať si v nastavení píše kdo chce co chce. Až budou dva lidi tvrdit opak, pusť ho.',
+      link: DUMP_LINK,
+      advice: (S) => service(S, 'vps-02', 'hlidac') ?? (caller(S, 'vps-02', 'hlidac')?.state === 'timeout' ? `Hlídači teď neodpovídá vůbec nikdo. Volá na \`${setting(S, 'vps-02', file('hlidac'), 'cil')}\`, stav je na ${INNER['vps-01']}.` : service(S, 'vps-01', 'stav')),
+    },
+  ],
+  summary: ['Spojení začíná třemi pakety: SYN `[S]`, SYN-ACK `[S.]` a ACK `[.]`.', 'Na zavřený port odpoví systém `[R.]`, tedy odmítnutím.', '`sudo tcpdump -n -i eth0 port 80` ukáže, co přes kartu opravdu jde. Bez filtru uvidíš hlavně vlastní SSH.'],
+};
+
+const ONLY_SSH = (S, host) => Object.assign(S.hosts[host].fire, { on: true, rules: [false, true].map((v6) => ({ action: 'allow', port: 22, proto: 'tcp', from: null, name: null, v6 })) });
+const l3 = {
+  id: 'odmitnuti-a-ticho', title: 'Odmítnutí a ticho', about: 'Connection refused proti timeoutu, firewall ufw a pravidla podle odesílatele.',
+  setup: 'Když se nejde připojit, chyba není jen „nejde to“. Podle toho, jestli tě stroj odmítne, nebo mlčí, poznáš, kde hledat.',
+  world: (seed) => netWorld(seed, (S, add) => {
+    webs(add);
+    add('vps-02', 'hra', served(GAME, 'hra', '0.0.0.0', 8080));
+    add('vps-02', 'databaze', served(DB, 'databaze', INNER['vps-02'], 5432));
+    ONLY_SSH(S, 'vps-02');
+  }),
+  steps: [
+    {
+      id: 'refused', title: 'Odmítnutí', on: 'notebook',
+      why: 'Port 8099 na vps-01 nikdo nedrží. Zkus ho dvěma nástroji. `curl` ti řekne číslo chyby, `nc` přesný důvod.',
+      command: `curl http://${IP['vps-01']}:8099\nnc -zv ${IP['vps-01']} 8099`, parts: [['nc', 'netcat, naváže spojení na libovolný port'], ['-z', 'jen zkus spojení, nic neposílej'], ['-v', 'řekni, jak to dopadlo'], ['8099', 'port, píše se za mezeru']],
+      check: (S) => saw(S, `curl:notebook:${IP['vps-01']}:8099`, '(7)') && saw(S, `nc:notebook:${IP['vps-01']}:8099`, 'Connection refused'), shows: ['Connection refused'], done: 'poznáš odmítnuté spojení',
+      result: 'Všimni si času u `curl`: chyba přišla hned, za pár milisekund. `Connection refused` znamená, že stroj žije, cesta vede a on ti sám odpověděl, že na tomhle portu nikdo neposlouchá. Hledej program: neběží, má jiný port nebo poslouchá jen na 127.0.0.1.',
+      link: ['RFC 9293: odmítnuté spojení', rfc(9293, '3.5.2')],
+    },
+    {
+      id: 'timeout', title: 'Ticho', on: 'notebook',
+      why: 'Na vps-02 má na portu 8080 běžet hra. Zkus totéž tam.',
+      command: `curl --connect-timeout 3 http://${IP['vps-02']}:8080\nnc -zv -w 3 ${IP['vps-02']} 8080`, parts: [['--connect-timeout 3', 'nečekej na spojení déle než tři vteřiny'], ['-w 3', 'totéž pro nc (wait)']],
+      check: (S) => saw(S, `curl:notebook:${IP['vps-02']}:8080`, '(28)') && saw(S, `nc:notebook:${IP['vps-02']}:8080`, 'timed out'), shows: ['timed out'], done: 'poznáš rozdíl mezi odmítnutím a tichem',
+      result: 'Tentokrát nikdo neřekl nic. Bez omezení času by `curl` čekal přes dvě minuty. Ticho znamená, že se pakety cestou ztrácejí: stroj neběží, nevede k němu cesta, nebo spojení někdo mlčky zahazuje. Obvykle firewall.',
+      link: ['curl: kódy chyb', 'https://curl.se/libcurl/c/libcurl-errors.html#CURLEOPERATIONTIMEDOUT'],
+    },
+    {
+      id: 'program-bezi', title: 'Program za to nemůže', on: null,
+      why: 'Než začneš podezírat firewall, vyluč program.',
+      command: 'ssh vps-02\nsudo ss -tlnp', parts: [['ss -tlnp', 'kdo poslouchá a na jaké adrese']],
+      check: (S) => saw(S, 'ss:vps-02', '0.0.0.0:8080'), shows: ['0.0.0.0:8080', '"krypta-server"'], done: 'víš, že hra běží a poslouchá na všech adresách',
+      result: 'Hra běží a poslouchá na 0.0.0.0. To, že ses přihlásil přes SSH, navíc dokazuje, že stroj žije a cesta vede. Zbývá firewall.',
+      link: SS_LINK,
+    },
+    {
+      id: 'pravidla', title: 'Podívej se do firewallu', on: 'vps-02',
+      why: 'Na Ubuntu se firewall ovládá příkazem `ufw`. Vypiš, co pouští.',
+      command: 'sudo ufw status verbose', parts: [['ufw', 'jednoduché ovládání firewallu (uncomplicated firewall)'], ['status', 'běží a jaká má pravidla?'], ['verbose', 'i s tím, co se stane s ostatním']],
+      check: (S) => saw(S, 'ufw:vps-02', 'Status: active', '22/tcp') && saw(S, 'ufw:vps-02', 'deny (incoming)'), shows: ['Status: active', 'deny (incoming)', '22/tcp'], done: 'víš, co firewall pouští',
+      result: 'Pravidlo je jediné: port 22 odkudkoli. A `Default: deny (incoming)` říká, že všechno ostatní zvenku se zahodí, bez odpovědi. Odtud to ticho. Ping přitom projde, ten `ufw` ve výchozím nastavení pouští. `(v6)` jsou stejná pravidla pro IPv6.',
+      link: ['ufw(8): výchozí chování', ubuntu('ufw', 8, 'usage')], advice: (S) => (saw(S, 'ufw:vps-02', 'Status: active') && !saw(S, 'ufw:vps-02', 'deny (incoming)') ? 'Pravidla vidíš. Co se stane s ostatním, ukáže až `verbose`.' : null),
+    },
+    {
+      id: 'povolit', title: 'Pusť hráče dovnitř', on: null,
+      why: 'Hra má být pro všechny, takže povol její port odkudkoli.',
+      command: `sudo ufw allow 8080/tcp\nexit\ncurl http://${IP['vps-02']}:8080`, parts: [['allow', 'povol'], ['8080/tcp', 'port a protokol']],
+      check: (S) => allows(S, 'vps-02', 8080) && got(S, 'notebook', IP['vps-02']).includes('Krypta'), shows: ['Krypta Online'], done: 'hra je zvenku dostupná',
+      result: 'Pravidlo platí hned a přežije i restart serveru. Povoluj jen porty, které zvenku opravdu mají být vidět.',
+      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (opens(S, 'notebook', IP['vps-02'], 8080) ? 'Povolené to je. Teď to zkus z notebooku.' : null),
+    },
+    {
+      id: 'jen-sousedi', title: 'Povol jen někoho', on: null,
+      why: 'Databáze na vps-02 poslouchá ve vnitřní síti, ale firewall k ní nepustí ani vps-01. Povol ji, jenže jen odtamtud.',
+      command: 'ssh vps-02\nsudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp\nsudo ufw status', parts: [['from 10.0.0.0/24', 'jen od strojů z vnitřní sítě'], ['to any port 5432', 'na port databáze, na kterékoli adrese tohohle stroje'], ['proto tcp', 'jen TCP']],
+      check: (S) => dbInside(S, 'vps-02', 'vps-01') && saw(S, 'ufw:vps-02', '10.0.0.0/24'), shows: ['5432/tcp                   ALLOW       10.0.0.0/24'], done: 'databázi vidí jen vnitřní síť',
+      result: 'Ve sloupci From je místo `Anywhere` vnitřní síť. Pravidla se zkoušejí shora a platí první, které sedí. Nepotřebné smažeš stejným zápisem se slovem `delete`: `sudo ufw delete allow 8080/tcp`.',
+      link: ['Ubuntu Server: jen z určitých adres', `${FIREWALL}#allow-access-from-specific-hosts`],
+      advice: (S) => (allows(S, 'vps-02', 5432) ? 'Tohle pravidlo pouští k databázi každého. Smaž ho, `sudo ufw delete allow 5432/tcp` (nebo bez `/tcp`, podle toho, jak je vypsané), a povol jen vnitřní síť.' : null),
+    },
+    {
+      id: 'zapnout', title: 'Zapni ho a nezamkni se', on: null,
+      why: 'Na vps-01 je firewall vypnutý. Kdybys ho prostě zapnul, zahodil by i příští přihlášení přes SSH a na server by ses už nedostal. Nejdřív tedy povol SSH, až pak zapínej. Na otázku odpověz `y`.',
+      command: 'exit\nssh vps-01\nsudo ufw allow 22/tcp\nsudo ufw enable', parts: [['allow 22/tcp', 'nejdřív pusť dovnitř sebe'], ['enable', 'zapni firewall, i po restartu stroje']],
+      check: (S) => S.hosts['vps-01'].fire.on && opens(S, 'notebook', IP['vps-01'], 22), shows: ['Firewall is active and enabled on system startup'], done: 'firewall na vps-01 běží a SSH prochází',
+      result: '`ufw` tě varoval, že může přerušit SSH. Díky pravidlu pro port 22 se to nestalo. Zato web na vps-01 teď zvenku neodpovídá, protože o něm firewall nic neví. To hned napravíš.',
+      link: ['ufw(8): zapnutí na dálku', ubuntu('ufw', 8, 'remote-management')],
+      advice: (S) => (/Aborted/.test(S.term.slice(-2).map(({ s }) => s).join('')) ? 'Firewall zůstal vypnutý. Pusť příkaz znovu a na otázku odpověz `y`.' : allows(S, 'vps-01', 22) && !S.hosts['vps-01'].fire.on ? 'SSH je povolené, teď firewall zapni: `sudo ufw enable`.' : null),
+    },
+    {
+      id: 'sam', title: 'Teď sám: pravidla pro vps-01',
+      begin(S) {
+        const host = S.hosts['vps-01'];
+        addDaemon(S, host, 'hra', served(GAME, 'hra', '0.0.0.0', 8080));
+        addDaemon(S, host, 'databaze', served(DB, 'databaze', '0.0.0.0', 5432));
+        host.fire.rules.push(...[false, true].map((v6) => ({ action: 'allow', port: 5432, proto: null, from: null, name: null, v6 })));
+        return 'Na vps-01 přibyla hra a databáze. Kolega k ní povolil přístup, „aby to jelo“.';
+      },
+      why: 'Na vps-01 je teď web na portu 80, hra na 8080 a databáze na 5432. Web a hra mají být pro všechny. Databázi má číst jen vps-02 vnitřní sítí 10.0.0.0/24, ale kolega ji otevřel celému světu. Firewall musí zůstat zapnutý a ty se musíš přes SSH pořád dostat dovnitř.',
+      goals: [
+        { text: 'Web (80) i hra (8080) na vps-01 odpovídají z notebooku.', check: (S) => [80, 8080].every((port) => opens(S, 'notebook', IP['vps-01'], port)) },
+        { text: 'Databáze (5432) odpovídá vps-02 vnitřní sítí a z internetu ne.', check: (S) => dbInside(S, 'vps-01', 'vps-02') },
+        { text: 'Firewall na vps-01 běží a SSH z notebooku prochází.', check: (S) => S.hosts['vps-01'].fire.on && opens(S, 'notebook', IP['vps-01'], 22) },
+      ],
+      help: [
+        ['sudo ufw status', 'Na vps-01, z notebooku tam vede `ssh vps-01`. Port 5432 je povolený odkudkoli.'], ['sudo ufw allow 80/tcp', 'Web pro všechny.'], ['sudo ufw allow 8080/tcp', 'Hra pro všechny.'], ['sudo ufw delete allow 5432', 'Kolegovo pravidlo pryč, zápis musí sedět s výpisem.'],
+        ['sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'Databáze jen pro vnitřní síť.'], ['exit', 'Na notebook.'], [`curl http://${IP['vps-01']}:8080`, 'Hra odpovídá.'], [`nc -zv -w 3 ${IP['vps-01']} 5432`, 'Databáze mlčí, přesně jak má.'],
+      ],
+      result: 'Pravidlo „povolím všechno, aby to jelo“ dělá z databáze veřejnou věc. Teď pouštíš jen to, co má být vidět, a jen těm, kdo to potřebují.',
+      link: ['ufw(8): zápis pravidel', ubuntu('ufw', 8, 'rule-syntax')],
+      advice(S) {
+        const { fire } = S.hosts['vps-01'];
+        const trouble = ['hra', 'databaze'].map((unit) => service(S, 'vps-01', unit)).find(Boolean);
+        if (trouble) return trouble;
+        if (!fire.on) return 'Firewall na vps-01 je vypnutý, takže pouští všechno a všem. Zapni ho.';
+        const blocks = fire.rules.find(({ v6, action, port }) => !v6 && action !== 'allow' && [22, 80, 8080].includes(port));
+        if (blocks) return `Pravidlo \`${blocks.action} ${blocks.port}${blocks.proto ? `/${blocks.proto}` : ''}\` zavírá port, který má být otevřený. Smaž ho.`;
+        if (opens(S, 'notebook', IP['vps-01'], 5432) && fire.rules.some(({ v6, from, port }) => !v6 && from && port === 5432)) return 'Pravidlo pro vnitřní síť máš, ale to původní pro všechny platí pořád taky. Smaž ho tak, jak ho vypisuje `sudo ufw status`.';
+        if (!opens(S, 'vps-02', INNER['vps-01'], 5432) && !allows(S, 'vps-01', 5432)) return 'K databázi se teď nedostane ani vps-02. Povol ji pro vnitřní síť, zápis znáš z předchozího kroku.';
+        return null;
+      },
+    },
+  ],
+  summary: ['`Connection refused` přijde hned: stroj odpověděl, na portu nikdo není. Hledej program.', 'Timeout je ticho: pakety se ztrácejí. Hledej cestu nebo firewall.', 'Nejdřív `sudo ufw allow 22/tcp`, až pak `sudo ufw enable`. A povoluj jen to, co má být vidět.'],
+};
+
+const stuckOf = (S, host) => sockets(S, S.hosts[host]).filter(({ state }) => state === 'CLOSE-WAIT').length;
+const HANGING = ['51026', '50304', '49822'].map((port) => `${HOME_IP}:${port}`);
+const l4 = {
+  id: 'stavy-spojeni', title: 'Stavy spojení', about: 'ESTAB, TIME-WAIT, SYN-SENT a CLOSE-WAIT ve výpisu ss a závěrečná oprava.',
+  setup: 'Každé spojení má na obou koncích stav a systém si ho pamatuje. Když se v nich vyznáš, uvidíš, co se děje, i bez `tcpdump`: kdo je připojený, kdo se marně snaží a který program po sobě neuklízí.',
+  world: (seed) => netWorld(seed, (S, add) => {
+    webs(add);
+    add('vps-01', 'hra', { ...served(GAME, 'hra', '0.0.0.0', 8080), stuck: HANGING });
+    add('vps-01', 'stav', served(STATE, 'stav', INNER['vps-01'], 9100));
+    add('vps-02', 'hlidac', { about: 'Hlídač serverů', conf: file('hlidac'), calls: true, set: { cil: `${INNER['vps-01']}:9100` } });
+    ONLY_SSH(S, 'vps-01');
+    for (const port of [80, 8080]) for (const v6 of [false, true]) S.hosts['vps-01'].fire.rules.push({ action: 'allow', port, proto: 'tcp', from: null, name: null, v6 });
+  }),
+  steps: [
+    {
+      id: 'navazane', title: 'Kdo je právě připojený', on: null,
+      why: 'Zatím jsi vypisoval jen porty, které čekají. Volba `-a` přidá i spojení, která už běží.',
+      command: 'ssh vps-01\nss -tan', parts: [['-t', 'jen TCP'], ['-a', 'všechna, čekající i navázaná (all)'], ['-n', 'čísla místo jmen']],
+      check: (S) => saw(S, 'ss:vps-01', 'ESTAB', `${HOME_IP}:`, 'LISTEN'), shows: ['LISTEN', 'ESTAB', `${HOME_IP}:`], done: 'vidíš v seznamu sám sebe',
+      result: `\`LISTEN\` čeká na volající. \`ESTAB\` je navázané spojení: \`${IP['vps-01']}:22\` je SSH na serveru a \`${HOME_IP}\` s vysokým portem jsi ty, tedy tvůj router. Řádků \`CLOSE-WAIT\` si zatím nevšímej, k nim se vrátíme.`,
+      link: ['RFC 9293: stavy spojení', rfc(9293, '3.3.2')],
+    },
+    {
+      id: 'time-wait', title: 'Spojení, které už skončilo', on: null,
+      why: 'Stáhni z notebooku stránku a hned se podívej na jeho spojení.',
+      command: `exit\ncurl http://${IP['vps-01']}\nss -tan`, parts: [['curl', 'naváže spojení a po stránce ho zavře'], ['ss -tan', 'tentokrát na notebooku']],
+      check: (S) => saw(S, 'ss:notebook', 'TIME-WAIT', `${IP['vps-01']}:80`), shows: ['TIME-WAIT'], done: 'víš, co zbyde po zavřeném spojení',
+      result: 'Stránka je dávno stažená, a spojení na port 80 je pořád v seznamu jako `TIME-WAIT`. Kdo zavře první, ten si ho ještě minutu pamatuje, kdyby po cestě bloudil opožděný paket. Je to v pořádku a zmizí to samo. Na rušném serveru jich bývají stovky.',
+      link: ['RFC 9293: konec spojení', rfc(9293, '3.6')], advice: (S) => (got(S, 'notebook', IP['vps-01']) && !saw(S, 'ss:notebook', 'TIME-WAIT') ? 'TIME-WAIT vydrží jen minutu. Pusť `curl` znovu a hned po něm `ss -tan`.' : null),
+    },
+    {
+      id: 'syn-sent', title: 'Spojení, které se nemůže navázat', on: null,
+      why: 'Hlídač na vps-02 zase nic nečte. Vypiš jen spojení, která teprve čekají na odpověď, i s programem.',
+      command: 'ssh vps-02\nsudo ss -tanp state syn-sent', parts: [['state syn-sent', 'jen spojení v tomhle stavu'], ['-p', 'i program, proto sudo']],
+      check: (S) => saw(S, 'ss:vps-02', `${INNER['vps-01']}:9100`, '"hlidac"'), shows: [`${INNER['vps-01']}:9100`, '"hlidac"'], done: 'víš, kdo a kam se marně připojuje',
+      result: `Program \`hlidac\` poslal SYN na ${INNER['vps-01']}:9100 a odpověď nepřišla. To je stejné ticho jako u timeoutu, jen z druhé strany: na vps-01 běží firewall a port 9100 v něm povolený není. Kdyby ho vps-01 odmítl, v seznamu by nic nezůstalo.`,
+      link: ['ss(8): filtr podle stavu', ubuntu('ss', 8, 'state-filter')],
+    },
+    {
+      id: 'close-wait', title: 'Program, který neuklízí', on: null,
+      why: 'A teď ty podezřelé řádky na vps-01.',
+      command: 'exit\nssh vps-01\nsudo ss -tanp state close-wait', parts: [['state close-wait', 'druhá strana zavřela, tahle ještě ne']],
+      check: (S) => saw(S, 'ss:vps-01', '"krypta-server"', HANGING[0]), shows: ['"krypta-server"', HANGING[0]], done: 'víš, který program neuklízí',
+      result: 'Hráči se dávno odpojili, ale `krypta-server` svoji půlku spojení nezavřel. Systém čeká na program, ne na síť, takže tohle samo nezmizí. Program si nechává otevřené i zdroje, a když mu dojdou, přestane brát nové hráče. Je to chyba v programu.',
+      link: ['RFC 9293: napůl zavřené spojení', rfc(9293, '3.6.1')],
+    },
+    {
+      id: 'restart', title: 'Uklidíš restartem', on: 'vps-01',
+      why: 'Opravit to musí programátor. Ty mezitím můžeš program restartovat, tím se jeho spojení zavřou.',
+      command: 'sudo systemctl restart hra\nsudo ss -tanp state close-wait', parts: [['restart hra', 'odpojí i hráče, kteří zrovna hrají']],
+      check: (S) => stuckOf(S, 'vps-01') === 0 && S.hosts['vps-01'].daemons.hra.active, shows: [(S, output) => !output.includes(HANGING[0])], done: 'visící spojení jsou pryč',
+      result: 'Zbylo jen záhlaví. Restart ale uklidil následek, ne příčinu. Hlídej, jestli řádky zase nepřibývají, a napiš to programátorovi i s výpisem.',
+      link: ['ss(8): příklady', ubuntu('ss', 8, 'usage-examples')],
+    },
+    {
+      id: 'sam', title: 'Teď sám: všechno dohromady',
+      begin(S) {
+        const [one, two] = [S.hosts['vps-01'], S.hosts['vps-02']];
+        one.daemons.hra.stuck = [...HANGING];
+        addDaemon(S, one, 'statistiky', { about: 'Statistiky hráčů', conf: file('statistiky'), calls: true, set: { cil: `${INNER['vps-02']}:5433` } });
+        addDaemon(S, two, 'hra', served(GAME, 'hra', '127.0.0.1', 8080));
+        addDaemon(S, two, 'databaze', served(DB, 'databaze', '0.0.0.0', 5432));
+        ONLY_SSH(S, 'vps-02');
+        two.fire.rules.push(...[false, true].map((v6) => ({ action: 'allow', port: 5432, proto: 'tcp', from: null, name: null, v6 })));
+        startDaemon(S, two, 'hlidac');
+        return 'Na vps-02 přibyla druhá hra a databáze, na vps-01 statistiky. A hra na vps-01 zase neuklízí.';
+      },
+      why: `Druhá hra na vps-02 má být vidět z internetu na portu 8080. Statistiky na vps-01 mají číst databázi na vps-02 vnitřní sítí a hlídač na vps-02 má vnitřní sítí číst stav z vps-01 (port 9100). Databáze ani stav nesmí být vidět z internetu. A na vps-01 zase přibývají spojení, která hra nezavřela. Nastavení služeb je v \`/etc/krypta\`, firewall běží na obou serverech a má běžet dál.`,
+      goals: [
+        { text: 'Hra na vps-02 odpovídá z notebooku na portu 8080.', check: (S) => reaches(S, 'notebook', IP['vps-02'], 8080, GAME.name) },
+        { text: 'Statistiky jsou spojené s databází na vps-02 a hlídač se stavem na vps-01.', check: (S) => caller(S, 'vps-01', 'statistiky')?.socket?.name === DB.name && caller(S, 'vps-01', 'statistiky').state === 'open' && caller(S, 'vps-02', 'hlidac')?.socket?.name === STATE.name && caller(S, 'vps-02', 'hlidac').state === 'open' },
+        { text: 'Databáze ani stav z internetu neodpovídají, firewall na obou serverech běží a SSH prochází.', check: (S) => !opens(S, 'notebook', IP['vps-02'], S.hosts['vps-02'].daemons.databaze.port ?? 5432) && !opens(S, 'notebook', IP['vps-01'], S.hosts['vps-01'].daemons.stav.port ?? 9100) && Object.keys(IP).every((name) => S.hosts[name].fire.on && opens(S, 'notebook', IP[name], 22)) },
+        { text: 'Na vps-01 nezbylo žádné spojení v CLOSE-WAIT a hra tam běží.', check: (S) => stuckOf(S, 'vps-01') === 0 && reaches(S, 'notebook', IP['vps-01'], 8080, GAME.name) },
+      ],
+      help: [
+        ['sudo systemctl restart hra', 'Na vps-01, z notebooku tam vede `ssh vps-01`. Zavře visící spojení.'], ['sudo ufw allow from 10.0.0.0/24 to any port 9100 proto tcp', 'Pustí hlídače ke stavu.'], [`nc -zv ${INNER['vps-02']} 5433`, 'Statistiky volají na 5433 a nikdo jim neodpovídá.'],
+        [`sudo nano ${file('statistiky')}`, `Databáze je na 5432. V souboru má být:\n${confText('statistiky', 'Statistiky hráčů', { cil: `${INNER['vps-02']}:5432` })}`], ['sudo systemctl restart statistiky', ''], ['exit', 'Na notebook.'], ['ssh vps-02', ''], ['sudo ss -tlnp', 'Hra poslouchá jen na 127.0.0.1.'],
+        [`sudo nano ${file('hra')}`, `V souboru má být:\n${conf('hra', GAME.about, '0.0.0.0', 8080)}`], ['sudo systemctl restart hra', ''], ['sudo ufw allow 8080/tcp', 'Hra pro všechny.'], ['sudo ufw delete allow 5432/tcp', 'Databáze pro všechny ne.'], ['sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'Jen pro vnitřní síť.'],
+        ['ss -tan', 'Dvě spojení ESTAB: statistiky k databázi a hlídač ke stavu.'],
+      ],
+      result: 'Program, port, adresa, firewall a stav spojení. S tímhle najdeš, kde se spojení zaseklo, a poznáš, čí je to chyba.',
+      link: ['RFC 9293: stavy spojení', rfc(9293, '3.3.2')],
+      advice(S) {
+        for (const [host, unit] of [['vps-01', 'hra'], ['vps-01', 'stav'], ['vps-01', 'statistiky'], ['vps-02', 'hra'], ['vps-02', 'databaze'], ['vps-02', 'hlidac']]) { const trouble = service(S, host, unit); if (trouble) return trouble; }
+        const game = S.hosts['vps-02'].daemons.hra;
+        if (game.bind === '0.0.0.0' && !opens(S, 'notebook', IP['vps-02'], 8080)) return 'Hra na vps-02 už poslouchá na všech adresách, ale zvenku pořád nic. Co ještě stojí v cestě?';
+        if (game.bind !== '0.0.0.0' && allows(S, 'vps-02', 8080)) return 'Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na 127.0.0.1.';
+        const db = S.hosts['vps-02'].fire.rules.some(({ v6, from, port }) => !v6 && from && port === 5432);
+        if (db && opens(S, 'notebook', IP['vps-02'], 5432)) return 'Pravidlo pro vnitřní síť máš, ale to původní pro všechny platí pořád taky. Smaž ho tak, jak ho vypisuje `sudo ufw status`.';
+        if (opens(S, 'notebook', IP['vps-01'], 9100)) return 'Stav na vps-01 je teď vidět z internetu. Povol ho jen pro vnitřní síť.';
+        return caller(S, 'vps-01', 'statistiky')?.state === 'timeout' ? 'Statistikám teď nikdo neodpovídá, vypadá to na firewall na vps-02.' : null;
+      },
+    },
+  ],
+  summary: ['`ss -tan` ukáže stav každého spojení. ESTAB je navázané, TIME-WAIT zavřené a za minutu zmizí.', 'SYN-SENT, které nemizí: nikdo neodpovídá, hledej cestu nebo firewall.', 'CLOSE-WAIT, které přibývá: program nezavírá spojení. Restart uklidí následek, opravit se musí program.'],
+};
+
+// ---------------------------------------------------------------- téma
+
+export const TCP_COURSE = {
+  ...LAN, id: 'tcp-ip', name: 'TCP/IP', title: 'TCP/IP od portu po firewall', skill: 'tcp-ip', advice, warning, errors: ERRORS,
+  about: 'Kdo na portu poslouchá, jak se spojení naváže a podle které chyby poznáš, kde skončilo.',
+  overview: 'Servery, pakety i firewall jsou simulované. Hra neposílá nic do sítě a firewall tvého počítače nechá být.', pretend: 'Servery i pakety jsou jen jako, do skutečné sítě se nic neposílá.',
+  lessons: [l1, l2, l3, l4],
+  sources: [
+    ['RFC 9293: TCP', rfc(9293)], ['RFC 6335: porty', rfc(6335)], ['ss(8)', ubuntu('ss', 8)], ['tcpdump(8)', ubuntu('tcpdump', 8)], ['pcap-filter(7)', ubuntu('pcap-filter', 7)], ['ufw(8)', ubuntu('ufw', 8)], ['Ubuntu Server: firewall', FIREWALL],
+    ['nc(1)', ubuntu('nc_openbsd', 1)], ['ip(7)', ubuntu('ip', 7)], ['tcp(7)', ubuntu('tcp', 7)], ['curl: kódy chyb', 'https://curl.se/libcurl/c/libcurl-errors.html'], ['systemctl(1)', ubuntu('systemctl', 1)],
+  ],
+};

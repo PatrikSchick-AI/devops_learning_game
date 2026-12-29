@@ -28,6 +28,10 @@ export function createPlayer(screen) {
         assert.ok(known, `otisk ${shown} si hráč nemá s čím porovnat`);
         return 'yes';
       }
+      if (/\(y\|n\)\? $/.test(prompt)) {
+        assert.ok(visible.some((text) => text.includes('`y`')), 'co má hráč odpovědět, mu nikdo neřekl');
+        return 'y';
+      }
       return ''; // na cestu ke klíči stačí Enter
     }
     if (/password: $/.test(prompt)) {

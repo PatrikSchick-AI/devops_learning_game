@@ -15,6 +15,7 @@ const read = (page) => page.evaluate(() => {
   const text = (root, query) => root?.querySelector(query)?.innerText.trim() ?? '';
   const all = (root, query) => [...(root?.querySelectorAll(query) ?? [])];
   const step = box.querySelector('.lesson-step');
+  if (box.scrollWidth > box.clientWidth) throw new Error(`krok „${text(step, 'h3')}“ je širší než panel, text vpravo není vidět`);
   const finished = Boolean(step.querySelector('.summary'));
   const help = all(step, '.howto-steps li').map((item) => ({ code: text(item, 'code'), text: [text(item, 'p'), text(item, 'pre')].filter(Boolean).join('\n') }));
   const elsewhere = text(step, '.nudge');

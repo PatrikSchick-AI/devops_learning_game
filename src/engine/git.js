@@ -76,7 +76,7 @@ function place(fs, path, content, user, exec) {
 const asWanted = (node, name, content, exec) => node?.t === 'f' && node.c === content && Boolean(node.m & 0o400) && Boolean(node.m & 0o100) === exec && (!isGame(name) || Boolean(node.bin));
 
 /** Smí uživatel do složky zapisovat? U zatím neexistující rozhoduje nejbližší, která existuje. */
-function writable(fs, folder, user) {
+export function writable(fs, folder, user) {
   let up = folder;
   while (!fs[up]) up = vfs.parent(up);
   try {
@@ -117,7 +117,7 @@ const fitsPath = ([first, ...rest], path) => (first === undefined ? !path.length
 
 /** Pravidla z .gitignore. Poslední, které sedí, vyhrává a `!` soubor vrátí, ale ne z ignorované složky. Lomítko jinde než na konci váže pravidlo ke kořeni.
  * Vrací, co z cesty se ignoruje jako první, nebo null. */
-function ignoredBy(rules, name, isFolder = false) {
+export function ignoredBy(rules, name, isFolder = false) {
   const real = name.split('/');
   const at = real.findIndex((part, i) => {
     const folder = isFolder || i < real.length - 1;
@@ -162,7 +162,8 @@ export function changes(S, host, path, user = 'root') {
   };
 }
 
-const linesOf = (text) => {
+/** Řádky textu. Poslední bez konce řádku si nese značku, jakou u něj Git vypisuje. */
+export const linesOf = (text) => {
   const lines = text.split('\n');
   const rest = lines.pop();
   return rest ? [...lines, `${rest}\n\\ No newline at end of file`] : lines;
@@ -242,10 +243,10 @@ export function pullRepo(S, host, path, user) {
 }
 
 /** Repozitář, ve kterém složka leží. U vnořených platí ten nejbližší. */
-const findRepo = (host, cwd) => Object.keys(host.git).filter((path) => host.fs[`${path}/.git`]?.t === 'd' && (cwd === path || cwd.startsWith(`${path}/`))).sort((a, b) => b.length - a.length)[0];
+export const findRepo = (host, cwd) => Object.keys(host.git).filter((path) => host.fs[`${path}/.git`]?.t === 'd' && (cwd === path || cwd.startsWith(`${path}/`))).sort((a, b) => b.length - a.length)[0];
 
 /** Volby, které simulátor opravdu umí. Neznámou odmítne: potichu přeskočené --dry-run by změnu provedlo. */
-const OPTIONS = {
+const MISSION_OPTIONS = {
   status: { known: ['-s', '--short', '--porcelain'] },
   log: { known: ['--oneline', '--decorate', '--graph', '--all'], valued: ['-n'] },
   diff: { known: ['--cached', '--staged'] },
@@ -258,7 +259,7 @@ const OPTIONS = {
   restore: { known: ['-S', '--staged', '-W', '--worktree', '-q', '--quiet'] },
 };
 
-function parseArgs(verb, args) {
+export function parseArgs(verb, args, OPTIONS = MISSION_OPTIONS) {
   const spec = Object.hasOwn(OPTIONS, verb) ? OPTIONS[verb] : null;
   const found = { words: [], paths: [], flags: new Set(), values: {} };
   if (!spec) return { ...found, words: args.filter((a) => !a.startsWith('-')), flags: new Set(args) };

@@ -129,6 +129,13 @@ export const ruleOf = (port, more = {}) => ({ action: 'allow', port: port && Str
 const within = (ip, net) => !net || inNet(ip, parseNet(net).ip, parseNet(net).len);
 /** Pravidla, která sedí na nové spojení TCP z adresy `src` na adresu `ip`. Platí první z nich, a když nesedí žádné, spojení se zahodí. */
 export const rulesFor = (host, src, ip, port) => host.fire.rules.filter((one) => !one.v6 && one.proto !== 'udp' && (!one.port || one.port.split(',').includes(String(port))) && within(src, one.from) && within(ip, one.to) && [null, cardWith(host, ip)].includes(one.dev));
+/** Sítě, ze kterých na veřejnou adresu nikdo z internetu nevolá. */
+const CLOSED = ['0.0.0.0/8', '10.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/3'];
+/** Po jedné veřejné adrese z každého úseku, který pravidla můžou posoudit jinak. Co platí pro ně, platí pro celý internet. */
+export function strangers({ fire: { rules } }) {
+  const edges = [...CLOSED, ...rules.flatMap(({ from }) => from ?? [])].map(parseNet).flatMap(({ ip, len }) => [num(ip), num(ip) + size(len)]);
+  return [...new Set(edges)].map(text).filter((ip) => !CLOSED.some((net) => within(ip, net)));
+}
 const judge = (host, ...call) => (host.fire.on ? rulesFor(host, ...call)[0]?.action ?? 'deny' : 'allow');
 
 /** Jak dopadne spojení TCP: cesta a k ní `state`: open, refused, timeout, noroute nebo unreachable. Svět se přitom nemění. S `as` se firewall ptá, jako by volal někdo jiný ze stejného místa. */

@@ -57,7 +57,7 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
     // Hlídač připojený k jinému programu a stav otevřený do světa.
     'podani-ruky': ['-+', [okno(1), "ssh vps-02 \"sudo sed -i 's/9000/80/' /etc/krypta/hlidac.conf; sudo systemctl restart hlidac\""], '-+', [sed('stav', '10.0.0.11', '0.0.0.0'), restart('stav')], '--', ['sudo systemctl stop stav'], '--'],
     // Pro všechny znamená pro všechny: ani pravidlo jen pro notebook, ani databáze schovaná jen před ním.
-    'odmitnuti-a-ticho': ['--+', ['sudo ufw disable'], '+--', ['sudo ufw enable', 'y', 'sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], '--+', ['sudo ufw delete allow 5432', 'sudo ufw deny from 198.51.100.7 to any port 5432', 'sudo ufw allow 5432'], '--+', ['sudo ufw delete allow 22/tcp'], '---', ['sudo ufw allow 22', 'sudo ufw delete allow 5432', 'sudo ufw allow 5432/tcp'], '--+'],
+    'odmitnuti-a-ticho': ['--+', ['sudo ufw allow 80,8080/tcp', 'sudo ufw allow from 10.0.0.0/2 to any port 5432 proto tcp', 'sudo ufw delete allow 5432'], '+-+', ['sudo ufw delete allow 80,8080/tcp', 'sudo ufw allow from 192.0.0.0/3 to any port 80,8080 proto tcp'], '--+', ['sudo ufw delete allow from 192.0.0.0/3 to any port 80,8080 proto tcp', 'sudo ufw delete allow from 10.0.0.0/2 to any port 5432 proto tcp', 'sudo ufw allow 5432'], '--+', ['sudo ufw disable'], '+--', ['sudo ufw enable', 'y', 'sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], '--+', ['sudo ufw delete allow 5432', 'sudo ufw deny from 198.51.100.7 to any port 5432', 'sudo ufw allow 5432'], '--+', ['sudo ufw delete allow 22/tcp'], '---', ['sudo ufw allow 22', 'sudo ufw delete allow 5432', 'sudo ufw allow 5432/tcp'], '--+'],
     'stavy-spojeni': ['----', ['sudo ufw disable'], '----', ['sudo ufw enable', 'y', 'sudo systemctl stop hra'], '----', ['sudo systemctl start hra'], '---+'],
   };
   assert.deepEqual(Object.keys(cases), LESSONS.map(({ id }) => id));
@@ -108,8 +108,8 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['vnitrni-a-verejne', null, [sed('zebricek', '127.0.0.1:5432', '10.0.0.12:80'), restart('zebricek')], /port 5432/],
     ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.10/24 dev eth1'], /pod jinou adresou.*10\.0\.0\.11\/24/],
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw disable', 'sudo ufw status'], /Firewall na vps-02 je vypnutý/],
-    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští k databázi každého/],
-    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'sudo ufw status'], /`allow 5432` platí pořád taky.*`sudo ufw delete allow 5432`/],
+    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští na port 5432 i internet/],
+    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'sudo ufw status'], /`allow 5432` na vps-02 pouští na port 5432 i internet.*`sudo ufw delete allow 5432`.*pro vnitřní síť už máš/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw enable', '', 'sudo ufw enable', 'n'], /na otázku odpověz `y`\.$/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/udp'], /nepustí přes SSH, to je TCP na portu 22.*`sudo ufw allow 22\/tcp`/],
     // Rada zapnout firewall platí, jen když ho pak hráč doopravdy projde.
@@ -122,8 +122,11 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto udp'], /nepustí nikoho.*přes TCP/],
     ['odmitnuti-a-ticho', null, ['sudo ufw allow 80/udp'], /nepustí nikoho.*Má to být TCP/],
     ['odmitnuti-a-ticho', null, ['sudo ufw allow 80,8080'], /chce i protokol/],
-    ['odmitnuti-a-ticho', null, ['sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], /port 80 na vps-01 se dostaneš ty, ale ostatní z internetu ne.*`sudo ufw allow 80\/tcp`/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], /port 80 na vps-01 pouští firewall jen někoho z internetu.*`sudo ufw allow 80\/tcp`/],
     ['port-a-program', 'kdo-posloucha', ['ssh vps-01', 'sudo ss -tln'], /volba `-p`/],
+    // Bez `-n` programy vidět jsou, chybí čísla portů. Totéž v každém kroku se `ss`.
+    ['port-a-program', 'kdo-posloucha', ['ssh vps-01', 'sudo ss -tlp'], /^Místo čísel portů.*jména služeb.*`-n`\.$/], ['odmitnuti-a-ticho', 'program-bezi', ['ssh vps-02', 'sudo ss -tlp'], /`-n`\.$/], ['stavy-spojeni', 'syn-sent', ['ssh vps-02', 'sudo ss -tan state syn-sent'], /volba `-p`/],
+    ['adresa-a-sit', 'sousede', ['ip niegh'], /nejspíš překlep/],
     // Rada s dalším příkazem řekne i stroj, když hráč mezitím odešel jinam.
     ['port-a-program', 'prenastav', ['ssh vps-01', sed('stav', '127.0.0.1', '0.0.0.0'), restart('stav'), 'exit', 'ssh vps-02'], /`sudo ss -tlnp`.*Patří to na vps-01, teď jsi na vps-02.*`exit`.*`ssh vps-01`/],
     ['port-a-program', 'prenastav', ['ssh vps-01', sed('stav', '127.0.0.1', '0.0.0.0'), restart('stav'), 'exit'], /`sudo ss -tlnp`.*teď jsi na notebooku.*`ssh vps-01`/],
@@ -136,7 +139,7 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['stavy-spojeni', null, ['exit', 'ssh vps-02', sed('hra', '127.0.0.1', '10.0.0.12'), restart('hra'), 'sudo ufw allow 8080/tcp'], /hra poslouchá jen na 10\.0\.0\.12:8080/],
     ['stavy-spojeni', 'restart', [restart('hra')], /Restart se povedl\. Teď se podívej/],
     // Cíl mimo vlastní síť: mlčí brána, ne cíl. A `curl` chybou 7 hlásí odmítnutí i chybějící cestu.
-    ['cesta-ven', null, ['ssh vps-02', 'sudo ip route replace default dev eth0'], /nemá bránu.*Chybí v ní `via 203\.0\.113\.1`/],
+    ['cesta-ven', null, ['ssh vps-02', 'sudo ip route replace default dev eth0'], /nemá bránu.*`sudo ip route replace default via 203\.0\.113\.1`/],
     ['cesta-ven', null, ['ssh vps-02', 'ping -c 1 10.0.50.10'], /Když je mimo ni, neodpovídá směrovač/],
     ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.11/24 dev eth1', 'ssh vps-02', 'sudo ip route del default', 'curl http://10.0.50.10'], /nebo k němu nevede cesta.*`nc -zv`/],
   ];
@@ -204,9 +207,31 @@ test('o firewallu rozhoduje, koho pravidlo opravdu pustí, ne jak je napsané', 
     if (!all) assert.match(S.course.advice, /`sudo ufw allow 8080\/tcp`/, rule);
     const T = play(await atStep('odmitnuti-a-ticho', 'jen-sousedi'), ['ssh vps-02', `sudo ufw allow ${rule.replace('P', 5432)}`]);
     assert.equal(course.view(T).step.id, 'jen-sousedi');
-    if (all || inner) assert.match(T.course.advice, all ? /pouští k databázi každého/ : /`sudo ufw status`/, rule);
+    if (all || inner) assert.match(T.course.advice, all ? /pouští na port 5432 i internet/ : /`sudo ufw status`/, rule);
     type(T, 'sudo ufw status');
     assert.equal(course.view(T).step.id !== 'jen-sousedi', inner, `jen-sousedi: ${rule}`);
+  }
+});
+
+test('kdo udělá přesně to, co mu radí rada, dojde k cíli a nechodí dokola', async () => {
+  // [lekce, krok nebo null pro závěrečný úkol, co hráč pokazil]
+  const cases = [
+    // Dvě chyby v jedné cestě: užší síť vyhrává, dokud ji hráč nesmaže.
+    ...['10.0.50.0/25 via 203.0.113.1', '10.0.50.10 via 10.0.0.12', '10.0.50.0 via 10.0.0.1', '10.0.0.0/16 via 203.0.113.1', '10.0.50.0/24 dev eth1'].map((path) => ['cesta-ven', 'pridat-cestu', [`sudo ip route add ${path}`]]),
+    ...['10.0.0.0/2', '9.0.0.0/8', '10.0.1.0/24', '10.0.0.0', '203.0.113.12'].map((from) => ['odmitnuti-a-ticho', null, ['sudo ufw allow 80,8080/tcp', `sudo ufw allow from ${from} to any port 5432 proto tcp`, 'sudo ufw delete allow 5432']]),
+    ['odmitnuti-a-ticho', 'povolit', ['sudo ufw deny 8080/tcp', 'exit']], ['odmitnuti-a-ticho', 'povolit', ['sudo ufw allow from 192.0.0.0/8 to any port 8080']], ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow from 10.0.0.0/2 to any port 5432 proto tcp']],
+  ];
+  for (const [lesson, id, lines] of cases) {
+    const S = play(id ? await atStep(lesson, id) : (await atTask(lesson)).box.S, lines);
+    const step = course.view(S).step.id;
+    for (let round = 0; round < 6 && course.view(S).step?.id === step; round += 1) {
+      const said = course.view(S).advice ?? '';
+      const next = [...said.matchAll(/`((?:sudo|ssh|exit|curl)\b[^`]*)`/g)].map(([, line]) => line);
+      const moves = next.filter((line) => /^(ssh|exit)/.test(line));
+      const now = said.includes('teď jsi na') ? moves : next;
+      if (now.length) play(S, now); else play(S, LESSONS.find((one) => one.id === lesson).steps.find((one) => one.id === step).command?.split('\n') ?? []);
+    }
+    assert.notEqual(course.view(S).step?.id, step, `${lesson}: ${lines.at(-1)}: ${course.view(S).advice}`);
   }
 });
 

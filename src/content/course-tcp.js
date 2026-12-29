@@ -1,7 +1,7 @@
 // Kurz TCP/IP: čtyři lekce o portech, navázání spojení, firewallu a stavech spojení. Svět, rady a příkazy má společné s kurzem Sítě.
 // Výpisy odpovídají Ubuntu 24.04 (ss z iproute2 6.1, tcpdump 4.99.4, curl 8.5, ufw 0.36.2).
 import { windowsOf } from '../engine/openssh.js';
-import { PUBLIC_HOME, addDaemon, confText, dial, opens, ruleOf, rulesFor, startDaemon } from '../engine/lan.js';
+import { PUBLIC_HOME, addDaemon, confText, dial, opens, ruleOf, rulesFor, startDaemon, strangers } from '../engine/lan.js';
 import { LAN, ruleText, sockets } from '../engine/lan-cli.js';
 import { DB, ERRORS, FIREWALL, GAME, INNER, IP, advice, after, caller, got, joined, netWorld, refusedConf, rfc, saw, setting, ubuntu, warning, webs } from './course-net.js';
 
@@ -15,37 +15,42 @@ const file = (unit) => `/etc/krypta/${unit}.conf`;
 const STATE = { name: 'krypta-stav', about: 'Stav serveru', body: 'Hráčů: 42, zátěž: 0.3' };
 const CHAT = { name: 'krypta-chat', about: 'Chat', body: 'Chat běží.' };
 const served = (one, unit, bind, port) => ({ ...one, conf: file(unit), set: { bind, port } });
-const STRANGER = '192.0.2.200';
 /** Odpovídá na adrese a portu z daného stroje právě tenhle program? */
 const reaches = (S, from, ip, port, name, as) => { const one = dial(S, S.hosts[from], ip, port, as); return one.state === 'open' && one.socket?.name === name; };
-/** Je program vidět z internetu? `toAll` každému, tedy hráči i cizímu, `leaks` aspoň někomu z nich. */
-const toAll = (S, host, port, name) => [null, STRANGER].every((as) => reaches(S, 'notebook', IP[host], port, name, as));
-const leaks = (S, host, port) => [null, STRANGER].some((as) => opens(S, 'notebook', IP[host], port, as));
+/** Veřejné adresy, ze kterých může volat někdo cizí nebo hráč. Vlastní servery mezi ně nepatří. */
+const outside = (S, host) => strangers(S.hosts[host]).filter((ip) => !Object.values(IP).includes(ip));
+/** Je program vidět z internetu? `toAll` každému, `leaks` aspoň někomu. */
+const toAll = (S, host, port, name) => outside(S, host).every((as) => reaches(S, 'notebook', IP[host], port, name, as));
+const leaks = (S, host, port) => outside(S, host).some((as) => opens(S, 'notebook', IP[host], port, as));
 /** Databáze je vidět z druhého serveru vnitřní sítí a z internetu ne. */
 const dbInside = (S, host, from) => reaches(S, from, INNER[host], 5432, DB.name) && !leaks(S, host, 5432);
 /** Služba, která běží podle starého nastavení, protože ji po úpravě nikdo nerestartoval. */
 const stale = (S, host, unit) => {
   const one = S.hosts[host].daemons[unit];
   const wanted = one.calls ? setting(S, host, one.conf, 'cil') : `${setting(S, host, one.conf, 'bind')}:${setting(S, host, one.conf, 'port')}`;
-  return one.active && wanted && !wanted.includes('null') && wanted !== (one.calls ? `${one.target.ip}:${one.target.port}` : `${one.bind}:${one.port}`) ? `Soubor \`${one.conf}\` je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.` : null;
+  return one.active && wanted && !wanted.includes('null') && wanted !== (one.calls ? `${one.target.ip}:${one.target.port}` : `${one.bind}:${one.port}`) ? `Soubor \`${one.conf}\` na ${host} je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.` : null;
 };
 const service = (S, host, unit) => refusedConf(S, host, unit) ?? stale(S, host, unit);
-/** Pravidla, která sednou na spojení na port: od kohokoli z internetu, od hráče, nebo od druhého serveru vnitřní sítí. */
-const forAll = (S, host, port) => rulesFor(S.hosts[host], STRANGER, IP[host], port);
+/** Pravidla, která sednou na spojení na port: od hráče, od druhého serveru vnitřní sítí a po jednom seznamu pro každého z internetu. */
 const forMe = (S, host, port) => rulesFor(S.hosts[host], HOME_IP, IP[host], port);
 const forInner = (S, host, port) => rulesFor(S.hosts[host], INNER[Object.keys(IP).find((name) => name !== host)], INNER[host], port);
-/** Povolení, které na port pouští každého z internetu, nebo null. */
-const wide = (S, host, port) => { const [rule] = forAll(S, host, port); return rule?.action === 'allow' ? rule : null; };
-/** Zákaz, který rozhoduje dřív než povolení. Databázi a stav mají číst servery, zbytek kdokoli. */
+const forAll = (S, host, port) => outside(S, host).map((src) => rulesFor(S.hosts[host], src, IP[host], port));
+/** Jak má pravidlo pro port vypadat: databáze a stav jen pro vnitřní síť, zbytek pro všechny. */
+const RIGHT = (port) => ([5432, 9100].includes(port) ? `\`sudo ufw allow from 10.0.0.0/24 to any port ${port} proto tcp\`` : `\`sudo ufw allow ${port}/tcp\``);
+const lets = ([rule]) => rule?.action === 'allow';
+/** Povolení, které na port pouští někoho z internetu, nebo null. */
+const wide = (S, host, port) => forAll(S, host, port).find(lets)?.[0] ?? null;
+/** Zákaz, který rozhoduje dřív než povolení. Databázi a stav mají číst servery, SSH hráč, zbytek kdokoli. */
 const blocked = (S, host, ...ports) => {
   for (const port of ports) {
-    const [rule] = ([5432, 9100].includes(port) ? forInner : forAll)(S, host, port);
-    if (rule && rule.action !== 'allow') return `Pravidlo \`${ruleText(rule)}\` na ${host} zavírá port ${port}. Platí první, které sedí, takže povolení pod ním nepomůže. Smaž ho, co není povolené, zahodí firewall i bez něj.`;
+    const lists = port === 22 ? [forMe(S, host, port)] : [5432, 9100].includes(port) ? [forInner(S, host, port)] : forAll(S, host, port);
+    const [rule] = lists.find((list) => list.length && !lets(list)) ?? [];
+    if (rule) return `Pravidlo \`${ruleText(rule)}\` na ${host} zavírá port ${port}. Platí první, které sedí, takže povolení pod ním nepomůže. Smaž ho: \`sudo ufw delete ${ruleText(rule)}\`. Co není povolené, zahodí firewall i bez něj.`;
   }
   return null;
 };
-/** Port, na který se z internetu dostane hráč, ale cizí ne. */
-const onlyMe = (S, host, ...ports) => { const port = ports.find((one) => opens(S, 'notebook', IP[host], one) && !opens(S, 'notebook', IP[host], one, STRANGER)); return port ? `Na port ${port} na ${host} se dostaneš ty, ale ostatní z internetu ne. Má být pro všechny, takže pravidlo napiš bez omezení odesílatele: \`sudo ufw allow ${port}/tcp\`.` : null; };
+/** Port, na který se z internetu dostane jen někdo, třeba hráč. */
+const partly = (S, host, ...ports) => { const port = ports.find((one) => { const all = forAll(S, host, one); return all.some(lets) && !all.every(lets); }); return port ? `Na port ${port} na ${host} pouští firewall jen někoho z internetu. Má být pro všechny, takže pravidlo napiš bez omezení odesílatele: ${RIGHT(port)}.` : null; };
 /** Povolí port všem, pro IPv4 i IPv6. */
 const openPort = (S, host, port, proto = 'tcp') => S.hosts[host].fire.rules.push(...[false, true].map((v6) => ruleOf(port, { proto, v6 })));
 const unguarded = (S, ...hosts) => { const name = hosts.find((one) => !S.hosts[one].fire.on); return name ? `Firewall na ${name} je vypnutý, takže pouští všechno a všem. Zapni ho.` : null; };
@@ -53,13 +58,20 @@ const unguarded = (S, ...hosts) => { const name = hosts.find((one) => !S.hosts[o
 function useless(S, host, ...ports) {
   const other = Object.keys(IP).find((name) => name !== host);
   for (const port of ports) {
-    const rule = S.hosts[host].fire.rules.find((one) => !one.v6 && one.action === 'allow' && one.port === String(port) && ![forInner, forAll, forMe].some((list) => list(S, host, port).includes(one)));
-    if (rule) return `Pravidlo \`${ruleText(rule)}\` na ${host} nepustí nikoho, kdo se má dostat na port ${port}. ${[5432, 9100].includes(port) ? `Volá ${other} z adresy ${INNER[other]}, přes TCP` : 'Má to být TCP a odkudkoli'}. Smaž ho, \`sudo ufw delete ${ruleText(rule)}\`, a napiš ho znovu.`;
+    const good = [forInner(S, host, port), forMe(S, host, port), ...forAll(S, host, port)].flat();
+    const rule = S.hosts[host].fire.rules.find((one) => !one.v6 && one.action === 'allow' && one.port?.split(',').includes(String(port)) && !good.includes(one));
+    if (rule) return `Pravidlo \`${ruleText(rule)}\` na ${host} nepustí nikoho, kdo se má dostat na port ${port}. ${[5432, 9100].includes(port) ? `Volá ${other} z adresy ${INNER[other]}, přes TCP` : 'Má to být TCP a odkudkoli'}. Smaž ho, \`sudo ufw delete ${ruleText(rule)}\`, a napiš ho znovu: ${RIGHT(port)}.`;
   }
   return null;
 }
-/** Vnitřní síť k databázi pouští pravidlo, které má, ale jiné pravidlo pouští každého. */
-const tooWide = (S, host) => { const one = wide(S, host, 5432); return one && forInner(S, host, 5432).some((rule) => rule.action === 'allow' && !forAll(S, host, 5432).includes(rule)) ? `Pravidlo pro vnitřní síť máš, ale \`${ruleText(one)}\` platí pořád taky a pouští k databázi každého. Smaž ho: \`sudo ufw delete ${ruleText(one)}\`.` : null; };
+/** Pravidlo, které na port jen pro servery pouští i internet. S `hint` = false mlčí o tom, které tam bylo od začátku. */
+function tooWide(S, host, port, hint = true) {
+  const one = wide(S, host, port);
+  const bad = forAll(S, host, port).flat();
+  const own = forInner(S, host, port).some((rule) => rule.action === 'allow' && !bad.includes(rule));
+  if (!one || !(hint || own || one.from)) return null;
+  return `Pravidlo \`${ruleText(one)}\` na ${host} pouští na port ${port} i internet. Smaž ho: \`sudo ufw delete ${ruleText(one)}\`. ${own ? 'Pravidlo jen pro vnitřní síť už máš.' : `Potom povol jen vnitřní síť: ${RIGHT(port)}.`}`;
+}
 
 const l1 = {
   id: 'port-a-program', title: 'Port a program', about: 'Kdo na serveru poslouchá, na jaké adrese a proč se k němu zvenku někdy nedostaneš.',
@@ -85,7 +97,7 @@ const l1 = {
       command: 'ssh vps-01\nsudo ss -tlnp', parts: [['ss', 'vypíše spojení a porty (sockets)'], ['-t', 'jen TCP'], ['-l', 'jen ty, kdo čekají na spojení (listening)'], ['-n', 'čísla portů, ne jména'], ['-p', 'i program; u cizích procesů chce sudo']],
       check: (S) => saw(S, 'ss:vps-01', '0.0.0.0:8080', '"krypta-server"', '127.0.0.1:9100'), shows: ['"krypta-server"', '127.0.0.1:9100', '0.0.0.0:22'], done: 'víš, který program drží který port',
       result: 'Důležitý je sloupec Local Address:Port. `0.0.0.0:8080` znamená „port 8080 na všech adresách tohohle stroje“. `127.0.0.1:9100` znamená „jen na smyčce“. Port 53 na 127.0.0.53 a 127.0.0.54 patří systému, překládá jména. `[::]:22` je totéž co 0.0.0.0 pro IPv6.',
-      link: SS_LINK, advice: (S) => (saw(S, 'ss:vps-01', '127.0.0.1:9100') ? 'Porty vidíš, programy ne. Ukáže je volba `-p` a u cizích procesů chce `sudo`.' : null),
+      link: SS_LINK,
     },
     {
       id: 'smycka', title: 'Na serveru odpovídá', on: 'vps-01',
@@ -303,7 +315,7 @@ const l3 = {
       command: `sudo ufw allow 8080/tcp\nexit\ncurl http://${IP['vps-02']}:8080`, parts: [['allow', 'povol'], ['8080/tcp', 'port a protokol']],
       check: (S) => toAll(S, 'vps-02', 8080, GAME.name) && got(S, 'notebook', IP['vps-02']).includes('Krypta'), shows: ['Krypta Online'], done: 'hra je zvenku dostupná',
       result: 'Pravidlo platí hned a přežije i restart serveru. Povoluj jen porty, které zvenku opravdu mají být vidět.',
-      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (toAll(S, 'vps-02', 8080, GAME.name) ? 'Povolené to je. Teď to zkus z notebooku.' : opens(S, 'notebook', IP['vps-02'], 8080) ? 'Ty už se na hru dostaneš, ale ostatní ne. Pravidlo pro všechny je `sudo ufw allow 8080/tcp`.' : S.shell.at(-1).host === 'notebook' ? 'Na vps-02 port 8080 ještě povolený není. Přihlas se tam, `ssh vps-02`, a pusť `sudo ufw allow 8080/tcp`.' : null),
+      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (toAll(S, 'vps-02', 8080, GAME.name) ? 'Povolené to je. Teď to zkus z notebooku.' : blocked(S, 'vps-02', 8080) ?? partly(S, 'vps-02', 8080) ?? useless(S, 'vps-02', 8080) ?? (S.shell.at(-1).host === 'notebook' ? 'Na vps-02 port 8080 ještě povolený není. Přihlas se tam, `ssh vps-02`, a pusť `sudo ufw allow 8080/tcp`.' : null)),
     },
     {
       id: 'jen-sousedi', title: 'Povol jen někoho', on: null,
@@ -312,7 +324,7 @@ const l3 = {
       check: (S) => dbInside(S, 'vps-02', 'vps-01') && !wide(S, 'vps-02', 5432) && saw(S, 'ufw:vps-02', 'Status: active'), shows: ['5432/tcp                   ALLOW       10.0.0.0/24'], done: 'databázi vidí jen vnitřní síť',
       result: 'Na port 5432 se teď dostane jen ten, koho jsi povolil. Koho pravidlo pouští, stojí ve sloupci From: u portů 22 a 8080 je tam `Anywhere`, tedy kdokoli. Pravidla se zkoušejí shora a platí první, které sedí. Nepotřebné smažeš stejným zápisem se slovem `delete`: `sudo ufw delete allow 8080/tcp`.',
       link: ['Ubuntu Server: jen z určitých adres', `${FIREWALL}#allow-access-from-specific-hosts`],
-      advice: (S) => unguarded(S, 'vps-02') ?? tooWide(S, 'vps-02') ?? (wide(S, 'vps-02', 5432) ? `Tohle pravidlo pouští k databázi každého. Smaž ho, \`sudo ufw delete ${ruleText(wide(S, 'vps-02', 5432))}\`, a povol jen vnitřní síť.` : useless(S, 'vps-02', 5432) ?? (dbInside(S, 'vps-02', 'vps-01') ? 'Databázi teď vidí jen ten, kdo má. Zkontroluj si pravidla: `sudo ufw status`.' : null)),
+      advice: (S) => unguarded(S, 'vps-02') ?? blocked(S, 'vps-02', 5432) ?? tooWide(S, 'vps-02', 5432) ?? useless(S, 'vps-02', 5432) ?? (dbInside(S, 'vps-02', 'vps-01') ? 'Databázi teď vidí jen ten, kdo má. Zkontroluj si pravidla: `sudo ufw status`.' : null),
     },
     {
       id: 'zapnout', title: 'Zapni ho a nezamkni se', on: null,
@@ -357,10 +369,9 @@ const l3 = {
         if (unguarded(S, 'vps-01')) return unguarded(S, 'vps-01');
         const wrong = blocked(S, 'vps-01', 22, 80, 8080, 5432);
         if (wrong) return wrong;
-        if (useless(S, 'vps-01', 80, 8080, 5432)) return useless(S, 'vps-01', 80, 8080, 5432);
-        if (leaks(S, 'vps-01', 5432) && tooWide(S, 'vps-01')) return tooWide(S, 'vps-01');
-        if (onlyMe(S, 'vps-01', 80, 8080)) return onlyMe(S, 'vps-01', 80, 8080);
-        if (!opens(S, 'vps-02', INNER['vps-01'], 5432) && !wide(S, 'vps-01', 5432)) return 'K databázi se teď nedostane ani vps-02. Povol ji pro vnitřní síť, zápis znáš z předchozího kroku.';
+        const rule = useless(S, 'vps-01', 80, 8080, 5432) ?? (leaks(S, 'vps-01', 5432) ? tooWide(S, 'vps-01', 5432, false) : null) ?? partly(S, 'vps-01', 80, 8080);
+        if (rule) return rule;
+        if (!lets(forInner(S, 'vps-01', 5432))) return 'K databázi se teď nedostane ani vps-02. Povol ji pro vnitřní síť, zápis znáš z předchozího kroku.';
         return null;
       },
     },
@@ -461,12 +472,9 @@ const l4 = {
         const seen = opens(S, 'notebook', IP['vps-02'], 8080);
         const outside = ['0.0.0.0', IP['vps-02']].includes(game.bind);
         if (!seen && outside && game.port === 8080) return 'Hra na vps-02 už poslouchá i zvenku, ale z notebooku se k ní nedostaneš. Co ještě stojí v cestě?';
-        if (!seen && wide(S, 'vps-02', 8080)) return `Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na ${game.bind}:${game.port}.`;
-        if (onlyMe(S, 'vps-02', 8080)) return onlyMe(S, 'vps-02', 8080);
-        const typo = useless(S, 'vps-02', 8080, 5432) ?? useless(S, 'vps-01', 9100);
-        if (typo) return typo;
-        if (leaks(S, 'vps-02', 5432) && tooWide(S, 'vps-02')) return tooWide(S, 'vps-02');
-        if (leaks(S, 'vps-01', 9100)) return 'Stav na vps-01 je teď vidět z internetu. Povol ho jen pro vnitřní síť.';
+        if (!seen && lets(forMe(S, 'vps-02', 8080))) return `Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na ${game.bind}:${game.port}.`;
+        const rule = partly(S, 'vps-02', 8080) ?? useless(S, 'vps-02', 8080, 5432) ?? useless(S, 'vps-01', 9100) ?? (leaks(S, 'vps-02', 5432) ? tooWide(S, 'vps-02', 5432, false) : null) ?? (leaks(S, 'vps-01', 9100) ? tooWide(S, 'vps-01', 9100) : null);
+        if (rule) return rule;
         const stats = caller(S, 'vps-01', 'statistiky');
         return !stats || stats.state === 'open' ? null : stats.target.port !== 5432 ? `Statistiky volají na port ${stats.target.port}. Poslouchá na něm na vps-02 vůbec někdo?` : stats.state === 'timeout' ? 'Statistikám teď nikdo neodpovídá, vypadá to na firewall na vps-02.' : null;
       },

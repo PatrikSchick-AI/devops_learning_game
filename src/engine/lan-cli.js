@@ -427,12 +427,14 @@ function ss(ctx, args) {
 
 const PROFILE = { OpenSSH: '22' };
 const same = (a, b) => ['port', 'proto', 'from', 'to', 'dev', 'v6', 'name'].every((key) => a[key] === b[key]);
-const ruleTo = ({ port, proto, name, to }) => name ?? ([to, port && `${port}${proto ? `/${proto}` : ''}`].filter(Boolean).join(' ') || 'Anywhere');
-/** Pravidlo tak, jak se zapisuje za `ufw`. */
+/** Pravidlo bez portu ukazuje protokol za adresou: „Anywhere/tcp“. */
+const bare = (port, proto) => (proto && !port ? `/${proto}` : '');
+const ruleTo = ({ port, proto, name, to, from }) => name ?? ([to && `${to}${bare(port, proto)}`, port && `${port}${proto ? `/${proto}` : ''}`].filter(Boolean).join(' ') || `Anywhere${from ? '' : bare(port, proto)}`);
+/** Pravidlo tak, jak se zapisuje za `ufw`, a to i za `ufw delete`. */
 export const ruleText = (rule) => {
   const { action, port, proto, from, to, dev } = rule;
-  if (!from && !to && !dev) return `${action} ${ruleTo(rule).replace('Anywhere', 'to any')}`;
-  return [action, dev && `in on ${dev}`, from && `from ${from}`, (to || port) && `to ${to ?? 'any'}`, port && `port ${port}`, proto && `proto ${proto}`].filter(Boolean).join(' ');
+  if (!from && !to && !dev && port) return `${action} ${ruleTo(rule)}`;
+  return [action, dev && `in on ${dev}`, from && `from ${from}`, (to || port || (!from && (proto || !dev))) && `to ${to ?? 'any'}`, port && `port ${port}`, proto && `proto ${proto}`].filter(Boolean).join(' ');
 };
 const ordered = ({ rules }) => [...rules.filter(({ v6 }) => !v6), ...rules.filter(({ v6 }) => v6)];
 
@@ -500,7 +502,7 @@ function ufwStatus(ctx, how) {
   const line = (rule, at) => {
     const v6 = rule.v6 ? ' (v6)' : '';
     const to = `${how === 'verbose' && rule.name ? `22/tcp (${rule.name}${v6})` : `${ruleTo(rule)}${v6}`}${rule.dev ? ` on ${rule.dev}` : ''}`;
-    return `${how === 'numbered' ? `[${String(at + 1).padStart(2)}] ` : ''}${to.padEnd(26)} ${`${rule.action.toUpperCase()}${how ? ' IN' : ''}`.padEnd(11)} ${(rule.from ?? `Anywhere${v6}`).padEnd(26)}\n`;
+    return `${how === 'numbered' ? `[${String(at + 1).padStart(2)}] ` : ''}${to.padEnd(26)} ${`${rule.action.toUpperCase()}${how ? ' IN' : ''}`.padEnd(11)} ${(rule.from ? `${rule.from}${bare(rule.port, rule.proto)}` : `Anywhere${rule.to ? '' : bare(rule.port, rule.proto)}${v6}`).padEnd(26)}\n`;
   };
   return show(ctx, 'ufw', `Status: active\n${how === 'verbose' ? 'Logging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\nNew profiles: skip\n' : ''}${
     rules.length ? `\n${pad}To                         Action      From\n${pad}--                         ------      ----\n${ordered(ctx.H.fire).map(line).join('')}` : ''}\n`);

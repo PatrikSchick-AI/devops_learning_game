@@ -121,12 +121,21 @@ function rowsOf({ command, on, from }) {
     return one;
   });
 }
-const way = (here, host) => (here === 'notebook' ? `Nejdřív se přihlas: \`ssh ${host}\`.` : `Příkazem \`exit\` se vrať na notebook${host === 'notebook' ? '' : ` a tam napiš \`ssh ${host}\``}.`);
-/** Rada posílá hráče na řádek kroku, který patří na jiný stroj. Kroky s `on` to říkají samy, tyhle začínají přihlášením. */
+/** Jak se z místa, kde hráč je, dostane na `host`. Na vps-02 někdy vede cesta jen z vps-01. */
+function way(S, host) {
+  const here = S.shell.at(-1).host;
+  if (S.shell.some((one) => one.host === host)) return `Příkazem \`exit\` se vrať na ${host}.`;
+  const inner = host === 'vps-02' && !opens(S, 'notebook', IP[host], 22) && opens(S, 'vps-01', INNER[host], 22);
+  if (inner) return here === 'vps-01' ? 'Odtud se tam dostaneš přes `ssh vps-02`.' : 'Zvenku to teď nejde, přihlas se na vps-01 a tam napiš `ssh vps-02`.';
+  return here === 'notebook' ? `Nejdřív se přihlas: \`ssh ${host}\`.` : `Příkazem \`exit\` se vrať na notebook a tam napiš \`ssh ${host}\`.`;
+}
+const place = (host) => (host === 'notebook' ? 'notebooku' : host);
+/** Rada posílá hráče na příkaz, který patří na jiný stroj. Kroky s `on` to říkají samy. */
 function onHost(S, step, said) {
   const here = S.shell.at(-1).host;
-  const away = said && !step.on && rowsOf(step).find(({ row, host, moves }) => !moves && host && host !== here && said.includes(`\`${row}\``));
-  return away ? `${said} Patří to na ${away.host}, teď jsi na ${here === 'notebook' ? 'notebooku' : here}. ${way(here, away.host)}` : said;
+  if (!said || step.on || /`(ssh|exit)/.test(said)) return said;
+  const host = (/`sudo /.test(said) && /\bna (vps-\d+)/i.exec(said)?.[1]) || rowsOf(step).find((one) => !one.moves && one.host && one.host !== here && said.includes(`\`${one.row}\``))?.host;
+  return !host || host === here ? said : `${said} Patří to na ${host}, teď jsi na ${place(here)}. ${way(S, host)}`;
 }
 /** Hráč napsal řádek kroku, ale na jiném stroji nebo bez `sudo`, vynechal některý před ním, nebo nezměnil soubor, který k němu patří. */
 function slip(S, step) {
@@ -137,7 +146,7 @@ function slip(S, step) {
   const { host } = rows[at];
   const here = S.shell.at(-1).host;
   if (host && host !== here) {
-    return `Tohle proběhlo na ${here === 'notebook' ? 'notebooku' : here}, patří to na ${host}. ${way(here, host)}`;
+    return `Tohle proběhlo na ${place(here)}, patří to na ${host}. ${way(S, host)}`;
   }
   if (rows[at].row !== typed) return `Chybí \`sudo\`. Bez něj příkaz nesmí nic měnit a nevidí cizí programy. Celý je \`${rows[at].row}\`.`;
   const skipped = rows.slice(0, at).find(({ row, moves }) => !moves && !S.history.some((line) => line.trim() === row));
@@ -152,6 +161,14 @@ export const after = (lessons) => (S, held) => {
   const step = lessons.find(({ id }) => id === S.course.lesson)?.steps[S.course.step];
   if (step?.command && (doubled(S) ?? slip(S, step) ?? step.advice?.(S, ''))) S.course.missed ??= {};
 };
+/** Výpis `ss` bez volby, na které krok stojí: jména služeb místo čísel portů, nebo chybějící programy. */
+function ssHint(step, output) {
+  const asked = /^(?:sudo )?ss (-\w+)/m.exec(step.command ?? '')?.[1];
+  if (!asked || !/^(State|Recv-Q) /m.test(output)) return null;
+  const [name] = /:(ssh|http-alt|http|postgresql)(?=\s)/.exec(output)?.slice(1) ?? [];
+  if (name) return `Místo čísel portů vypsal \`ss\` jména služeb, třeba \`${name}\`. Čísla ukáže volba \`-n\`.`;
+  return asked.includes('p') && !output.includes('users:((') && /^(LISTEN|ESTAB|\d)/m.test(output) ? 'Porty vidíš, programy ne. Ukáže je volba `-p` a u cizích procesů chce `sudo`.' : null;
+}
 export function advice(S, step, output) {
   const here = S.shell.at(-1).host;
   const name = /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
@@ -160,7 +177,7 @@ export function advice(S, step, output) {
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
   if (away === IP['vps-02'] && lets(S, 'vps-02')) return opens(S, 'vps-01', INNER['vps-02'], 22) ? 'Zvenku se na vps-02 teď nedostaneš, vnitřní sítí ano. Přihlas se na vps-01 a tam napiš `ssh vps-02`.' : 'Na vps-02 teď nevede cesta zvenku ani z vps-01. Začni na vps-01 a podívej se, jakou má na `eth1` adresu.';
-  return warning(S) ?? doubled(S) ?? onHost(S, step, step.advice?.(S, output)) ?? slip(S, step);
+  return warning(S) ?? doubled(S) ?? ssHint(step, output) ?? onHost(S, step, step.advice?.(S, output)) ?? slip(S, step);
 }
 /** Co znamenají hlášky síťových nástrojů. První shoda platí. */
 export const ERRORS = [
@@ -234,7 +251,7 @@ const l1 = {
       command: 'ip neigh', parts: [['neigh', 'sousedé (neighbours) ve stejné síti']],
       check: (S) => saw(S, 'neigh:notebook', `${PRINTER} dev eth0 lladdr`), shows: [`${PRINTER} dev eth0 lladdr`], done: 'vidíš, čí je která karta',
       result: 'Notebook se zeptal celé sítě „kdo má 192.168.1.30?“ a tiskárna odpověděla svojí MAC adresou, tou za `lladdr`. Tomuhle dotazu se říká ARP. `REACHABLE` je ověřený před chvílí, `STALE` chvíli nepoužitý a `FAILED` ten, kdo se neozval.',
-      link: ['ip-neighbour(8): stavy sousedů', ubuntu('ip-neighbour', 8, 'reachable')], advice: (S) => (saw(S, 'neigh:notebook', PRINTER) ? null : `V tabulce je jen ten, s kým notebook mluvil. Pusť nejdřív \`ping -c 2 ${PRINTER}\`.`),
+      link: ['ip-neighbour(8): stavy sousedů', ubuntu('ip-neighbour', 8, 'reachable')], advice: (S) => (S.facts['neigh:notebook'] === undefined || saw(S, 'neigh:notebook', PRINTER) ? null : `V tabulce je jen ten, s kým notebook mluvil. Pusť nejdřív \`ping -c 2 ${PRINTER}\`.`),
     },
     {
       id: 'dve-karty', title: 'Server se dvěma sítěmi', on: null,
@@ -386,13 +403,18 @@ const l2 = {
 const BACKUPS = '10.0.50.0/24';
 const viaInner = (S, name) => inside(S, name, BACKUP);
 const gateOf = (S, name) => lookup(S.hosts[name], '198.51.100.7')?.via ?? null;
-/** Co je špatně na cestách serveru `name`, nebo null. */
+/** Co je špatně na cestách serveru `name`, nebo null. Rozhoduje řádek, který opravdu vyhrává. */
 function pathTrouble(S, name) {
   const { routes } = S.hosts[name].net;
-  const backup = routes.find(({ to }) => to !== 'default' && inNet(BACKUP, to.split('/')[0], Number(to.split('/')[1])));
-  if (gateOf(S, name) !== GATE.pub) return !routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : !gateOf(S, name) ? `Výchozí cesta na ${name} nemá bránu, takže stroj hledá celý internet rovnou na drátě. Chybí v ní \`via ${GATE.pub}\`.` : gateOf(S, name) === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač. Ten do internetu nevede, brána ven je ${GATE.pub}.` : `Výchozí brána na ${name} je ${gateOf(S, name)}. Má být ${GATE.pub}.`;
-  if (backup && !viaInner(S, name)) return backup.to.endsWith('/32') ? `V tabulce cest na ${name} je řádek ${backup.to.replace('/32', '')} bez lomítka, to je jediný stroj, ne síť. Smaž ho a přidej ${BACKUPS}.` : `Cesta do ${BACKUPS} vede na ${name} přes ${backup.via ?? 'kartu přímo'}, ale k zálohám pouští jen vnitřní směrovač ${GATE.priv}. Přepiš ji: \`sudo ip route replace ${BACKUPS} via ${GATE.priv}\`.`;
-  return null;
+  const gate = gateOf(S, name);
+  const fix = `Oprav to: \`sudo ip route replace default via ${GATE.pub}\`.`;
+  if (gate !== GATE.pub) return `${!routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : !gate ? `Výchozí cesta na ${name} nemá bránu, takže stroj hledá celý internet rovnou na drátě.` : gate === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač a ten do internetu nevede.` : `Výchozí brána na ${name} je ${gate}. Má být ${GATE.pub}.`} ${fix}`;
+  if (viaInner(S, name)) return null;
+  const add = `\`sudo ip route replace ${BACKUPS} via ${GATE.priv}\``;
+  const best = lookup(S.hosts[name], BACKUP);
+  const slim = [best, ...routes].find((one) => one.to !== 'default' && !one.link && Number(one.to.split('/')[1]) > 24 && inNet(one.to.split('/')[0], BACKUP, 24));
+  if (slim) return `Řádek \`${slim.to.replace('/32', '')}\` v tabulce cest na ${name} platí jen pro ${slim.to.endsWith('/32') ? 'jediný stroj' : 'kousek sítě'}. Smaž ho, \`sudo ip route del ${slim.to.replace('/32', '')}\`, a přidej celou síť: ${add}.`;
+  return best.to === 'default' || best.link || best.via === GATE.priv ? null : `Cesta k zálohám vede na ${name} přes ${best.via ?? 'kartu přímo'}, ale pustí tě k nim jen vnitřní směrovač ${GATE.priv}. Správně je ${add}.`;
 }
 const l3 = {
   id: 'cesta-ven', title: 'Cesta ven', about: 'Tabulka cest, výchozí brána, tracepath a jak přidat cestu do další sítě.',

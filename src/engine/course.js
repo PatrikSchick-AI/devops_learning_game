@@ -59,6 +59,7 @@ export const nextLesson = (S) => { const { course, number } = lessonOf(S); retur
 function prepare(S) {
   S.course.mark = S.course.count;
   S.course.tries = 0;
+  delete S.course.typed;
   const note = stepOf(S)?.begin?.(S);
   if (note) S.term.push({ k: 'note', s: `${note}\n` });
   if (stepOf(S)?.goals) S.course.backup = copy(S);
@@ -94,7 +95,7 @@ const described = (S, { shows = [] }, output) => {
   return shows.every((piece) => (typeof piece === 'function' ? piece(S, output) : typeof piece === 'string' ? screen.includes(piece) : piece.test(screen)));
 };
 /** K cíli vede víc cest a ne každá vypíše totéž. Vysvětlení pak nesmí tvrdit, že to hráč vidí. */
-const APART = 'Krok platí, jen jsi na to šel jinak, takže tvůj poslední výpis vypadá jinak. Kdo jde přesně podle kroků, vidí tohle: ';
+const APART = 'Krok platí, jen jsi na to šel jinak, takže tvůj výpis může vypadat jinak. Kdo jde přesně podle kroků, vidí tohle: ';
 const resultOf = (S, { id, result }) => (result && S.course.apart?.includes(id) ? APART + result : result ?? null);
 
 /** Příkaz je dobře, stroj i okno taky, a krok pořád neplatí. Chyba je pak ve světě kolem, který si hráč cestou změnil, a sám ji hledat nemusí. */
@@ -103,7 +104,7 @@ function advise(S, output) {
   const step = stepOf(S);
   if (!step) return null;
   const topic = topicOf(S);
-  const said = topic.advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, topic.errors);
+  const said = topic.advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, topic.errors, topic.logs ? lastOutput(S, 'err') : output);
   return !(S.course.tries >= 2) || S.mode || S.course.missed || said?.includes('„Od začátku“') ? said : [said, STUCK].filter(Boolean).join(' ');
 }
 
@@ -161,8 +162,10 @@ class Question extends Error {
 
 /** Napsal hráč přesně to, co krok chce, a tam, kde to chce? */
 function asTold(S, text) {
-  const { command, on, window } = stepOf(S) ?? {};
-  return command?.split('\n').at(-1).trim() === text.trim() && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window);
+  const { command = '', on, window, stands } = stepOf(S) ?? {};
+  const rows = command.split('\n').map((row) => row.trim());
+  // Poslední řádek sám nestačí: komu chybí ten před ním nebo mezi ně něco napsal, tomu se nic rozbít nemuselo.
+  return rows.pop() === text.trim() && S.history.slice(S.history.length - rows.length).join('\n') === rows.join('\n') && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window) && (!stands || stands === S.shell.at(-1).cwd);
 }
 
 /** Doběhl příkaz až do konce? Otevřený editor, špatné heslo a nepotvrzený otisk jsou na hráči, ne na světě kolem. */
@@ -183,6 +186,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   };
   try {
     game.run(S, text, undefined, ask);
+    S.course.typed = `${S.course.typed ?? ''}\n${lastOutput(S, 'err') ? '! ' : ''}${text}`.slice(-4000); // co hráč napsal v tomhle kroku, s ! to skončilo hláškou
     if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;
@@ -190,7 +194,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   }
   return settle(S, lastOutput(S));
 }
-const lastOutput = (S) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('').slice(-20000); // chyba je na konci a delší výpis by se prohledával zbytečně
+const lastOutput = (S, kind) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).filter(({ k }) => !kind || k === kind).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('').slice(-20000); // chyba je na konci a delší výpis by se prohledával zbytečně
 
 const WINDOW_COMMAND = /^\s*okno\s+([12])\s*$/;
 export const accepts = (S, text) => !S.mode || WINDOW_COMMAND.test(text);
@@ -273,7 +277,8 @@ export function view(S) {
   const { course } = S;
   const lesson = lessonOf(S);
   const topic = course.opened ? topicOf(S) : COURSES.find(({ id }) => id === course.topic);
-  const step = stepOf(S);
+  const plain = stepOf(S);
+  const step = plain && { ...plain, ...plain.instead?.(S) }; // krok smí podle stavu světa ukázat jiný příkaz nebo postup
   const here = S.shell.at(-1).host;
   const next = nextLesson(S);
   return {

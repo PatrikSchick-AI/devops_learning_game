@@ -1,12 +1,13 @@
 // Procesy a služby: server hry, systemd, nginx a logrotate.
 import * as vfs from './fs.js';
+import { userOf } from './accounts.js';
 import { makeContext, noEntry, runText, runWords } from './shell.js';
 import { sshService } from './sshd.js';
 import { topicOf } from './topics.js';
 import { APP, GB, LOG_ROTATE, NGINX_MAIN, NIGHT_LOG, PORT, SYSTEM_DISK, appOf, diskFull, hostByAddress, listening, noteSeen, rehearsal, serves, stamp } from './world.js';
 
 const SYSTEMD = '/etc/systemd/system';
-const RESTARTS = { always: ['crash', 'term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
+const RESTARTS = { always: ['crash', 'term'], 'on-success': ['term'], 'on-failure': ['crash'], 'on-abnormal': ['crash'], 'on-abort': ['crash'] };
 
 // ---------------------------------------------------------------- server hry
 
@@ -164,11 +165,11 @@ export function relocate(host, from, to, user) {
   carry(host, from, to, true);
 }
 
-/** Repozitáře ve složce jdou s ní. Při přesunu i otevřené logy a složka, ve které hra běží. */
-export function carry(host, from, to, moving) {
+/** Repozitáře ve složce jdou s ní, kromě těch, jejichž `.git` se nezkopíroval (`skipped`). Při přesunu i otevřené logy a složka, ve které hra běží. */
+export function carry(host, from, to, moving, skipped = []) {
   const place = (path) => (path === from || path?.startsWith(`${from}/`) ? to + path.slice(from.length) : null);
   for (const repo of Object.keys(host.git)) {
-    if (!place(repo)) continue;
+    if (!place(repo) || skipped.some((path) => `${repo}/.git/`.startsWith(`${path}/`))) continue;
     host.git[place(repo)] = structuredClone(host.git[repo]);
     if (moving) delete host.git[repo];
   }
@@ -203,6 +204,10 @@ const BOOT_TARGETS = ['multi-user.target', 'default.target', 'graphical.target',
 /** Postup uložený starší verzí hry si cíle nepamatuje, tam zapnutá služba startovala vždycky. */
 export const boots = ({ targets }) => !targets || targets.some((name) => BOOT_TARGETS.includes(name));
 
+/** Znaky před cestou v ExecStart=, třeba `-` pro „chyba nevadí“. K příkazu nepatří. */
+const PREFIX = /^[-@:+!]+/;
+/** Příkaz z ExecStart= po slovech, první je program. */
+export const wordsOf = (exec) => [...exec.replace(PREFIX, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
 export function parseUnit(text) {
   const def = { exec: '', user: 'root', cwd: '/', restart: 'no', wanted: [], description: '', problem: null };
   let section = '';
@@ -238,9 +243,10 @@ export function parseUnit(text) {
   else def.problem = `WorkingDirectory= path is not absolute: ${folder}`;
   if (starts > 1) def.problem = 'Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.';
   if (!['simple', 'exec', 'idle'].includes(type)) def.problem = `simulátor umí jen služby Type=simple, ${type || 'prázdný typ'} ne`;
-  if (!def.exec) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
-  else if (!/^[-@:+!]*["']?\//.test(def.exec)) { // cesta s mezerou patří do uvozovek
-    def.problem = `Neither a valid executable name nor an absolute path: ${def.exec.split(/\s+/)[0]}`;
+  const command = def.exec.replace(PREFIX, '');
+  if (/^(\s|$|""|'')/.test(command)) def.problem = 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.';
+  else if (/^["']?[^/\s"']+\//.test(command)) { // samotné jméno systemd hledá mezi nainstalovanými programy
+    def.problem = `Neither a valid executable name nor an absolute path: ${command.split(/\s+/)[0]}`;
   }
   return def;
 }
@@ -263,10 +269,11 @@ export function loosenUnit(host, name, { note = '', boot = false } = {}) {
 /** Značka `death` patří řádku, kterým systemd hlásí konec hry. Totéž si služba může vypsat i sama. */
 export function journal(S, host, unit, text, mark = {}) {
   host.journal.push({ t: S.clock, unit, text: text.slice(0, 2000), ...mark });
-  if (host.journal.length > 120) host.journal.splice(0, host.journal.length - 120);
+  // Strop má každá služba svůj: ta, která pořád padá, nesmí vytlačit zápisy ostatních.
+  if (host.journal.filter((entry) => entry.unit === unit).length > 120) host.journal.splice(host.journal.findIndex((entry) => entry.unit === unit), 1);
 }
 
-function load(S, host, name, reload = false) {
+export function loadUnit(S, host, name, reload = false) {
   const source = unitFile(host, name);
   const unit = host.units[name];
   if (!source) return unit ?? null;
@@ -277,7 +284,7 @@ function load(S, host, name, reload = false) {
 
 /** Spustí službu. Vrací true, když po startu proces žije. `budget` hlídá službu, která spouští sama sebe. */
 function launch(S, host, name, budget) {
-  const unit = load(S, host, name);
+  const unit = loadUnit(S, host, name);
   const { def } = unit;
   if (def.problem) {
     journal(S, host, name, def.problem);
@@ -291,9 +298,9 @@ function launch(S, host, name, budget) {
     return false;
   };
   journal(S, host, name, `Started ${name}${def.description ? ` - ${def.description}` : ''}.`);
-  if (def.user !== 'root' && def.user !== host.user) return lost(217, 'USER');
-  const words = [...def.exec.replace(/^[-@:+!]+/, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(([, a, b, c]) => a ?? b ?? c);
-  words[0] = vfs.resolve('/', words[0]);
+  if (def.user !== 'root' && def.user !== host.user && !userOf(host.fs, def.user)) return lost(217, 'USER');
+  const words = wordsOf(def.exec);
+  words[0] = vfs.resolve('/usr/bin', words[0]);
   const ctx = makeContext(S, {
     host: host.name, user: def.user, cwd: def.cwd, via: 'systemd', stdin: '', budget, muted: true,
     emit: (kind, text) => text.split('\n').filter(Boolean).forEach((line) => journal(S, host, name, line)),
@@ -351,7 +358,7 @@ export function systemctl(ctx, args) {
     if (!root) return deny('reload daemon');
     for (const [name, unit] of Object.entries(host.units)) {
       // Služba bez souboru zmizí. Když ještě běží, nechá ji systemd být, ale už neví, jak ji spustit znovu.
-      if (unitFile(host, name)) load(S, host, name, true);
+      if (unitFile(host, name)) loadUnit(S, host, name, true);
       else Object.assign(unit, { def: parseUnit(''), raw: null, gone: true });
     }
     return 0;
@@ -403,8 +410,8 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
   if (!source && (!known || (known.gone && !(known.active && ['status', 'stop', 'is-active'].includes(verb))))) {
     if (verb === 'status') ctx.err(`Unit ${name} could not be found.\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'inactive\n' : 'not-found\n');
-    else ctx.err(`Failed to ${verb} ${name}: Unit ${name} not found.\n`);
-    return verb === 'status' ? 4 : 5;
+    else ctx.err(verb === 'cat' ? `No files found for ${name}.\n` : ['enable', 'disable'].includes(verb) ? `Failed to ${verb} unit: Unit file ${name} does not exist.\n` : `Failed to ${verb} ${name}: Unit ${name} not ${verb === 'stop' ? 'loaded' : 'found'}.\n`);
+    return verb === 'status' || verb.startsWith('is-') ? 4 : ['cat', 'enable', 'disable'].includes(verb) ? 1 : 5;
   }
   if (verb === 'cat') {
     if (source && !vfs.readable(host.fs, `${SYSTEMD}/${name}`, ctx.user)) {
@@ -415,19 +422,19 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     return 0;
   }
   if (verb === 'is-active' || verb === 'is-enabled') {
-    const unit = load(S, host, name);
+    const unit = loadUnit(S, host, name);
     const yes = verb === 'is-active' ? unit.active : unit.enabled;
     if (verb === 'is-active') sawUnit(ctx, name);
     ctx.out(`${verb === 'is-active' ? (yes ? 'active' : unit.failed ? 'failed' : 'inactive') : yes ? 'enabled' : 'disabled'}\n`);
     return yes ? 0 : 3;
   }
-  if (verb === 'status') return unitStatus(ctx, name, load(S, host, name), source);
+  if (verb === 'status') return unitStatus(ctx, name, loadUnit(S, host, name), source);
   if (!root) return deny(`${verb} ${name}`);
   if (verb === 'enable' || verb === 'disable') {
-    const unit = load(S, host, name, true); // enable si jednotky načte znovu sám
+    const unit = loadUnit(S, host, name, true); // enable si jednotky načte znovu sám
     if (verb === 'enable' && !unit.def.wanted.length) {
       ctx.err('The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, or Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n');
-      return 1;
+      return flags.includes('--now') ? unitService(ctx, 'start', name, { flags: [], root, deny }) : 0; // je to jen upozornění
     }
     // Zapnutí přidá odkaz do složky každého cíle z WantedBy. Starý odkaz zmizí až s disable.
     const before = unit.enabled ? unit.targets ?? BOOT_TARGETS.slice(0, 1) : [];
@@ -440,7 +447,7 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
     if (!flags.includes('--now')) return 0;
     return unitService(ctx, verb === 'enable' ? 'start' : 'stop', name, { flags: [], root, deny });
   }
-  const unit = load(S, host, name);
+  const unit = loadUnit(S, host, name);
   if (source && unit.raw !== null && unit.raw !== source.c) {
     ctx.err(`Warning: The unit file, source configuration file or drop-ins of ${name} changed on disk. Run 'systemctl daemon-reload' to reload units.\n`);
   }

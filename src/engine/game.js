@@ -7,6 +7,7 @@ import { nginxTest, noteLog, showsDeath, stopProcess } from './services.js';
 import { growLogs, hardNight, rollout, sleepNight } from './night.js';
 import { GB, SAVE_VERSION, ZONE, gameHosts, newWorld, noteSeen } from './world.js';
 import { runsLatest } from './git.js';
+import { topicOf } from './topics.js';
 import { MISSIONS } from '../content/missions.js';
 import { SKILLS } from '../content/skills.js';
 
@@ -96,6 +97,7 @@ export function run(S, input, sleep = goToSleep, ask = null) {
   S.history.push(line);
   let size = S.history.reduce((sum, item) => sum + item.length, 0);
   while (S.history.length > 200 || size > vfs.TEXT_LIMIT) size -= S.history.shift().length;
+  topicOf(S)?.tick?.(S); // než se čas pohne, téma si dopíše, co se stalo do téhle chvíle
   S.clock += 8;
   if (frame.host !== 'notebook' && !S.course) S.work += 1;
   if (S.facts.diskEater) growLogs(S, 0.03 * GB);

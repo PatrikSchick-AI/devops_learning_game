@@ -225,7 +225,11 @@ test('rada pojmenuje, co se stalo, a slepou uličku vrátí tlačítkem', async 
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git pull'), /Nejdřív ji ulož commitem/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git restore .', 'git pull'), /`pravidla.md`, je pryč.*Začít úkol znovu/);
   assert.doesNotMatch(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git switch -c vedle', 'git commit -am Hodiny', 'git switch main'), /pryč/);
-  assert.match(await hint('vzdaleny-repozitar', 'srovnani', 'git push', 'git push', 'git pull --no-rebase --no-edit'), /Chybí jen `git push`/);
+  // Samotný druhý řádek kroku, i dvakrát, neznamená rozbitý svět: rada vede k chybějícímu prvnímu a nikdo nemá lekci zahazovat.
+  const S = await atStep('vzdaleny-repozitar', 'srovnani');
+  for (let n = 0; n < 3; n += 1) assert.match(course.view(type(S, 'git push')).advice, /Stáhni to a spoj se svým: `git pull --no-rebase --no-edit`\. Potom pusť `git push` znovu\.$/);
+  assert.equal(course.view(type(S, 'git pull --no-rebase --no-edit')).advice, null);
+  assert.equal(course.view(type(S, 'git push')).step.id, 'sam');
 });
 
 test('git pull ve větvi, kterou Kuba po sloučení na serveru smazal, řekne totéž co skutečný Git', async () => {

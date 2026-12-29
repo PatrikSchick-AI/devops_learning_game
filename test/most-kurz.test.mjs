@@ -20,6 +20,8 @@ const rekni = (most, co, dalsi = {}) => {
   assert.equal(o.ok, true, o.chyba);
   return o;
 };
+/** Otevře první lekci SSH. Zkoušky ukládání stojí na jejích krocích, ne na tom, které téma je v přehledu první. */
+const zacni = (most) => rekni(most, 'lekce', { id: 'prvni-prihlaseni' });
 const LEKCE = COURSES.flatMap(({ id, lessons }) => lessons.map((lekce, i) => ({ ...lekce, tema: id, dalsi: lessons[i + 1]?.id })));
 
 test('lekce všech témat jdou projít přes most jen podle textu a hra vedle se nezmění', async () => {
@@ -71,7 +73,7 @@ test('lekce všech témat jdou projít přes most jen podle textu a hra vedle se
 test('kurz se ukládá zvlášť, jen pro vlastníka a jde dál tam, kde skončil', () => {
   const kam = soubor();
   const most = new Most(kam, 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   rekni(most, 'radek', { text: 'cat poznamky.txt' });
   rekni(most, 'radek', { text: 'ssh deploy@203.0.113.11' });
   assert.equal(existsSync(kam), false, 'postup hry kurz nezakládá');
@@ -86,7 +88,7 @@ test('kurz se ukládá zvlášť, jen pro vlastníka a jde dál tam, kde skonči
 test('heslo se nedostane do dat pro obrazovku ani na disk', () => {
   const kam = soubor();
   const most = new Most(kam, 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   rekni(most, 'radek', { text: 'ssh deploy@203.0.113.11' });
   assert.equal(rekni(most, 'odpoved', { text: 'yes' }).kurz.terminal.tajne, true);
   const o = rekni(most, 'odpoved', { text: 'tajne-slovo-99' });
@@ -113,7 +115,7 @@ test('poškozený kurz zůstane vedle, začne znovu a hra jede dál', () => {
 test('chybný dotaz kurz nezmění a druhá hra ho nepřepíše', () => {
   const kam = soubor();
   const most = new Most(kam, 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   const druha = new Most(kam, 1);
   rekni(druha, 'stav');
   rekni(most, 'radek', { text: 'cat poznamky.txt' });
@@ -126,7 +128,7 @@ test('chybný dotaz kurz nezmění a druhá hra ho nepřepíše', () => {
 
 test('program v okně odmítne běžný příkaz, Ctrl+C zavře jen tunel a okna jdou přepnout', () => {
   const most = new Most(soubor(), 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   rekni(most, 'radek', { text: 'ssh -N -L 8080:127.0.0.1:80 deploy@203.0.113.11' });
   rekni(most, 'odpoved', { text: 'yes' });
   const { kurz } = rekni(most, 'odpoved', { text: 'vlak-mlha-42' });
@@ -141,7 +143,7 @@ test('ze dvou her, které ukládají naráz, uspěje jen jedna a její postup na
   // Dva skutečné procesy. Každý si kurz načte, počká na společný okamžik a pošle příkaz.
   const kola = 40;
   const cesty = Array.from({ length: kola }, soubor);
-  for (const kam of cesty) rekni(new Most(kam, 1), 'pokracuj');
+  for (const kam of cesty) zacni(new Most(kam, 1));
   for (const kam of cesty.slice(kola / 2)) writeFileSync(`${vedle(kam)}.nove`, 'zbytek po spadlé hře'); // ani na ten se nesmí poprat
   const hra = `
     import { Kurz } from ${JSON.stringify(new URL('../most/kurz.js', import.meta.url).href)};
@@ -166,7 +168,7 @@ test('ze dvou her, které ukládají naráz, uspěje jen jedna a její postup na
 test('nedopsaný soubor po spadlé hře ukládání nezastaví', () => {
   const kam = soubor();
   const most = new Most(kam, 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   writeFileSync(`${vedle(kam)}.nove`, '{"půlka');
   rekni(most, 'radek', { text: 'cat poznamky.txt' });
   assert.equal(JSON.parse(readFileSync(vedle(kam), 'utf8')).course.step, 1);
@@ -176,7 +178,7 @@ test('nedopsaný soubor po spadlé hře ukládání nezastaví', () => {
 test('na zámek druhé hry ukládání počká a po zabité hře ho uvolní systém', async () => {
   const kam = soubor();
   const most = new Most(kam, 1);
-  rekni(most, 'pokracuj');
+  zacni(most);
   // Druhá hra, která drží zámek a nepouští ho.
   const drzi = spawn('flock', [`${vedle(kam)}.zamek`, 'sh', '-c', 'echo drzim; exec sleep 60'], { detached: true });
   await once(drzi.stdout, 'data');

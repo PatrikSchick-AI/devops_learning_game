@@ -241,7 +241,7 @@ func _ukol(v: Control, k: Dictionary) -> void:
 			var radky: PackedStringArray = (p.text as String).split("\n", true, 1)
 			var jeden := Vzhled.sloupec(4)
 			jeden.add_child(Vzhled.kod(p.kod, Styl.MATA, 18))
-			jeden.add_child(Vzhled.napis(radky[0], "Tlumeny"))
+			jeden.add_child(Vzhled.bohaty(radky[0], Styl.TLUMENY))
 			if radky.size() > 1: jeden.add_child(Vzhled.kod(radky[1], Color("cdd6df")))
 			v.add_child(Vzhled.v_karte("Karta", jeden))
 	var tlacitka := Vzhled.radek(10)

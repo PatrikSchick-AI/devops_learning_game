@@ -28,7 +28,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
       type: 'button', class: active ? 'on' : '', 'data-key': `win-${index + 1}`, 'aria-pressed': String(active), disabled: S.mode?.type === 'ask' && !active,
       title: S.mode?.type === 'ask' && !active ? 'Nejdřív odpověz na dotaz, nebo ho zruš Ctrl+C.' : null,
       onclick: () => { act(() => course.switchWindow(S, index)); terminal.focus(); },
-    }, `okno ${index + 1}: ${host}${busy ? ' (tunel)' : ''}`)),
+    }, `okno ${index + 1}: ${host}${busy ? ` (${busy})` : ''}`)),
   });
   const editor = createEditor({
     act, rules: course, id: 'kurz-editor', onClose: () => terminal.focus(), pasteLabel: 'Vložit obsah z kroku',
@@ -101,7 +101,7 @@ export function createCourse({ storage, newSeed, onSaved }) {
 
   function goalsView({ goals, help }, view) {
     return [h('ul', { class: 'goals' }, goals.map(({ text, met }) => h('li', { class: met ? 'on' : '' }, h('i', { 'aria-hidden': 'true' }, met ? '✓' : '○'), h('span', {}, rich(text), h('span', { class: 'sr-only' }, met ? ' (splněno)' : ' (zatím ne)'))))),
-      help ? h('ol', { class: 'howto-steps' }, help.map(({ code, text }) => { const [first, ...rest] = text.split('\n'); return h('li', {}, h('code', {}, code), h('p', {}, first), rest.length ? h('pre', {}, rest.join('\n')) : null); })) : null,
+      help ? h('ol', { class: 'howto-steps' }, help.map(({ code, text }) => { const [first, ...rest] = text.split('\n'); return h('li', {}, h('code', {}, code), h('p', {}, rich(first)), rest.length ? h('pre', {}, rest.join('\n')) : null); })) : null,
       h('div', { class: 'actions' },
         help ? null : button('Ukaž mi postup', 'help', () => act(() => course.showHelp(S))),
         button('Začít úkol znovu', 'retry', () => enter(() => course.retryTask(S)))),

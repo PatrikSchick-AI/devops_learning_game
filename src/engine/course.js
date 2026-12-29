@@ -302,7 +302,7 @@ export function view(S) {
         : !S.mode && step.on && step.on !== here ? (here === 'notebook' ? `Teď jsi na notebooku, tenhle krok patří na \`${step.on}\`. Nejdřív se tam přihlas.` : `Teď jsi na \`${here}\`, tenhle krok patří na ${step.on === 'notebook' ? 'notebook' : `\`${step.on}\``}. Odhlásíš se příkazem \`exit\`.`) : null,
     },
     advice: course.advice, finished: course.finished, helped: course.helped, next: next && { id: next.id, number: next.number, title: next.title },
-    windows: course.windows.map((one, index) => ({ host: (one ?? S).shell.at(-1).host, active: index === course.window, busy: (one ?? S).mode?.type === 'hold' })),
+    windows: course.windows.map((one, index) => ({ host: (one ?? S).shell.at(-1).host, active: index === course.window, busy: (one ?? S).mode?.type !== 'hold' ? null : (one ?? S).mode.capture ? 'tcpdump' : 'tunel' })),
   };
 }
 

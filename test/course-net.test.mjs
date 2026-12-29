@@ -133,6 +133,10 @@ test('žádný příkaz, který kurz ukazuje, nesmaže ani nepřepíše soubor, 
 
 test('poškozená síť v uloženém kurzu hru neshodí a zachytávání přežije uložení', async () => {
   const S = await atStep('podani-ruky', 'tri-pakety');
+  course.switchWindow(S, 0);
+  assert.deepEqual(course.view(S).windows.map(({ busy }) => busy), ['tcpdump', null]);
+  assert.match(course.view(S).step.elsewhere, /patří do okna 2/, 'z okna, které drží tcpdump, krok pošle do druhého');
+  course.switchWindow(S, 1);
   const text = course.serialize(S);
   assert.equal(course.serialize(course.restore(text, 1)), text);
   const hurts = [

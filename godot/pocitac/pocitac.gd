@@ -436,7 +436,7 @@ func _prekresli_kurz() -> void:
 	for i in _kurz_okna.size():
 		var o: Dictionary = _stav_kurzu.okna[i]
 		var b := _kurz_okna[i]
-		b.text = "okno %d: %s%s" % [i + 1, o.server, " (tunel)" if o.tunel else ""]
+		b.text = "okno %d: %s%s" % [i + 1, o.server, " (%s)" % o.drzi if o.drzi else ""]
 		b.set_pressed_no_signal(o.aktivni)
 		b.disabled = not o.aktivni and _stav_kurzu.terminal.otazka != null
 		b.tooltip_text = "Nejdřív odpověz na dotaz, nebo ho zruš Ctrl+C." if b.disabled else "Přepne terminál, stejně jako příkaz okno %d" % (i + 1)

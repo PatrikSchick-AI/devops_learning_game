@@ -122,7 +122,7 @@ export function pohledKurzu(S) {
       soubor: step.file && { cesta: step.file.path, text: step.file.text }, ukoly: step.goals.map(({ text, met }) => ({ text, ma: met })),
       postup: step.help && step.help.map(({ code, text }) => ({ kod: code, text })), okno: step.window, jinde: step.elsewhere, hotovo_az: step.done, odkaz: odkaz(step.link),
     },
-    okna: v.windows.map((o) => ({ server: o.host, aktivni: o.active, tunel: o.busy })),
+    okna: v.windows.map((o) => ({ server: o.host, aktivni: o.active, tunel: o.busy === 'tunel', drzi: o.busy })),
     terminal: terminal(S), editor: S.mode?.type === 'editor' ? { ...otevreno(S), reseni: course.wantedText(S, S.mode.path), vloz: 'Vložit obsah z kroku' } : null,
   };
 }

@@ -39,6 +39,8 @@ Git má sedm lekcí: první repozitář, co se změnilo, vracení, větve, konfl
 
 Load balancery mají pět lekcí: jedny dveře pro všechny, skupina serverů, když server spadne, údržba bez výpadku a skutečná adresa hráče. Balancer je vlastní simulace nginx 1.24: střídá, váží a vyřazuje servery stejně jako skutečný a jeho výpisy jsou s ním porovnané v testu.
 
+Sítě mají čtyři lekce: adresa a síť, vnitřní a veřejné adresy, cesta ven a co ping nedokazuje. TCP/IP taky čtyři: port a program, podání ruky v `tcpdump`, odmítnutí proti tichu s firewallem a stavy spojení. Obě témata sdílejí jednu simulovanou síť s domácím routerem a dvěma servery. Skutečné sítě ani firewallu počítače se hra nedotkne a žádný paket neposílá.
+
 ## Co je hotové
 
 První kapitola, zhruba půl hodiny hraní:

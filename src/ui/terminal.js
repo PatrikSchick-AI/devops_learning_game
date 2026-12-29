@@ -30,6 +30,7 @@ export function hintOf(S) {
   const stage = S.course ? '' : STAGE_HINT[S.stage] ?? '';
   if (!S.mode) return stage;
   if (S.mode.kind === 'secret') return 'Heslo se při psaní neukazuje. Napiš ho a potvrď Enterem.';
+  if (S.mode.capture) return 'tcpdump poslouchá a drží tohle okno. Ukončíš ho Ctrl+C, pracovat můžeš v druhém okně.';
   if (S.mode.type === 'hold') return 'Tunel je otevřený a drží tohle okno. Zavře ho Ctrl+C, pracovat můžeš v druhém okně.';
   return S.mode.type === 'app' ? `Hra běží na popředí a drží ti terminál, ukončí ji Ctrl+C. ${stage}` : '';
 }

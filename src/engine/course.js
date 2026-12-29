@@ -168,8 +168,8 @@ function asTold(S, text) {
   return rows.pop() === text.trim() && S.history.slice(S.history.length - rows.length).join('\n') === rows.join('\n') && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window) && (!stands || stands === S.shell.at(-1).cwd);
 }
 
-/** Doběhl příkaz až do konce? Otevřený editor, špatné heslo a nepotvrzený otisk jsou na hráči, ne na světě kolem. */
-const finished = (S) => !S.mode && !S.course.missed && !lastOutput(S).includes('Host key verification failed');
+/** Doběhl příkaz až do konce? Otevřený editor, špatné heslo, nepotvrzený otisk a odpověď „ne“ jsou na hráči, ne na světě kolem. */
+const finished = (S) => !S.mode && !S.course.missed && !/Host key verification failed|^Aborted$/m.test(lastOutput(S));
 
 /**
  * Spustí řádek. Když se příkaz na něco zeptá, zastaví se a s odpovědí se celý řádek přehraje od začátku na schovaném světě.
@@ -187,6 +187,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   try {
     game.run(S, text, undefined, ask);
     S.course.typed = `${S.course.typed ?? ''}\n${lastOutput(S, 'err') ? '! ' : ''}${text}`.slice(-4000); // co hráč napsal v tomhle kroku, s ! to skončilo hláškou
+    topicOf(S).after?.(S);
     if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;
@@ -228,7 +229,11 @@ export function interrupt(S) {
     S.term.push({ k: 'ask', s: `${S.mode.prompt}^C` });
     S.mode = null;
     S.shell.at(-1).last = 130;
-  } else if (S.mode) game.interrupt(S);
+  } else if (S.mode) {
+    const held = S.mode;
+    game.interrupt(S);
+    topicOf(S).after?.(S, held);
+  }
   const events = settle(S);
   if (!events.length) S.course.advice ??= told; // rada říká, co napsat, až hráč dotaz zruší, takže musí zůstat vidět
   return events;
@@ -297,12 +302,12 @@ export function view(S) {
       goals: (step.goals ?? []).map(({ text, check }) => ({ text, met: Boolean(check(S)) })),
       help: step.goals && course.helped ? step.help.map(([code, text]) => ({ code, text })) : null,
       window: step.window ?? null,
-      // Krok počítá s jiným strojem nebo oknem, než kde hráč zrovna je.
-      elsewhere: S.mode ? null : step.window && step.window - 1 !== course.window ? `Tenhle krok patří do okna ${step.window}. Přepneš se tlačítkem nad terminálem nebo příkazem \`okno ${step.window}\`.`
-        : step.on && step.on !== here ? (here === 'notebook' ? `Teď jsi na notebooku, tenhle krok patří na \`${step.on}\`. Nejdřív se tam přihlas.` : `Teď jsi na \`${here}\`, tenhle krok patří na ${step.on === 'notebook' ? 'notebook' : `\`${step.on}\``}. Odhlásíš se příkazem \`exit\`.`) : null,
+      // Krok počítá s jiným strojem nebo oknem, než kde hráč zrovna je. Z okna, které drží puštěný program, se taky odchází.
+      elsewhere: S.mode && S.mode.type !== 'hold' ? null : step.window && step.window - 1 !== course.window ? `Tenhle krok patří do okna ${step.window}. Přepneš se tlačítkem nad terminálem nebo příkazem \`okno ${step.window}\`.`
+        : !S.mode && step.on && step.on !== here ? (here === 'notebook' ? `Teď jsi na notebooku, tenhle krok patří na \`${step.on}\`. Nejdřív se tam přihlas.` : `Teď jsi na \`${here}\`, tenhle krok patří na ${step.on === 'notebook' ? 'notebook' : `\`${step.on}\``}. Odhlásíš se příkazem \`exit\`.`) : null,
     },
     advice: course.advice, finished: course.finished, helped: course.helped, next: next && { id: next.id, number: next.number, title: next.title },
-    windows: course.windows.map((one, index) => ({ host: (one ?? S).shell.at(-1).host, active: index === course.window, busy: (one ?? S).mode?.type === 'hold' })),
+    windows: course.windows.map((one, index) => ({ host: (one ?? S).shell.at(-1).host, active: index === course.window, busy: (one ?? S).mode?.type !== 'hold' ? null : (one ?? S).mode.capture ? 'tcpdump' : 'tunel' })),
   };
 }
 

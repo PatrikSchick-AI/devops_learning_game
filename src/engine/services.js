@@ -497,7 +497,8 @@ function unitStatus(ctx, name, unit, source) {
   return unit.active ? 0 : 3;
 }
 
-export function journalctl(ctx, args) {
+export function journalctl(ctx, given) {
+  const args = given.flatMap((one) => (/^-[xe]+u$/.test(one) ? ['-xe', '-u'] : [one])); // takhle to radí hláška systemctl
   let unit = null;
   let count = 200;
   for (let i = 0; i < args.length; i += 1) {

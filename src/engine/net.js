@@ -138,7 +138,7 @@ export function leave(ctx) {
   const frame = S.shell.pop();
   for (const proc of S.hosts[frame.host].procs) if (proc.sid === frame.sid && proc.via === 'ssh') proc.via = 'nohup';
   if (S.course) S.facts[`left:${frame.host}`] = (S.course.count += 1);
-  ctx.out(`logout\nConnection to ${S.hosts[frame.host].ip} closed.\n`);
+  ctx.out(`logout\nConnection to ${frame.wire?.name ?? S.hosts[frame.host].ip} closed.\n`);
   ctx.mode = { type: 'session' };
   return 0;
 }
@@ -249,7 +249,8 @@ function answer(S, host, port, address, path) {
 const CURL_VALUES = { '-o': 'file', '--output': 'file', '-w': 'format', '--write-out': 'format', '-m': 'time', '--max-time': 'time', '--connect-timeout': 'time', '-H': 'header', '--header': 'header', '-X': 'method', '--request': 'method' };
 const CURL_WORDS = { '--silent': 's', '--show-error': 'S', '--location': 'L', '--insecure': 'k', '--fail': 'f', '--include': 'i', '--head': 'I', '--verbose': 'v' };
 
-export function curl(ctx, args) {
+/** `dial` si přináší téma s vlastní sítí: vrací { body }, nebo { error: [kód, text] }. */
+export function curl(ctx, args, dial = null) {
   const { S } = ctx;
   let url;
   const flags = new Set();
@@ -288,12 +289,14 @@ export function curl(ctx, args) {
     ctx.err('simulátor: curl -w umí jen %{http_code}\n');
     return 2;
   }
-  const target = reach(ctx, name);
+  const far = dial?.(name, port, { limit: given.time, whole: args.some((arg) => arg === '--max-time' || /^-[a-zA-Z]*m$/.test(arg)), ask: scheme === 'https' ? null : `${flags.has('I') ? 'HEAD' : 'GET'} ${path} HTTP/1.1` });
+  if (far?.error) return complain(...far.error);
+  const target = far ? { host: ctx.H } : reach(ctx, name);
   if (target.fail === 'dns') return complain(6, `Could not resolve host: ${name}`);
   if (target.fail) return complain(28, `Failed to connect to ${name} port ${port} after 5000 ms: Timeout was reached`);
   // Tunel z kurzu: na notebooku je to místní port, odpovídá ale server na druhém konci.
   const tunnel = S.course && target.local ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
-  const got = tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
+  const got = far ? { code: 200, text: 'OK', body: far.body } : tunnel ? answer(S, S.hosts[tunnel.host], tunnel.toPort, '127.0.0.1', path) : answer(S, target.host, port, target.ip, path);
   if (!got && tunnel) return complain(52, 'Empty reply from server');
   if (!got) {
     if (target.host.role === 'app' && port === PORT && !appOf(target.host)) S.facts.seenDown = true;
@@ -430,7 +433,7 @@ export function ss(ctx, args) {
 
 // ---------------------------------------------------------------- DNS zóna
 
-const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
+export const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
 const RECORDS = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CNAME', 'SOA', 'SRV', 'CAA'];
 
 export function parseZone(text) {

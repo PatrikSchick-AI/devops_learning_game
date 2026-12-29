@@ -13,7 +13,6 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const when = (at) => `${DAYS[new Date(at * 1000).getUTCDay()]} ${stamp(at).replace(/ 0(\d) /, ' $1 ')} ${new Date(at * 1000).getUTCFullYear()} +0000`;
 
 // ---------------------------------------------------------------- výpis
-
 /** Cesta k souboru repozitáře ze složky, ve které hráč stojí. */
 function shown({ ctx, path }, name) {
   const from = ctx.cwd.slice(path.length + 1).split('/').filter(Boolean);
@@ -77,7 +76,6 @@ function shortStatus(at) {
 }
 
 // ---------------------------------------------------------------- jména commitů a cest
-
 const unknown = (text) => fail(`fatal: ambiguous argument '${text}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n`);
 const revision = (repo, text, whole = text) => resolve(repo, text) ?? unknown(whole);
 
@@ -108,7 +106,6 @@ function split(at, words, paths) {
 }
 
 // ---------------------------------------------------------------- historie
-
 /** Čáry vedle git log --graph. Vrací pro každý commit jeho řádek a řádky pod ním, nebo null, když jsou větve propletené víc, než kolik simulátor umí nakreslit. */
 export function graph(repo, ids, count) {
   const inside = new Set(ids);
@@ -174,7 +171,6 @@ function commitText(at, id, { oneline, decorate, withStat, single }) {
 const decorated = ({ ctx }, flags) => flags.has('--decorate') || (ctx.tty && !ctx.toFile);
 
 // ---------------------------------------------------------------- příkazy
-
 /** Připraví soubory pro commit tak, jak teď leží na disku. Smazaný soubor připraví jako smazaný a vyřešený konflikt tím uzavře. */
 function stage({ repo, ctx, path }, names) {
   for (const name of names) {
@@ -667,7 +663,6 @@ const distance = (repo, id, upstream) => {
   return parts.map(([word, count]) => `${word} ${count}`).join(', ');
 };
 // ---------------------------------------------------------------- příkazy bez repozitáře
-
 function init(ctx, { values, words, flags }) {
   if (words.length > 1) fail('usage: git init [-q | --quiet] [--bare] [<directory>]\n', 129);
   const path = ctx.path(words[0] ?? '.');

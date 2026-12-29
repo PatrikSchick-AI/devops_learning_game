@@ -192,7 +192,6 @@ export const REMOTE_VERBS = {
 };
 
 // ---------------------------------------------------------------- pull requesty
-
 const HOUR = 3600;
 /** Před jakou dobou se co stalo. U pull requestu to gh píše slovy, u komentáře jednou zkratkou. */
 function ago(seconds) {

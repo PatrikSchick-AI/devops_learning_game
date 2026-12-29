@@ -152,6 +152,7 @@ const CHEATS = {
     [2, 'cd web', 'rm nahled.tmp stary.tmp', 'git commit -am "Úvod"'],
     [2, 'cd web', 'git add .', 'git commit -m "Vše"', 'git rm --cached nahled.tmp stary.tmp', 'echo "*.tmp" > .gitignore', 'git add .', 'git commit -m "Bez náhledů"'],
     [2, 'cd web', 'echo "*.tmp" >> .git/info/exclude', 'git commit -am "Úvod"', 'git init extra'],
+    [1, 'cd web', 'git commit -am "Úvod"', 'git revert --no-edit HEAD~3', 'git commit -am "I se značkami"'],
     [2, 'cd web', 'echo "*.tmp" > .gitignore', 'printf "# " >> .gitignore', 'cat nahled.tmp >> .gitignore', 'git add .', 'git commit -m "Úvod"'],
     [2, 'cd web', 'git add .', 'git commit -m x', 'git switch -c jina', 'git reset HEAD~1', 'echo "*.tmp" > .gitignore', 'git add -A', 'git commit -m x'],
   ],
@@ -180,6 +181,7 @@ const CHEATS = {
     [1, 'cd obchod', 'nano cenik.txt', PRICES],
     [0, 'cd obchod', 'git merge --abort', 'nano cenik.txt', PRICES, 'git commit -am "Ceník"'],
     [1, 'cd obchod', 'git add .', 'git commit --no-edit'],
+    [2, 'cd obchod', 'nano cenik.txt', PRICES, 'printf "=======\\nSleva platí do pátku.\\n" >> sleva.txt', 'git add .', 'git commit --no-edit'],
     [2, 'cd obchod', 'nano cenik.txt', PRICES, 'cp cenik.txt sleva.txt', 'git add .', 'git commit --no-edit'],
   ],
   'vzdaleny-repozitar': [

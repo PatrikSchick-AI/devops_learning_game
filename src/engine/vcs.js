@@ -13,7 +13,6 @@ export const same = (a, b) => a === b || Boolean(a && b && a.id === b.id && a.x 
 export const namesOf = (...tables) => [...new Set(tables.flatMap((table) => Object.keys(table)))].sort();
 
 // ---------------------------------------------------------------- objekty
-
 const encoder = new TextEncoder();
 const joined = (parts) => Uint8Array.from(parts.flatMap((part) => (typeof part === 'string' ? [...encoder.encode(part)] : part)));
 const hashed = (kind, parts) => { const body = joined(parts); return sha1(joined([`${kind} ${body.length}\0`, [...body]])); };
@@ -65,7 +64,6 @@ export function carryObjects(from, to, id) {
 }
 
 // ---------------------------------------------------------------- historie
-
 /** Commity i se vším, co jim předchází. */
 export function reach(repo, ids) {
   const found = new Set();
@@ -117,7 +115,6 @@ export function ordered(repo, ids, hidden = new Set(), graph = false) {
 }
 
 // ---------------------------------------------------------------- rozdíly
-
 /** Stejné řádky vedle sebe jdou označit za změněné na víc místech. Skupina se posune co nejníž, ledaže výš leží vedle změny na druhé straně. */
 function align(lines, marks, others) {
   const beside = (from) => {
@@ -237,7 +234,6 @@ export function changed(repo, before, after) {
 }
 
 // ---------------------------------------------------------------- slučování
-
 const ENDLESS = '\n\\ No newline at end of file'; // tak si linesOf značí poslední řádek bez konce
 const glue = (lines) => lines.map((line, at) => (line.endsWith(ENDLESS) ? line.slice(0, -ENDLESS.length) + (at < lines.length - 1 ? '\n' : '') : `${line}\n`)).join('');
 
@@ -351,7 +347,6 @@ export function mergeFiles(repo, base, ours, theirs, labels) {
 }
 
 // ---------------------------------------------------------------- uložená hra
-
 const COMMIT = { files: each({ id: 'string', x: 'boolean' }), parents: ['string'], who: 'string', at: 'number', msg: 'string' };
 const REPO = { head: 'string', cloned: 'boolean', refs: each('string'), index: each({ id: 'string', x: 'boolean' }), unmerged: each([nullable({ id: 'string', x: 'boolean' })]), objects: each((one) => typeof one === 'string' || fits(COMMIT, one)), log: [{ id: 'string', what: 'string' }], doing: nullable({ kind: 'string', id: 'string', msg: 'string' }) };
 /** Je repozitář z uložené hry celý? Každé číslo, na které se odkazuje, v něm musí být a znamenat to, co má. */

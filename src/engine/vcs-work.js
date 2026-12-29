@@ -15,7 +15,6 @@ export const cannot = (what) => fail(`simulátor: ${what} neumí, nic se nezměn
 export const EDITOR = (how) => `simulátor: skutečný Git by teď otevřel editor se zprávou. ${how} Nic se nezměnilo.\n`;
 
 // ---------------------------------------------------------------- nastavení
-
 export const GLOBAL = (ctx) => `${ctx.home}/.gitconfig`;
 export const LOCAL = (path) => `${path}/.git/config`;
 const HEAD = /^\s*\[([A-Za-z\d.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*/;
@@ -138,7 +137,6 @@ export function identity(ctx, path) {
 }
 
 // ---------------------------------------------------------------- pracovní složka
-
 /** Místní pravidla, která se nikam neposílají. Mají přednost až po .gitignore. */
 const EXCLUDE = (path) => `${path}/.git/info/exclude`;
 const rulesIn = (text) => text.split('\n').map((rule) => rule.trimEnd()).filter((rule) => rule && !rule.startsWith('#'));
@@ -243,7 +241,6 @@ export function advance(repo, id, what) {
 }
 
 // ---------------------------------------------------------------- výpis
-
 const BYTES = new TextEncoder();
 const NAMED = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' };
 /** Jméno s českými písmeny píše Git v uvozovkách a po bajtech osmičkově. */
@@ -321,7 +318,6 @@ export function upstreamOf(ctx, path, branch) {
 }
 
 // ---------------------------------------------------------------- větve
-
 /** Spojí místní větev s větví na serveru, ať git push a git pull vědí kam. */
 /** Která větev na serveru se myslí zápisem origin/x, remotes/origin/x nebo refs/remotes/origin/x. Samotné origin je její hlavní větev. Null, když žádná. */
 export function farName(repo, text) {

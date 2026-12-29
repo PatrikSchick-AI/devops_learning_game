@@ -114,7 +114,9 @@ const there = (S, path) => S.hosts.notebook.fs[path]?.t === 'f';
 const saved = (repo, name, branch = repo?.head) => (repo && textOf(repo, get(filesAt(repo, tip(repo, `heads/${branch}`)), name))) ?? '';
 const has = (text, line) => text.split('\n').some((one) => one.trim() === line);
 const linesOf = (text) => text.split('\n').map((one) => one.trim()).filter(Boolean);
-const keeps = (text, ...lines) => lines.every((one) => has(text, one));
+const MARKS = /^(<{7}|={7}|>{7})/m;
+/** Jsou v textu všechny řádky a nezůstal v něm nevyřešený konflikt? */
+const keeps = (text, ...lines) => !MARKS.test(text) && lines.every((one) => has(text, one));
 /** Nastavení Gitu. V souboru, kterému Git nerozumí, není nastavené nic. */
 const configured = (S, key) => { try { return setting(desk(S), null, key); } catch { return null; } };
 /** Co hráč v tomhle kroku viděl od příkazu `git <verb>`. */
@@ -137,7 +139,6 @@ const ever = (repo, name, text) => Object.keys(repo.objects).some((id) => has(te
 const work = (S, path) => survey(at(S, path), S.hosts.notebook.fs, path);
 /** Git status nemá co hlásit a nic není rozdělané. */
 const tidy = (S, path) => !at(S, path).doing && !pending(at(S, path), S.hosts.notebook.fs, path).length;
-const MARKS = /^(<{7}|={7}|>{7})/m;
 const EDITED = /\b(nano|sed|git add|git commit)\b/; // po čem má smysl mluvit o značkách, které v souboru zbyly
 
 // ---------------------------------------------------------------- rady
@@ -212,6 +213,8 @@ function astray(S, { repo, branch, busy }) {
   if (!now) return null;
   if (now.doing && !busy) return 'V repozitáři je něco rozdělané, sloučení nebo revert. Jak to dokončit nebo zrušit, řekne `git status`.';
   if (branch && now.head !== branch) return `Stojíš na větvi \`${now.head}\`, tenhle krok patří na \`${branch}\`: \`git switch ${branch}\`.`;
+  const marked = Object.entries(filesAt(now, tip(now))).find(([, entry]) => MARKS.test(textOf(now, entry) ?? ''))?.[0];
+  if (marked) return `V commitu zůstaly v souboru \`${marked}\` značky konfliktu. Nech v něm jen to, co platí, a ulož ho dalším commitem.`;
   return busy && !now.doing && !together(now, 'mlha') ? 'Sloučení teď neběží a tenhle krok s ním počítá. Pusť ho znovu: `git merge --no-edit mlha`.' : null;
 }
 /** Rada po příkazu, který krok nesplnil. V editoru a uprostřed otázky mlčí. Napřed jde `dead`, tedy stav, ze kterého vede jen tlačítko, potom chyba, kterou Git vypsal, `tip` kroku a nakonec obecné věty, které o kroku nic nevědí. */
@@ -731,7 +734,7 @@ const CELLAR = (text) => MAP_2.replace('4. Sklep', `4. Sklep ${text}`);
 /** Zůstal v mapě zbytek hry a je z obou sklepů jeden, ve kterém je mlha i pochodeň? Slova si hráč smí zvolit. */
 function agreed(text) {
   const cellars = linesOf(text).filter((one) => /sklep/i.test(one));
-  return !MARKS.test(text) && keeps(text, ...linesOf(MAP_2).slice(0, 3)) && cellars.length === 1 && /ml[hz]/i.test(cellars[0]) && /pochod/i.test(cellars[0]);
+  return keeps(text, ...linesOf(MAP_2).slice(0, 3)) && cellars.length === 1 && /ml[hz]/i.test(cellars[0]) && /pochod/i.test(cellars[0]);
 }
 const DEAL = 'V mapě má zůstat brána, chodba i knihovna a jediný řádek o sklepě, ve kterém je mlha i pochodeň.';
 const STORE = `${HOME}/obchod`;
@@ -834,7 +837,7 @@ const l5 = {
       goals: [
         { text: 'Větev sleva je sloučená do main a nic nezůstalo rozdělané.', check: (S) => { const repo = at(S, STORE); return Boolean(repo) && !repo.doing && Boolean(tip(repo, 'heads/main')) && contains(repo, tip(repo, 'heads/main'), named(repo, 'Zlevni na víkend')) && contains(repo, tip(repo, 'heads/main'), named(repo, 'Přidej luk a uprav meč', ME)); } },
         { text: 'V main je v cenik.txt meč: 20, štít: 15, lektvar: 8 a luk: 30, každý jednou a nic dalšího.', check: (S) => { const list = linesOf(saved(at(S, STORE), 'cenik.txt', 'main')); return list.length === PRICES_DONE.length && PRICES_DONE.every((one) => list.includes(one)); } },
-        { text: 'V main je i sleva.txt z Kubovy větve a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, STORE)) && has(saved(at(S, STORE), 'sleva.txt', 'main'), 'Sleva platí do neděle.') && tidy(S, STORE) },
+        { text: 'V main je i sleva.txt z Kubovy větve a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, STORE)) && keeps(saved(at(S, STORE), 'sleva.txt', 'main'), 'Sleva platí do neděle.') && tidy(S, STORE) },
       ],
       help: [['cd ~/obchod', 'Do složky obchodu.'], ['git status', 'Konflikt je v cenik.txt.'], ['cat cenik.txt', 'Git označil celý ceník: nahoře je verze z main, dole ta ze slevy.'], ['nano cenik.txt', `Nech jen řádky, které platí. V souboru má být:\n${rows(...PRICES_DONE)}`], ['git add cenik.txt', 'Je vyřešený.'], ['git commit --no-edit', 'Dokonči sloučení.'], ['git status', 'Kontrola: není co uložit.']],
       result: 'Z každé strany jsi vzal něco a nic se neztratilo. Přesně o tom řešení konfliktů je: Git ukáže místo, rozhodnutí musí udělat člověk.',
@@ -843,7 +846,7 @@ const l5 = {
       tip(S) {
         const repo = at(S, STORE);
         if (!repo.doing && repo.head === 'main' && !contains(repo, tip(repo, 'heads/main') ?? '', named(repo, 'Zlevni na víkend'))) return 'Sloučení jsi zrušil, takže ho pusť znovu: `git merge --no-edit sleva`.';
-        if (!repo.doing && !has(saved(repo, 'sleva.txt', 'main'), 'Sleva platí do neděle.')) return `V main není \`sleva.txt\` takový, jaký ho měl Kuba. Na main ho vrátí \`git restore --source ${named(repo, 'Zlevni na víkend').slice(0, 7)} sleva.txt\` a další commit.`;
+        if (!repo.doing && !keeps(saved(repo, 'sleva.txt', 'main'), 'Sleva platí do neděle.')) return `V main není \`sleva.txt\` takový, jaký ho měl Kuba. Na main ho vrátí \`git restore --source ${named(repo, 'Zlevni na víkend').slice(0, 7)} sleva.txt\` a další commit.`;
         return MARKS.test(disk(S, `${STORE}/cenik.txt`)) && EDITED.test(S.history.at(-1) ?? '') ? 'V cenik.txt jsou pořád značky konfliktu. Smaž je i s řádkem a nech jen to, co platí.' : null;
       },
     },
@@ -947,8 +950,8 @@ const l6 = {
       },
       why: 'V `~/wiki` máš klon firemní wiki a v něm rozepsanou práci: jiné hrací hodiny v `pravidla.md` a nový soubor `kontakty.md`. Dostaň obojí na server do main. Kuba tam mezitím taky něco poslal a jeho práce se ztratit nesmí.',
       goals: [
-        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => { const text = saved(hub(S, 'wiki'), 'pravidla.md', 'main'); return keeps(text, HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.') && text.match(/Hraje se/g).length === 1 && !MARKS.test(text); } },
-        { text: 'Je tam i kontakty.md a Kubův doplněný návod.', check: (S) => has(saved(hub(S, 'wiki'), 'kontakty.md', 'main'), DISCORD) && keeps(saved(hub(S, 'wiki'), 'navod.md', 'main'), 'Hru spustíš příkazem ./krypta.', 'Ukončíš ji příkazem konec.') },
+        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => { const text = saved(hub(S, 'wiki'), 'pravidla.md', 'main'); return keeps(text, HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.') && text.match(/Hraje se/g).length === 1; } },
+        { text: 'Je tam i kontakty.md a Kubův doplněný návod.', check: (S) => keeps(saved(hub(S, 'wiki'), 'kontakty.md', 'main'), DISCORD) && keeps(saved(hub(S, 'wiki'), 'navod.md', 'main'), 'Hru spustíš příkazem ./krypta.', 'Ukončíš ji příkazem konec.') },
         { text: 'Tvoje ~/wiki má v main totéž co server a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, WIKI)) && at(S, WIKI).head === 'main' && tip(at(S, WIKI), 'heads/main') === tip(hub(S, 'wiki')) && tidy(S, WIKI) },
       ],
       help: [['cd ~/wiki', 'Do složky wiki.'], ['git status', 'Změněná pravidla a nový soubor.'], ['git add .', 'Obojí. `commit -a` by nový soubor vynechal.'], ['git commit -m "Posuň hrací hodiny a přidej kontakty"', 'Nejdřív commit, jinak by pull odmítl přepsat rozdělanou práci.'], ['git pull --no-rebase --no-edit', 'Stáhni Kubovy commity a slouč je se svým.'], ['git push', 'A pošli výsledek.'], ['git status', 'Kontrola: není co uložit a jsi srovnaný s origin/main.']],
@@ -1065,7 +1068,7 @@ const l7 = {
       goals: [
         { text: 'Na serveru je z větve oprava otevřený pull request do main.', check: (S) => openPull(S, 'liga', 'oprava')?.state === 'OPEN' && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
         { text: 'Ve větvi oprava na serveru je startovné zase 100 mincí a commit, který ho zdvojnásobil, je dál v historii.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); return Boolean(id) && cheap(repo) && contains(repo, id, named(repo, 'Zdvojnásob startovné')); } },
-        { text: 'Je v ní sloučená celá větev finale i se souborem finale.txt. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); const text = saved(repo, 'rozpis.txt', 'oprava'); const list = linesOf(text).filter((one) => /^(\d+\. kolo|Finále)/.test(one)); return Boolean(id) && !MARKS.test(text) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && has(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.') && list.join('\n') === LIGA_PLAN.join('\n'); } },
+        { text: 'Je v ní sloučená celá větev finale i se souborem finale.txt. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); const text = saved(repo, 'rozpis.txt', 'oprava'); const list = linesOf(text).filter((one) => /^(\d+\. kolo|Finále)/.test(one)); return Boolean(id) && !MARKS.test(text) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && keeps(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.') && list.join('\n') === LIGA_PLAN.join('\n'); } },
         { text: 'V main na serveru není nic, co tam nebylo.', check: (S) => tip(hub(S, 'liga')) === named(hub(S, 'liga'), 'Přidej třetí kolo') && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
       ],
       help: [

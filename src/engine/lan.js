@@ -151,7 +151,7 @@ export function hangUp(S) {
     if (at < 0) continue;
     one.shell.splice(at);
     if (one.mode?.type === 'hold') one.mode = null;
-    one.term.push({ k: 'err', s: 'client_loop: send disconnect: Broken pipe\nsimulátor: změna sítě vzala cestu i tomuhle přihlášení. Doopravdy by okno jen zamrzlo a tuhle chybu bys viděl za pár minut\n' });
+    one.term.push({ k: 'err', s: 'client_loop: send disconnect: Broken pipe\nsimulátor: změna sítě vzala cestu i tomuhle přihlášení. Doopravdy by okno jen zamrzlo a tahle chyba by přišla třeba až za čtvrt hodiny\n' });
   }
 }
 
@@ -167,7 +167,7 @@ export const confText = (unit, about, set) => `# ${about}. Změna platí až po 
 export function addDaemon(S, host, unit, { name = unit, about, body = '', conf = null, set = {}, calls = false, stuck = [], run = true }) {
   if (conf) host.fs['/etc/krypta'] ??= vfs.dir();
   if (conf) host.fs[conf] = vfs.file(confText(unit, about, set));
-  host.daemons[unit] = { name, about, body, conf, calls, active: false, pid: 1100 + 37 * Object.keys(host.daemons).length, bind: '0.0.0.0', port: null, target: null, stuck: [], ...(conf ? {} : set) };
+  host.daemons[unit] = { name, about, body, conf, calls, active: false, failed: false, pid: 1100 + 37 * Object.keys(host.daemons).length, bind: '0.0.0.0', port: null, target: null, stuck: [], ...(conf ? {} : set) };
   if (run) startDaemon(S, host, unit);
   host.daemons[unit].stuck = stuck;
 }
@@ -193,13 +193,15 @@ export function startDaemon(S, host, unit) {
   const wish = one.conf ? settings(host, one) : { bind: one.bind, port: one.port };
   const taken = !wish.error && wish.port && listeners(S, host).some(({ bind, port }) => port === wish.port && (bind === wish.bind || [bind, wish.bind].includes('0.0.0.0')));
   const error = wish.error ?? (taken ? `bind ${wish.bind}:${wish.port}: Address already in use` : wish.port && wish.bind !== '0.0.0.0' && !owns(host, wish.bind) ? `bind ${wish.bind}:${wish.port}: Cannot assign requested address` : null);
+  one.failed = Boolean(error);
   if (!error) Object.assign(one, wish, { active: true });
+  delete S.facts[`ss:${host.name}`]; // starý výpis portů už neplatí, hráč se musí podívat znovu
   publish(host);
   note(S, host, unit, error ?? (one.calls ? `hlídám ${one.target.ip}:${one.target.port}` : `poslouchám na ${one.bind}:${one.port}`));
   return error;
 }
 export function stopDaemon(S, host, unit) {
-  Object.assign(host.daemons[unit], { active: false, stuck: [] });
+  Object.assign(host.daemons[unit], { active: false, failed: false, stuck: [] });
   publish(host);
   note(S, host, unit, 'končím');
 }
@@ -216,7 +218,7 @@ const HOST = {
     routes: [{ to: (value) => value === 'default' || Boolean(parseNet(String(value))), via: optional(ip), dev: 'string' }],
   },
   fire: { on: 'boolean', rules: [{ action: 'string', port: nullable('number'), proto: nullable('string'), v6: 'boolean', from: nullable((value) => Boolean(parseNet(String(value)))) }] },
-  daemons: each({ name: 'string', about: 'string', body: 'string', conf: nullable('string'), calls: 'boolean', active: 'boolean', pid: 'number', bind: ip, port: nullable('number'), target: nullable({ ip, port: 'number' }), stuck: ['string'] }),
+  daemons: each({ name: 'string', about: 'string', body: 'string', conf: nullable('string'), calls: 'boolean', active: 'boolean', failed: 'boolean', pid: 'number', bind: ip, port: nullable('number'), target: nullable({ ip, port: 'number' }), stuck: ['string'] }),
 };
 /** Je v uloženém světě celá síť? */
 export const whole = (S, model) => fits({ n: 'number', past: [{ host: 'string', local: 'string', peer: 'string', until: 'number' }] }, S.lan)

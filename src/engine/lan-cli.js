@@ -63,11 +63,13 @@ function ipAddr(ctx, verb, words, how) {
     if (verb === 'add') {
       if (at >= 0) return fail(ctx, 'Error: ipv4: Address already assigned.', 2);
       card.addrs.push({ ...given, set: true });
+      delete ctx.S.facts[`addr:${ctx.host}`]; // starý výpis adres už neplatí
       return 0;
     }
     if (at >= 0 && !word.includes('/')) ctx.err(`Warning: Executing wildcard deletion to stay compatible with old scripts.\n         Explicitly specify the prefix length (${word}/32) to avoid this warning.\n         This special behaviour is likely to disappear in further releases,\n         fix your scripts!\n`);
     if (at < 0) return fail(ctx, 'Error: ipv4: Address not found.', 2);
     card.addrs.splice(at, 1);
+    delete ctx.S.facts[`addr:${ctx.host}`];
     if (!card.addrs.length) ctx.H.net.routes = routes.filter((one) => one.dev !== name); // bez adresy zmizí i trasy přes tu kartu
     return 0;
   }
@@ -413,12 +415,14 @@ function parseRule(words) {
     if (more !== undefined || (proto && !['tcp', 'udp'].includes(proto))) return { error: 'ERROR: Bad port' };
     return { ...rule, port: port(word), proto: proto ?? (/^\d+$/.test(word) ? null : 'tcp') };
   }
+  if (!words.some((word) => ['from', 'to'].includes(word))) return { error: "ERROR: Need 'to' or 'from' clause" };
   const rest = [...words];
   let to = false;
   while (rest.length) {
     const [key, value] = rest.splice(0, 2);
     if (['in', 'out', 'on', 'comment', 'log', 'log-all', 'app'].includes(key)) return { error: `simulátor: ufw tu neumí pravidlo s „${key}“, nic se nezměnilo` };
-    if (value === undefined || !['from', 'to', 'port', 'proto'].includes(key)) return { error: 'ERROR: Invalid syntax' };
+    if (words.length % 2) return { error: 'ERROR: Wrong number of arguments' };
+    if (!['from', 'to', 'port', 'proto'].includes(key)) return { error: 'ERROR: Invalid syntax' };
     if (key === 'from' && value !== 'any') {
       const given = parseNet(value);
       if (!given) return { error: 'ERROR: Bad source address' };
@@ -429,7 +433,7 @@ function parseRule(words) {
       to = true;
     } else if (key === 'port') {
       if (!to) return { error: 'simulátor: port za adresou odesílatele je port, ze kterého volá. Ten skoro nikdy nechceš, napiš „to any port“' };
-      if ((rule.port = port(value)) === null) return { error: 'ERROR: Bad port' };
+      if ((rule.port = port(value)) === null) return { error: `ERROR: Bad port '${value}'` };
     } else if (key === 'proto') {
       if (!['tcp', 'udp'].includes(value)) return { error: 'ERROR: Unsupported protocol \'' + value + '\'' };
       rule.proto = value;
@@ -448,7 +452,7 @@ function ufwStatus(ctx, how) {
     const to = how === 'verbose' && rule.name ? `22/tcp (${rule.name}${v6})` : `${ruleTo(rule)}${v6}`;
     return `${how === 'numbered' ? `[${String(at + 1).padStart(2)}] ` : ''}${to.padEnd(26)} ${`${rule.action.toUpperCase()}${how ? ' IN' : ''}`.padEnd(11)} ${(rule.from ?? `Anywhere${v6}`).padEnd(26)}\n`;
   };
-  return show(ctx, 'ufw', `Status: active\n${how === 'verbose' ? 'Logging: on (low)\nDefault: deny (incoming), allow (outgoing), deny (routed)\nNew profiles: skip\n' : ''}${
+  return show(ctx, 'ufw', `Status: active\n${how === 'verbose' ? 'Logging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\nNew profiles: skip\n' : ''}${
     rules.length ? `\n${pad}To                         Action      From\n${pad}--                         ------      ----\n${ordered(ctx.H.fire).map(line).join('')}` : ''}\n`);
 }
 
@@ -514,10 +518,10 @@ function ufw(ctx, args) {
 function daemonService(ctx, verb, name, deny) {
   const { S, H: host } = ctx;
   const unit = name.replace(/\.service$/, '');
-  const { active, about } = host.daemons[unit];
-  if (verb === 'is-active' || verb === 'is-enabled') { ctx.out(verb === 'is-enabled' ? 'enabled\n' : active ? 'active\n' : 'inactive\n'); return verb === 'is-enabled' || active ? 0 : 3; }
+  const { active, failed, about } = host.daemons[unit];
+  if (verb === 'is-active' || verb === 'is-enabled') { ctx.out(verb === 'is-enabled' ? 'enabled\n' : active ? 'active\n' : failed ? 'failed\n' : 'inactive\n'); return verb === 'is-enabled' || active ? 0 : 3; }
   if (verb === 'status') {
-    show(ctx, 'unit', `${active ? '●' : '○'} ${name} - ${about}\n     Loaded: loaded (/etc/systemd/system/${name}; enabled; preset: enabled)\n     Active: ${active ? 'active (running)' : 'inactive (dead)'}\n\n${host.journal.filter((one) => one.unit === name).slice(-5).map(({ t, from, text }) => `${stamp(t)} ${host.name} ${from}: ${text}\n`).join('')}`);
+    show(ctx, 'unit', `${active ? '●' : failed ? '×' : '○'} ${name} - ${about}\n     Loaded: loaded (/etc/systemd/system/${name}; enabled; preset: enabled)\n     Active: ${active ? 'active (running)' : failed ? 'failed (Result: exit-code)' : 'inactive (dead)'}\n\n${host.journal.filter((one) => one.unit === name).slice(-5).map(({ t, from, text }) => `${stamp(t)} ${host.name} ${from}: ${text}\n`).join('')}`);
     return active ? 0 : 3;
   }
   if (!['start', 'stop', 'restart'].includes(verb)) return unable(ctx, 'systemctl', `${verb} ${name}`);

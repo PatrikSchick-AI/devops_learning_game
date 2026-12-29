@@ -111,14 +111,14 @@ export const ERRORS = [
   [/any valid prefix is expected rather than "(.*?)"/, (match) => (match[1] ? `\`${match[1]}\` není adresa, jakou \`ip\` čeká. Má čtyři čísla od 0 do 255 a za lomítkem nejvýš 32.` : 'V příkazu chybí adresa.')],
   [/is unknown, try "ip/, 'Tomuhle slovu `ip` nerozumí, nejspíš překlep.'],
   [/: Address already in use/, 'Na tomhle portu už poslouchá jiný program. Který, ukáže `sudo ss -tlnp`.'],
-  [/Job for (\S+)\.service failed/, (match) => `Služba se nespustila. Proč, řekne poslední řádek \`systemctl status ${match[1]}\`.`],
+  [/Job for (\S+)\.service failed/, (match) => `Služba se nespustila. Proč, řekne \`systemctl status ${match[1]}\`.`],
   [/Failed to \w+ (\S+)\.service: .*(?:authentication|Access denied)/i, 'Služby smí spouštět jen správce. Dej na začátek příkazu `sudo`.'],
-  [/ERROR: (?:Invalid syntax|Bad port|Bad source address)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Obvyklý tvar je `sudo ufw allow 80/tcp`.'],
+  [/ERROR: (?:Invalid syntax|Bad port|Bad source address|Wrong number|Need 'to'|Unsupported protocol)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Pro všechny má tvar `allow 80/tcp`, jen pro jednu síť `allow from 10.0.0.0/24 to any port 80 proto tcp`.'],
   [/Could not delete non-existent rule/, 'Takové pravidlo tu není. Musí být napsané stejně jako v `sudo ufw status`.'],
   [/ssh: connect to host \S+ port \d+: Connection timed out/, 'Nikdo neodpověděl. Buď je v adrese překlep, nebo na server vede jiná cesta, nebo spojení zahazuje firewall.'],
-  [/No route to host|Destination Host Unreachable/, 'Ve vlastní síti se na tuhle adresu nikdo neozval. Stroj je vypnutý, nebo má jinou adresu.'],
+  [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
   [/curl: \(28\)/, 'Nikdo neodpověděl. Buď tam nevede cesta, nebo spojení cestou někdo zahazuje.'],
-  [/curl: \(7\)/, 'Spojení se nenavázalo. Když chyba přišla hned, stroj odpověděl, ale na tomhle portu nikdo neposlouchá. Zkontroluj adresu i port.'],
+  [/curl: \(7\)/, 'Spojení se nenavázalo. Buď stroj port odmítl, protože na něm nikdo neposlouchá, nebo k němu nevede cesta. Přesný důvod řekne `nc -zv`, adresa a port za mezeru.'],
   [/(\S+): Name or service not known|Could not resolve host: (\S+)/, 'Tohle jméno tu nikdo nezná. Lekce o sítích používají adresy, zkratky z ~/.ssh/config zná jen SSH.'],
 ];
 /** Soubor s nastavením, který program nevzal. */
@@ -186,10 +186,10 @@ const l1 = {
       id: 'odebrat', title: 'A zase ji smaž', on: 'vps-01',
       why: 'Adresu, kterou nikdo nepotřebuje, na kartě nenechávej. Dávej pozor, kterou mažeš: kdybys smazal tu, přes kterou jsi připojený, odřízneš se od serveru.',
       command: 'sudo ip addr del 10.0.0.77/24 dev eth1\nip -br addr', parts: [['del 10.0.0.77/24', 'smaž přesně tuhle adresu'], ['dev eth1', 'z téhle karty']],
-      check: (S) => saw(S, 'addr:vps-01', '10.0.0.77/24') && addrs(S, 'vps-01', 'eth1').map(({ ip }) => ip).join() === INNER['vps-01'], shows: [(S, output) => !output.includes('10.0.0.77')], done: 'na kartě je zase jen původní adresa',
+      check: (S) => saw(S, 'addr:vps-01', `${INNER['vps-01']}/24`) && addrs(S, 'vps-01', 'eth1').map(({ ip }) => ip).join() === INNER['vps-01'], shows: [(S, output) => !output.includes('10.0.0.77')], done: 'na kartě je zase jen původní adresa',
       result: 'Zůstala jen 10.0.0.11. Celé tři příkazy, vypsat, přidat a smazat, ti na adresy stačí.',
       link: ['ip-address(8): smazání adresy', ubuntu('ip-address', 8, 'ip_address_delete_-_delete_protocol_address')],
-      advice: (S) => (placed(S, 'vps-01', 'eth1', INNER['vps-01']) ? null : 'Smazal jsi i původní adresu 10.0.0.11. Vrať ji: `sudo ip addr add 10.0.0.11/24 dev eth1`.'),
+      advice: (S) => (placed(S, 'vps-01', 'eth1', INNER['vps-01']) ? (addrs(S, 'vps-01', 'eth1').length === 1 ? 'Smazaná je. Přesvědč se: `ip -br addr`.' : null) : 'Smazal jsi i původní adresu 10.0.0.11. Vrať ji: `sudo ip addr add 10.0.0.11/24 dev eth1`.'),
     },
     {
       id: 'sam', title: 'Teď sám: server v cizí síti',
@@ -340,8 +340,8 @@ const l3 = {
       why: 'Nemusíš tabulku luštit. Zeptej se přímo na jednu adresu, jednou na souseda a jednou na server.',
       command: `ip route get ${PRINTER}\nip route get ${IP['vps-01']}`, parts: [['get', 'kterou cestu bys použil?'], [PRINTER, 'tiskárna ve stejné síti'], [IP['vps-01'], 'server v internetu']],
       check: (S) => saw(S, `get:${PRINTER}:notebook`, 'dev eth0') && saw(S, `get:${IP['vps-01']}:notebook`, `via ${GATE.home}`), shows: [`${IP['vps-01']} via ${GATE.home}`], done: 'umíš zjistit cestu k jedné adrese',
-      result: 'K tiskárně jde paket rovnou, u serveru je `via`, tedy přes bránu. Když na adresu sedí řádků víc, vyhraje ten nejpřesnější, s nejdelším číslem za lomítkem. `default` je vlastně /0, takže přijde na řadu, až když nesedí nic jiného.',
-      link: ['ip-route(8)', ubuntu('ip-route', 8, 'examples')], advice: (S) => (S.facts[`get:${PRINTER}:notebook`] && !S.facts[`get:${IP['vps-01']}:notebook`] ? 'To byl soused. Teď se zeptej na server.' : null),
+      result: 'K tiskárně jde paket rovnou, u serveru je `via`, tedy přes bránu. Když na adresu sedí řádků víc, vyhraje ten nejpřesnější, s největším číslem za lomítkem. `default` je vlastně /0, takže přijde na řadu, až když nesedí nic jiného.',
+      link: ['ip-route(8): ip route get', ubuntu('ip-route', 8, 'ip~7')], advice: (S) => (S.facts[`get:${PRINTER}:notebook`] && !S.facts[`get:${IP['vps-01']}:notebook`] ? 'To byl soused. Teď se zeptej na server.' : null),
     },
     {
       id: 'skoky', title: 'Všechny směrovače po cestě', on: 'notebook',
@@ -349,7 +349,7 @@ const l3 = {
       command: `tracepath -n ${IP['vps-01']}`, parts: [['tracepath', 'vystopuj cestu'], ['-n', 'jen adresy, nehledej k nim jména'], [IP['vps-01'], 'cíl']],
       check: (S) => saw(S, `trace:${IP['vps-01']}:notebook`, 'reached'), shows: [GATE.home, 'reached', 'hops 4'], done: 'vidíš cestu až k serveru',
       result: `První je tvůj router, pak poskytovatel, vstup do serverovny a nakonec cíl, \`reached\`. Řádek s prvním směrovačem bývá ve výpisu dvakrát. Funguje to přes životnost paketu (TTL): každý směrovač ji sníží o jedničku, a komu dojde na nulu, ten to ohlásí zpátky. \`tracepath\` posílá pakety s životností 1, 2, 3 a tak najde všechny.`,
-      link: ['tracepath(8)', ubuntu('tracepath', 8, 'description')],
+      link: ['tracepath(8): jak číst výpis', ubuntu('tracepath', 8, 'output')],
     },
     {
       id: 'server', title: 'Jak to má server', on: null,
@@ -427,7 +427,7 @@ const l4 = {
       command: `curl http://${SHOP}`, parts: [['curl', 'opravdu si řekne o stránku']],
       check: (S) => got(S, 'notebook', SHOP) !== '', shows: ['Obchod má otevřeno'], done: 'web obchodu funguje',
       result: 'Obchod funguje. Jeho správce jen zakázal odpovídat na ping, a dělá to spousta firem. Když ping mlčí, nedokazuje to, že stroj nejede.',
-      link: ['RFC 1812: dotaz a odpověď pingu', rfc(1812, '4.3.3.6')],
+      link: ['icmp(7): vypnutá odpověď na ping', ubuntu('icmp', 7, 'icmp_echo_ignore_all')],
     },
     {
       id: 'odpovida-a-nejede', title: 'Odpovídá, a hra nejede', on: 'notebook',
@@ -450,7 +450,7 @@ const l4 = {
       why: 'Ještě jedna odpověď, kterou často uvidíš. Zeptej se doma na adresu, kterou nikdo nemá.',
       command: 'exit\nping -c 2 192.168.1.77', parts: [['192.168.1.77', 'adresa v domácí síti, nikomu nepatří']],
       check: (S) => saw(S, 'ping:192.168.1.77:notebook', 'From 192.168.1.20', 'Destination Host Unreachable'), shows: ['From 192.168.1.20', 'Destination Host Unreachable'], done: 'poznáš, že ve vlastní síti nikdo takový není',
-      result: 'Všimni si, kdo to hlásí: `From 192.168.1.20` jsi ty sám. Notebook se v síti zeptal, kdo adresu má, a nikdo se neozval. U adres mimo tvoji síť tohle hlásí některý směrovač po cestě, nebo častěji nikdo nic.',
+      result: 'Všimni si, kdo to hlásí: `From 192.168.1.20` jsi ty sám. Notebook se v síti zeptal, kdo adresu má, a nikdo se neozval. Stejně to vypadá, když neodpovídá tvoje výchozí brána. Když je chyba až dál po cestě, hlásí ji některý směrovač, nebo častěji nikdo nic.',
       link: ['ip-neighbour(8): soused, který se neozval', ubuntu('ip-neighbour', 8, 'failed')],
     },
     {
@@ -486,7 +486,7 @@ const l4 = {
       },
     },
   ],
-  summary: ['Ping, který projde, dokazuje, že stroj žije a cesta vede tam i zpátky. Že běží program, nedokazuje.', 'Ping, který neprojde, nedokazuje nic. Zkus to, co opravdu potřebuješ, třeba `curl`.', '`Destination Host Unreachable` od vlastní adresy znamená, že ve tvé síti takový stroj není.'],
+  summary: ['Ping, který projde, dokazuje, že stroj žije a cesta vede tam i zpátky. Že běží program, nedokazuje.', 'Ping, který neprojde, nedokazuje nic. Zkus to, co opravdu potřebuješ, třeba `curl`.', '`Destination Host Unreachable` od vlastní adresy znamená, že ve tvé síti takový stroj není, nebo neodpovídá tvoje brána.'],
 };
 
 // ---------------------------------------------------------------- téma

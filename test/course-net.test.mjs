@@ -88,12 +88,34 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y', 'exit'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
     ['odmitnuti-a-ticho', null, ['sudo ufw deny 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432'], /`deny 5432`.*platí první, které sedí/],
     ['stavy-spojeni', null, ['sudo ufw disable'], /Firewall na vps-01 je vypnutý/],
+    ['stavy-spojeni', 'restart', [restart('hra')], /Restart se povedl\. Teď se podívej/],
+    // Cíl mimo vlastní síť: mlčí brána, ne cíl. A `curl` chybou 7 hlásí odmítnutí i chybějící cestu.
+    ['cesta-ven', null, ['ssh vps-02', 'ping -c 1 10.0.50.10'], /Když je mimo ni, neodpovídá směrovač/],
+    ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.11/24 dev eth1', 'ssh vps-02', 'sudo ip route del default', 'curl http://10.0.50.10'], /nebo k němu nevede cesta.*`nc -zv`/],
   ];
   for (const [lesson, id, lines, advice] of cases) {
     const S = play(id ? await atStep(lesson, id) : (await atTask(lesson)).box.S, lines);
     assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}\n${termText(S).slice(-600)}`);
     assert.ok(!S.course.finished);
   }
+});
+
+test('krok s víc příkazy skončí až po posledním, aby výklad seděl na výpis, který má hráč před sebou', async () => {
+  const early = [];
+  for (const { id, steps } of LESSONS) {
+    for (const step of steps.filter(({ command, goals }) => !goals && command?.includes('\n'))) {
+      const S = await atStep(id, step.id);
+      const lines = step.command.split('\n');
+      for (const [at, line] of lines.entries()) {
+        type(S, line);
+        if (S.mode?.type === 'editor') type(S, [course.view(S).step.file.text]);
+        if (S.mode?.type === 'ask') type(S, 'y');
+        if (at < lines.length - 1 && course.view(S).step?.id !== step.id) early.push(`${id}.${step.id}: stačilo „${line}“`);
+      }
+      assert.notEqual(course.view(S).step?.id, step.id, `${id}.${step.id} po všech příkazech neskončil`);
+    }
+  }
+  assert.deepEqual(early, []);
 });
 
 test('server, na který už se nejde přihlásit, vrátí „Začít úkol znovu“ a úkol jde dokončit', async () => {
@@ -151,6 +173,14 @@ test('poškozená síť v uloženém kurzu hru neshodí a zachytávání přeži
     assert.match(termText(back), /Rozdělaná lekce nejde načíst/, String(hurt));
     assert.equal(course.view(back).lesson.id, 'podani-ruky');
   }
+});
+
+test('služba, která spadla při startu, je ve výpisu failed, a zastavená inactive', async () => {
+  const S = play((await atTask('port-a-program')).box.S, ['exit', 'ssh vps-02', sed('databaze', '0.0.0.0', '10.0.0.99'), restart('databaze')]);
+  assert.match(output(S, 'systemctl status databaze'), /^× databaze\.service[^]*Active: failed \(Result: exit-code\)/);
+  assert.equal(output(S, 'systemctl is-active databaze'), 'failed\n');
+  type(S, 'sudo systemctl stop hra');
+  assert.match(output(S, 'systemctl status hra'), /^○ hra\.service[^]*Active: inactive \(dead\)/);
 });
 
 test('co simulátor sítě neumí, to řekne a nic nezmění', () => {

@@ -66,8 +66,14 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
 test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async () => {
   // [lekce, krok nebo null pro úkol, příkazy, rada]
   const cases = [
-    ['adresa-a-sit', 'pridat', ['ip addr add 10.0.0.77/24 dev eth1'], /správce.*`sudo`/],
+    ['adresa-a-sit', 'pridat', ['ip addr add 10.0.0.77/24 dev eth1'], /Chybí `sudo`.*`sudo ip addr add 10/],
     ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/24 dev eth0'], /na `eth0`, patří na `eth1`/],
+    ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/24 dev eth0', 'ip -br addr', 'ip -br addr'], /na `eth0`, patří na `eth1`. Smaž ji, `sudo ip addr del 10\.0\.0\.77\/24 dev eth0`, a přidej znovu\.$/],
+    ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/16 dev eth1', 'sudo ip addr add 10.0.0.77/24 dev eth1', 'ip -br addr', 'sudo ip addr del 10.0.0.77/24 dev eth1', 'ip -br addr'], /navíc adresa 10\.0\.0\.77\/16/],
+    ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.7/24 dev eth1', 'sudo ip addr add 10.0.0.77/24 dev eth1', 'ip -br addr', 'sudo ip addr del 10.0.0.77/24 dev eth1', 'ip -br addr', 'ip -br addr'], /navíc adresa 10\.0\.0\.7\/24\. Smaž ji: `sudo ip addr del 10\.0\.0\.7\/24 dev eth1`\.$/],
+    // Adresa druhého serveru na tomhle: odpovídá si sám a ping vypadá v pořádku.
+    ['adresa-a-sit', null, ['sudo ip addr add 10.0.0.12/24 dev eth1', 'ping -c 1 10.0.0.12'], /patří vps-02, ale má ji i vps-01.*`sudo ip addr del 10\.0\.0\.12\/24 dev eth1`/],
+    ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.12/24 dev eth1', 'ssh vps-02'], /patří vps-02, ale má ji i vps-01/],
     ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77 dev eth1'], /přidej ji s `\/24`/],
     ['adresa-a-sit', 'pridat', ['sudo ip addr add 10.0.0.77/24'], /na kterou kartu/],
     ['adresa-a-sit', 'odebrat', ['sudo ip addr del 10.0.0.11/24 dev eth1'], /Vrať ji: `sudo ip addr add 10\.0\.0\.11\/24 dev eth1`/],
@@ -81,6 +87,13 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['cesta-ven', null, ['exit', 'sudo ip route del default', 'ssh vps-01'], /chybí i výchozí brána/],
     ['port-a-program', null, ['exit', 'ssh vps-02', sed('databaze', '0.0.0.0', '10.0.0.11'), restart('databaze')], /Takovou adresu tenhle stroj nemá/],
     ['port-a-program', null, ['exit', 'ssh vps-02', sed('databaze', '0.0.0.0', '127.0.0.1'), restart('databaze')], /nedosáhne ani vps-01/],
+    ['podani-ruky', 'odposlech', ['ssh vps-01', 'sudo tcpdump -n -i eth1 -c 3 tcp port 80'], /poslouchá na `eth1`.*s `-i eth0`/],
+    ['podani-ruky', 'odposlech', ['ssh vps-01', 'sudo tcpdump -n -i eth0 -c 3 tcp port 8080'], /na port 80 nechytí celé.*`tcp port 80`/],
+    ['podani-ruky', 'odposlech', ['ssh vps-01', 'sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /s `-c 3`/],
+    ['podani-ruky', 'odposlech', [okno(2), 'ssh vps-01', 'sudo tcpdump -n -i eth0 -c 3 tcp port 80'], /drží druhé okno/],
+    ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth1 -c 10 tcp port 80'], /poslouchá na `eth1`/],
+    ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /S `-c 1` skončí.*s `-c 10`/],
+    ['podani-ruky', 'zavreny-port', ['sudo tcpdump -n -i eth1 -c 2 tcp port 8099'], /poslouchá na `eth1`/],
     ['podani-ruky', 'tri-pakety', [okno(1), course.interrupt, okno(2), 'curl http://203.0.113.11'], /`tcpdump` neběží/],
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští k databázi každého/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw enable', '', 'sudo ufw enable', 'n'], /na otázku odpověz `y`\.$/],
@@ -88,8 +101,10 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y', 'exit'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
     ['odmitnuti-a-ticho', null, ['sudo ufw deny 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432'], /`deny 5432`.*platí první, které sedí/],
     ['stavy-spojeni', null, ['sudo ufw disable'], /Firewall na vps-01 je vypnutý/],
+    ['stavy-spojeni', null, ['exit', 'ssh vps-02', sed('hra', '127.0.0.1', '10.0.0.12'), restart('hra'), 'sudo ufw allow 8080/tcp'], /hra poslouchá jen na 10\.0\.0\.12:8080/],
     ['stavy-spojeni', 'restart', [restart('hra')], /Restart se povedl\. Teď se podívej/],
     // Cíl mimo vlastní síť: mlčí brána, ne cíl. A `curl` chybou 7 hlásí odmítnutí i chybějící cestu.
+    ['cesta-ven', null, ['ssh vps-02', 'sudo ip route replace default dev eth0'], /nemá bránu.*Chybí v ní `via 203\.0\.113\.1`/],
     ['cesta-ven', null, ['ssh vps-02', 'ping -c 1 10.0.50.10'], /Když je mimo ni, neodpovídá směrovač/],
     ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.11/24 dev eth1', 'ssh vps-02', 'sudo ip route del default', 'curl http://10.0.50.10'], /nebo k němu nevede cesta.*`nc -zv`/],
   ];
@@ -116,6 +131,44 @@ test('krok s víc příkazy skončí až po posledním, aby výklad seděl na v�
     }
   }
   assert.deepEqual(early, []);
+});
+
+test('vynechaný řádek kroku, zapomenuté sudo ani jiný stroj nepošle hráče na začátek lekce a rada řekne, co chybí', async () => {
+  const lost = [];
+  for (const { id, steps } of LESSONS) {
+    for (const step of steps.filter(({ command, goals }) => !goals && command?.includes('\n'))) {
+      const rows = step.command.split('\n');
+      const tries = [...rows.slice(0, -1).map((_, skip) => rows.filter((row, at) => at !== skip)), ...rows.filter((row) => /^sudo /.test(row)).map((plain) => rows.map((row) => (row === plain ? row.slice(5) : row))), ...['vps-01', 'vps-02'].map((name) => [`ssh ${name}`, ...rows])];
+      for (const lines of tries) {
+        const S = await atStep(id, step.id);
+        for (const line of [...lines, lines.at(-1), lines.at(-1)]) {
+          if (course.view(S).step?.id !== step.id) break;
+          type(S, line);
+          // Na stroji, kde soubor není, nejde ani uložit.
+          if (S.mode?.type === 'editor') { course.saveFile(S, course.view(S).step.file.text); course.closeEditor(S); }
+          if (S.mode?.type === 'ask') type(S, 'y');
+        }
+        const text = S.course.advice ?? '';
+        if (course.view(S).step?.id === step.id && (!text || /„Od začátku“|zkratky z ~/.test(text))) lost.push(`${id}.${step.id}: ${lines.join(' ; ')} → ${text}`);
+      }
+    }
+  }
+  assert.deepEqual(lost, []);
+});
+
+test('rada v posledním úkolu netvrdí o hře nic, co neplatí', async () => {
+  const S = play((await atTask('stavy-spojeni')).box.S, ['exit', 'ssh vps-02', 'sudo ufw allow 8080/tcp', sed('hra', '127.0.0.1', '203.0.113.12'), restart('hra')]);
+  assert.equal(met(S)[0], '+');
+  assert.doesNotMatch(S.course.advice ?? '', /hra/i);
+});
+
+test('curl na port, kde není web, skončí chybou jako doopravdy a hra nespadne', async () => {
+  assert.match(type(start('port-a-program').S, 'curl http://203.0.113.11:22').course.advice, /není web/);
+  const { S } = (await atTask('stavy-spojeni')).box;
+  assert.equal(output(S, 'curl -sS http://203.0.113.11:22'), 'curl: (1) Received HTTP/0.9 when not allowed\n');
+  assert.match(output(S, 'curl -sS http://127.0.0.1:53; curl -sS http://10.0.0.12:5432'), /^curl: \(\d+\)[^]*curl: \(52\) Empty reply from server\n$/);
+  play(S, ['exit', 'ssh -N -L 9000:127.0.0.1:8080 vps-01', okno(2)]);
+  assert.match(output(S, 'curl http://127.0.0.1:9000'), /Krypta Online/, 'tunel z kurzu SSH funguje i tady');
 });
 
 test('server, na který už se nejde přihlásit, vrátí „Začít úkol znovu“ a úkol jde dokončit', async () => {

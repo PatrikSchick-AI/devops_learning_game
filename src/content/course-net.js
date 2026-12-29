@@ -24,7 +24,7 @@ export const IP = { 'vps-01': '203.0.113.11', 'vps-02': '203.0.113.12' };
 export const INNER = { 'vps-01': '10.0.0.11', 'vps-02': '10.0.0.12' };
 const SHOP = '203.0.113.80';
 const PRINTER = '192.168.1.30';
-export const DB = { name: 'postgres', about: 'Databáze', body: 'databáze' };
+export const DB = { name: 'postgres', about: 'Databáze' };
 
 /** Notebook doma za routerem a dva servery se dvěma kartami. Klíč i zkratky pro ssh jsou hotové, ty jsou z kurzu SSH. `fill` doplní, co na serverech běží. */
 export function netWorld(seed, fill = () => {}) {
@@ -61,6 +61,12 @@ const inside = (S, from, ip) => { const path = trip(S, S.hosts[from], ip); retur
 const addrs = (S, host, name) => cardOf(S.hosts[host], name).addrs;
 /** Adresa v síti `net` tak, jak ji hráč na kartě má, a jestli k ní patří /24. */
 const placed = (S, host, name, ip) => addrs(S, host, name).some((one) => one.ip === ip && one.len === 24);
+/** Adresa, která na kartách serveru nemá co dělat: jiná než jeho dvě a než `fine` na vnitřní kartě. */
+function extra(S, host, fine = null) {
+  const own = { eth0: [IP[host]], eth1: [INNER[host], fine] };
+  return S.hosts[host].net.cards.flatMap(({ name, addrs: all }) => all.filter(({ ip, len }) => len !== 24 || !own[name].includes(ip)).map(({ ip, len }) => ({ name, ip: `${ip}/${len}` })))[0] ?? null;
+}
+const spare = (S, host, fine) => { const one = extra(S, host, fine); return one ? `Na \`${one.name}\` je navíc adresa ${one.ip}. Smaž ji: \`sudo ip addr del ${one.ip} dev ${one.name}\`.` : null; };
 /** Hodnota řádku `klíč = hodnota`, když je v souboru právě jednou. */
 export function setting(S, host, path, key) {
   const { fs } = S.hosts[host];
@@ -88,11 +94,60 @@ export function warning(S) {
   const name = shut(S);
   return name && !gone ? `Firewall na ${name} teď zahodí každé nové přihlášení přes SSH. Dokud jsi připojený, povol ho: \`sudo ufw allow 22/tcp\`.` : null;
 }
+/** Server, který si vzal adresu toho druhého. Odpovídá pak sám sobě a na druhý se nikdo nedostane. */
+function doubled(S) {
+  for (const [host, other] of [['vps-01', 'vps-02'], ['vps-02', 'vps-01']]) {
+    for (const { name, addrs: all } of S.hosts[host].net.cards) {
+      const one = all.find(({ ip }) => [IP[other], INNER[other]].includes(ip));
+      if (one) return `Adresa ${one.ip} patří ${other}, ale má ji i ${host}, takže tam odpovídá sám sobě. Smaž ji na ${host}: \`sudo ip addr del ${one.ip}/${one.len} dev ${name}\`.`;
+    }
+  }
+  return null;
+}
+/** Řádky kroku a stroj, na kterém má který běžet. Začíná se na `on` nebo `from`, mění ho `ssh` a `exit` mezi nimi. */
+function rowsOf({ command, on, from }) {
+  let at = on ?? from ?? null;
+  return (command ?? '').split('\n').map((row) => {
+    const to = /^ssh (vps-\d+)$/.exec(row)?.[1] ?? (row === 'exit' ? 'notebook' : null);
+    const one = { row, host: at, moves: Boolean(to) };
+    at = to ?? at;
+    return one;
+  });
+}
+/** Hráč napsal řádek kroku, ale na jiném stroji nebo bez `sudo`, vynechal některý před ním, nebo nezměnil soubor, který k němu patří. */
+function slip(S, step) {
+  const rows = rowsOf(step);
+  const typed = S.history.at(-1)?.trim();
+  const at = rows.findLastIndex(({ row }) => [typed, `sudo ${typed}`].includes(row));
+  if (at < 0 || rows[at].moves) return null;
+  const { host } = rows[at];
+  const here = S.shell.at(-1).host;
+  if (host && host !== here) {
+    if (here === 'notebook') return `Tohle proběhlo na notebooku, patří to na ${host}. Nejdřív se přihlas: \`ssh ${host}\`.`;
+    return `Tohle proběhlo na ${here}, patří to na ${host}. Příkazem \`exit\` se vrať na notebook${host === 'notebook' ? '' : ` a tam napiš \`ssh ${host}\``}.`;
+  }
+  if (rows[at].row !== typed) return `Chybí \`sudo\`. Bez něj příkaz nesmí nic měnit a nevidí cizí programy. Celý je \`${rows[at].row}\`.`;
+  const skipped = rows.slice(0, at).find(({ row, moves }) => !moves && !S.history.some((line) => line.trim() === row));
+  if (skipped) return `Krok má víc příkazů a tenhle jsi ještě nepustil: \`${skipped.row}\`.`;
+  const [path, text] = step.file ?? [];
+  const wrong = path && text.split('\n').find((row) => { const [, key, value] = /^(\w+) = (\S+)$/.exec(row) ?? []; return key && setting(S, host ?? here, path, key) !== value; });
+  return wrong ? `V souboru \`${path}\` ještě není řádek \`${wrong}\`. Otevři ho a uprav.` : null;
+}
+/** Po příkazu ještě před vyhodnocením kroku. Když kurz ví, co přesně chybí, nesmí po druhém pokusu tvrdit, že se rozbilo něco kolem. */
+export const after = (lessons) => (S, held) => {
+  LAN.after(S, held);
+  const step = lessons.find(({ id }) => id === S.course.lesson)?.steps[S.course.step];
+  if (step?.command && (doubled(S) ?? slip(S, step) ?? step.advice?.(S, ''))) S.course.missed ??= {};
+};
 export function advice(S, step, output) {
+  const here = S.shell.at(-1).host;
+  const name = /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
+  if (name && here !== 'notebook') return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. Příkazem \`exit\` se vrať na notebook a napiš to tam.`;
+  if (/password: $/.test(S.mode?.prompt ?? '')) return 'Server chce heslo, protože pro tohle přihlášení nemáš klíč, a heslo tu žádné není. Zruš to Ctrl+C a přihlas se z notebooku zkratkou, `ssh vps-01` nebo `ssh vps-02`.';
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
   if (away === IP['vps-02'] && lets(S, 'vps-02')) return opens(S, 'vps-01', INNER['vps-02'], 22) ? 'Zvenku se na vps-02 teď nedostaneš, vnitřní sítí ano. Přihlas se na vps-01 a tam napiš `ssh vps-02`.' : 'Na vps-02 teď nevede cesta zvenku ani z vps-01. Začni na vps-01 a podívej se, jakou má na `eth1` adresu.';
-  return warning(S);
+  return warning(S) ?? doubled(S) ?? step.advice?.(S, output) ?? slip(S, step);
 }
 /** Co znamenají hlášky síťových nástrojů. První shoda platí. */
 export const ERRORS = [
@@ -118,6 +173,7 @@ export const ERRORS = [
   [/ssh: connect to host \S+ port \d+: Connection timed out/, 'Nikdo neodpověděl. Buď je v adrese překlep, nebo na server vede jiná cesta, nebo spojení zahazuje firewall.'],
   [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
   [/curl: \(28\)/, 'Nikdo neodpověděl. Buď tam nevede cesta, nebo spojení cestou někdo zahazuje.'],
+  [/curl: \((?:1|52)\)/, 'Spojení se navázalo, ale na tomhle portu není web, takže si s ním `curl` nerozumí. Jestli je port otevřený, zjistíš přes `nc -zv`.'],
   [/curl: \(7\)/, 'Spojení se nenavázalo. Buď stroj port odmítl, protože na něm nikdo neposlouchá, nebo k němu nevede cesta. Přesný důvod řekne `nc -zv`, adresa a port za mezeru.'],
   [/(\S+): Name or service not known|Could not resolve host: (\S+)/, 'Tohle jméno tu nikdo nezná. Lekce o sítích používají adresy, zkratky z ~/.ssh/config zná jen SSH.'],
 ];
@@ -177,19 +233,19 @@ const l1 = {
       id: 'pridat', title: 'Přidej kartě adresu', on: 'vps-01',
       why: 'Karta může mít adres víc. Zkus jednu přidat, za chvíli ji zase smažeš.',
       command: 'sudo ip addr add 10.0.0.77/24 dev eth1\nip -br addr', parts: [['sudo', 'měnit síť smí jen správce'], ['add 10.0.0.77/24', 'nová adresa i s velikostí sítě'], ['dev eth1', 'na kterou kartu (device)']],
-      check: (S) => saw(S, 'addr:vps-01', '10.0.0.77/24'), shows: ['10.0.0.11/24 10.0.0.77/24'], done: 'karta má dvě adresy',
+      check: (S) => saw(S, 'addr:vps-01', '10.0.0.77/24') && placed(S, 'vps-01', 'eth1', '10.0.0.77') && !placed(S, 'vps-01', 'eth0', '10.0.0.77'), shows: ['10.0.0.11/24 10.0.0.77/24'], done: 'karta má dvě adresy',
       result: 'Změna platí hned, žádný restart. Bez `/24` by si karta myslela, že je v síti úplně sama. A pozor: co nastavíš přes `ip`, zmizí s restartem stroje. Natrvalo to na Ubuntu patří do souborů v `/etc/netplan`.',
       link: ['Ubuntu Server: dočasná adresa', `${NETWORKS}#temporary-ip-address-assignment`],
-      advice: (S) => (addrs(S, 'vps-01', 'eth1').some(({ ip, len }) => ip === '10.0.0.77' && len !== 24) ? 'Adresa má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.' : placed(S, 'vps-01', 'eth0', '10.0.0.77') ? 'Přidal jsi ji na `eth0`, patří na `eth1`. Smaž ji tam a přidej znovu.' : placed(S, 'vps-01', 'eth1', '10.0.0.77') ? 'Adresa je přidaná. Podívej se na ni: `ip -br addr`.' : null),
+      advice: (S) => (addrs(S, 'vps-01', 'eth1').some(({ ip, len }) => ip === '10.0.0.77' && len !== 24) ? 'Adresa má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.' : placed(S, 'vps-01', 'eth0', '10.0.0.77') ? 'Přidal jsi ji na `eth0`, patří na `eth1`. Smaž ji, `sudo ip addr del 10.0.0.77/24 dev eth0`, a přidej znovu.' : spare(S, 'vps-01', '10.0.0.77') ?? (placed(S, 'vps-01', 'eth1', '10.0.0.77') ? 'Adresa je přidaná. Podívej se na ni: `ip -br addr`.' : null)),
     },
     {
       id: 'odebrat', title: 'A zase ji smaž', on: 'vps-01',
       why: 'Adresu, kterou nikdo nepotřebuje, na kartě nenechávej. Dávej pozor, kterou mažeš: kdybys smazal tu, přes kterou jsi připojený, odřízneš se od serveru.',
       command: 'sudo ip addr del 10.0.0.77/24 dev eth1\nip -br addr', parts: [['del 10.0.0.77/24', 'smaž přesně tuhle adresu'], ['dev eth1', 'z téhle karty']],
-      check: (S) => saw(S, 'addr:vps-01', `${INNER['vps-01']}/24`) && addrs(S, 'vps-01', 'eth1').map(({ ip }) => ip).join() === INNER['vps-01'], shows: [(S, output) => !output.includes('10.0.0.77')], done: 'na kartě je zase jen původní adresa',
+      check: (S) => saw(S, 'addr:vps-01', `${INNER['vps-01']}/24`) && placed(S, 'vps-01', 'eth1', INNER['vps-01']) && !extra(S, 'vps-01'), shows: [(S, output) => !output.includes('10.0.0.77')], done: 'na kartě je zase jen původní adresa',
       result: 'Zůstala jen 10.0.0.11. Celé tři příkazy, vypsat, přidat a smazat, ti na adresy stačí.',
       link: ['ip-address(8): smazání adresy', ubuntu('ip-address', 8, 'ip_address_delete_-_delete_protocol_address')],
-      advice: (S) => (placed(S, 'vps-01', 'eth1', INNER['vps-01']) ? (addrs(S, 'vps-01', 'eth1').length === 1 ? 'Smazaná je. Přesvědč se: `ip -br addr`.' : null) : 'Smazal jsi i původní adresu 10.0.0.11. Vrať ji: `sudo ip addr add 10.0.0.11/24 dev eth1`.'),
+      advice: (S) => (placed(S, 'vps-01', 'eth1', INNER['vps-01']) ? spare(S, 'vps-01', '10.0.0.77') ?? (extra(S, 'vps-01') ? null : 'Smazaná je. Přesvědč se: `ip -br addr`.') : 'Smazal jsi i původní adresu 10.0.0.11. Vrať ji: `sudo ip addr add 10.0.0.11/24 dev eth1`.'),
     },
     {
       id: 'sam', title: 'Teď sám: server v cizí síti',
@@ -318,7 +374,7 @@ const gateOf = (S, name) => lookup(S.hosts[name], '198.51.100.7')?.via ?? null;
 function pathTrouble(S, name) {
   const { routes } = S.hosts[name].net;
   const backup = routes.find(({ to }) => to !== 'default' && inNet(BACKUP, to.split('/')[0], Number(to.split('/')[1])));
-  if (gateOf(S, name) !== GATE.pub) return !routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : gateOf(S, name) === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač. Ten do internetu nevede, brána ven je ${GATE.pub}.` : `Výchozí brána na ${name} je ${gateOf(S, name)}. Má být ${GATE.pub}.`;
+  if (gateOf(S, name) !== GATE.pub) return !routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : !gateOf(S, name) ? `Výchozí cesta na ${name} nemá bránu, takže stroj hledá celý internet rovnou na drátě. Chybí v ní \`via ${GATE.pub}\`.` : gateOf(S, name) === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač. Ten do internetu nevede, brána ven je ${GATE.pub}.` : `Výchozí brána na ${name} je ${gateOf(S, name)}. Má být ${GATE.pub}.`;
   if (backup && !viaInner(S, name)) return backup.to.endsWith('/32') ? `V tabulce cest na ${name} je řádek ${backup.to.replace('/32', '')} bez lomítka, to je jediný stroj, ne síť. Smaž ho a přidej ${BACKUPS}.` : `Cesta do ${BACKUPS} vede na ${name} přes ${backup.via ?? 'kartu přímo'}, ale k zálohám pouští jen vnitřní směrovač ${GATE.priv}. Přepíše ji \`ip route replace\`.`;
   return null;
 }
@@ -492,7 +548,7 @@ const l4 = {
 // ---------------------------------------------------------------- téma
 
 export const NET_COURSE = {
-  ...LAN, id: 'networking', name: 'Sítě', title: 'Sítě od adresy po bránu', skill: 'networking', advice, warning, errors: ERRORS,
+  ...LAN, after: after([l1, l2, l3, l4]), id: 'networking', name: 'Sítě', title: 'Sítě od adresy po bránu', skill: 'networking', advice, warning, errors: ERRORS,
   about: 'Jakou má stroj adresu, kudy se k němu jde a co dělat, když neodpovídá.',
   overview: 'Domácí síť, servery i směrovače jsou simulované. Hra se skutečné sítě tvého počítače nedotkne.', pretend: 'Servery i celá síť jsou jen jako, nastavení tvého počítače se nezmění.',
   lessons: [l1, l2, l3, l4],

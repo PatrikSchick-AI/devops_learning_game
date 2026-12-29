@@ -3,7 +3,7 @@
 import { windowsOf } from '../engine/openssh.js';
 import { PUBLIC_HOME, addDaemon, confText, dial, opens, startDaemon } from '../engine/lan.js';
 import { LAN, sockets } from '../engine/lan-cli.js';
-import { DB, ERRORS, FIREWALL, INNER, IP, advice, caller, got, netWorld, refusedConf, rfc, saw, setting, ubuntu, warning, webs } from './course-net.js';
+import { DB, ERRORS, FIREWALL, INNER, IP, advice, after, caller, got, netWorld, refusedConf, rfc, saw, setting, ubuntu, warning, webs } from './course-net.js';
 
 const SS_LINK = ['ss(8)', ubuntu('ss', 8, 'options')];
 const DUMP_LINK = ['tcpdump(8): jak číst výpis', ubuntu('tcpdump', 8, 'output-format')];
@@ -132,10 +132,21 @@ const l1 = {
 };
 
 const dumped = (S, ...pieces) => pieces.every((piece) => (S.facts['dump:vps-01'] ?? '').includes(piece));
-const listens = (S, port) => dumped(S, `.${port}`) || windowsOf(S).some(({ mode }) => mode?.capture && mode.host === 'vps-01' && mode.capture.filter.port.some(([, one]) => one === String(port)));
+const capture = (S) => { const mode = windowsOf(S).map((one) => one.mode).find((one) => one?.capture); return mode ? { ...mode.capture, host: mode.host, second: (S.course.window === 1 ? S : S.course.windows[1]).mode === mode } : null; };
+/** Proč puštěný `tcpdump` neuvidí celé spojení z notebooku na port, nebo null. */
+function deaf(S, port) {
+  const { dev, filter, host, second } = capture(S);
+  if (second) return '`tcpdump` drží druhé okno, a z toho budeš volat. Ukonči ho Ctrl+C a pusť ho v prvním.';
+  if (host !== 'vps-01') return `\`tcpdump\` běží na ${host === 'notebook' ? 'notebooku' : host}, patří na vps-01. Ukonči ho Ctrl+C${host === 'notebook' ? '' : ', příkazem \`exit\` se vrať na notebook'} a přihlas se tam přes \`ssh vps-01\`.`;
+  if (dev !== 'eth0') return `\`tcpdump\` poslouchá na \`${dev}\`, jenže z internetu se na server chodí přes \`eth0\`. Ukonči ho Ctrl+C a pusť znovu s \`-i eth0\`.`;
+  return filter.proto === 'icmp' || filter.port.some(([side, one]) => side !== 'any' || one !== String(port)) ? `Filtr za \`tcpdump\` spojení na port ${port} nechytí celé. Ukonči ho Ctrl+C a pusť znovu s \`tcp port ${port}\`.` : null;
+}
+/** Totéž pro krok, který chce chytit aspoň `count` paketů. */
+const aim = (port, count) => (S) => { const one = capture(S); return !one ? null : deaf(S, port) ?? (one.count !== null && one.count < count ? `S \`-c ${one.count}\` skončí \`tcpdump\` moc brzo. Ukonči ho Ctrl+C a pusť znovu s \`-c ${count}\`.` : null); };
+const listens = (S, port, count) => (capture(S) ? !aim(port, count)(S) : dumped(S, `${IP['vps-01']}.${port}`) && S.facts['dump:vps-01'].split('Flags').length > count);
 const LISTENING = (S, output) => output.includes('listening on eth0');
 /** Kolik paketů kroku ještě chybí a proč. */
-const quiet = (port) => (S) => (windowsOf(S).some(({ mode }) => mode?.capture) ? null : `V prvním okně už \`tcpdump\` neběží a tohle spojení nezachytil. Přepni se tam a pusť ho znovu, s portem ${port}.`);
+const quiet = (count, port) => (S) => (capture(S) ? deaf(S, port) : `V prvním okně už \`tcpdump\` neběží a tohle spojení nezachytil. Přepni se tam a pusť ho znovu: \`${DUMP(count, port)}\`.`);
 const DUMP = (n, port) => `sudo tcpdump -n -i eth0 -c ${n} tcp port ${port}`;
 const l2 = {
   id: 'podani-ruky', title: 'Podání ruky', about: 'Co se pošle, než se spojení naváže. SYN, SYN-ACK a ACK ve výpisu tcpdump.',
@@ -146,7 +157,7 @@ const l2 = {
       id: 'odposlech', title: 'Poslouchej na serveru', on: null, window: 1,
       why: '`tcpdump` ukazuje pakety, které projdou kartou. Bez filtru by jich byly tisíce, hlavně tvoje vlastní SSH, takže si řekneš jen o port 80 a jen o první tři.',
       command: `ssh vps-01\n${DUMP(3, 80)}`, parts: [['sudo', 'odposlouchávat kartu smí jen správce'], ['-n', 'čísla místo jmen'], ['-i eth0', 'na téhle kartě (interface)'], ['-c 3', 'po třech paketech skonči'], ['tcp port 80', 'filtr: jen TCP a jen port 80']],
-      check: (S) => listens(S, 80), shows: [LISTENING], done: 'tcpdump čeká na pakety',
+      check: (S) => listens(S, 80, 3), advice: aim(80, 3), shows: [LISTENING], done: 'tcpdump čeká na pakety',
       result: 'Okno teď drží `tcpdump` a čeká. Další příkaz proto patří do druhého okna, přepneš se nad terminálem.',
       link: ['pcap-filter(7): co chytat', ubuntu('pcap-filter', 7, 'port')],
     },
@@ -156,13 +167,13 @@ const l2 = {
       command: `curl http://${IP['vps-01']}`, parts: [['curl', 'naváže spojení na port 80 a řekne si o stránku']],
       check: (S) => dumped(S, 'Flags [S],', 'Flags [S.],', 'Flags [.],'), shows: [(S) => dumped(S, `${HOME_IP}.`, `> ${IP['vps-01']}.80: Flags [S],`)], done: 'zachytil jsi podání ruky',
       result: `V prvním okně jsou tři řádky, čti je takhle: kdo > komu a za \`Flags\` proč. \`[S]\` je SYN: „chci se spojit“. \`[S.]\` je SYN-ACK, tečka je ACK: „slyším tě a chci taky“. \`[.]\` je ACK: „platí“. Teprve teď je spojení navázané. U volajícího je za adresou náhodné vysoké číslo, jeho vlastní port, podle kterého se odpověď vrátí správnému programu. Zbytek řádku teď řešit nemusíš.`,
-      link: HANDSHAKE, advice: quiet(80),
+      link: HANDSHAKE, advice: quiet(3, 80),
     },
     {
       id: 'cely-hovor', title: 'Celý rozhovor', on: 'vps-01', window: 1,
       why: 'Tři pakety byl jen začátek. Pusť `tcpdump` znovu a nech ho chytit všech deset.',
       command: DUMP(10, 80), parts: [['-c 10', 'tolik paketů má jedna malá stránka i se začátkem a koncem']],
-      check: (S) => windowsOf(S).some(({ mode }) => mode?.capture && mode.host === 'vps-01' && !(mode.capture.count < 10)) || dumped(S, 'HTTP/1.1 200 OK', 'Flags [F.]'), shows: [LISTENING], done: 'tcpdump zase čeká',
+      check: (S) => listens(S, 80, 10), advice: aim(80, 10), shows: [LISTENING], done: 'tcpdump zase čeká',
       result: 'A zase do druhého okna.',
       link: ['tcpdump(8): volby', ubuntu('tcpdump', 8, 'options')],
     },
@@ -172,13 +183,13 @@ const l2 = {
       command: `curl http://${IP['vps-01']}`, parts: [['curl', 'stejná stránka jako před chvílí']],
       check: (S) => dumped(S, 'HTTP: GET / HTTP/1.1', 'HTTP/1.1 200 OK', 'Flags [F.]'), shows: [(S) => dumped(S, 'Flags [P.]')], done: 'viděl jsi spojení od začátku do konce',
       result: 'Po podání ruky jdou data, `[P.]`: tvoje otázka `GET /` a odpověď `200 OK`. Číslo za `length` je počet bajtů. Každá strana potvrzuje, co dostala, a co se ztratí, to se pošle znovu. Nakonec obě strany pošlou `[F.]`, FIN: „už nic nepošlu“.',
-      link: ['RFC 9293: konec spojení', rfc(9293, '3.6')], advice: quiet(80),
+      link: ['RFC 9293: konec spojení', rfc(9293, '3.6')], advice: quiet(10, 80),
     },
     {
       id: 'zavreny-port', title: 'Co když tam nikdo není', on: 'vps-01', window: 1,
       why: 'Na portu 8099 nikdo neposlouchá. Podívej se, co server udělá, když na něj někdo zavolá.',
       command: DUMP(2, 8099), parts: [['port 8099', 'port, který nikdo nedrží']],
-      check: (S) => listens(S, 8099), shows: [LISTENING], done: 'tcpdump čeká na portu 8099',
+      check: (S) => listens(S, 8099, 2), advice: aim(8099, 2), shows: [LISTENING], done: 'tcpdump čeká na portu 8099',
       result: '`tcpdump` poslouchá na kartě, ne na portu, takže mu nevadí, že tam žádný program není.',
       link: ['pcap-filter(7): co chytat', ubuntu('pcap-filter', 7, 'port')],
     },
@@ -188,7 +199,7 @@ const l2 = {
       command: `curl http://${IP['vps-01']}:8099`, parts: [[':8099', 'port bez programu']],
       check: (S) => dumped(S, '.8099', 'Flags [S],', 'Flags [R.],'), shows: ["Couldn't connect to server"], done: 'víš, jak vypadá odmítnuté spojení',
       result: 'V prvním okně jsou jen dva řádky: `[S]` a hned `[R.]`, RST: „tady nikdo není, konec“. Odpověděl sám systém, protože žádný program na portu 8099 nečeká. `curl` proto skončil hned.',
-      link: ['RFC 9293: odmítnuté spojení', rfc(9293, '3.5.2')], advice: quiet(8099),
+      link: ['RFC 9293: odmítnuté spojení', rfc(9293, '3.5.2')], advice: quiet(2, 8099),
     },
     {
       id: 'sam', title: 'Teď sám: kdo to klepe',
@@ -208,7 +219,7 @@ const l2 = {
       ],
       result: '`tcpdump` ti řekl, co přes síť opravdu jde, ať si v nastavení píše kdo chce co chce. Až budou dva lidi tvrdit opak, pusť ho.',
       link: DUMP_LINK,
-      advice: (S) => service(S, 'vps-02', 'hlidac') ?? (caller(S, 'vps-02', 'hlidac')?.state === 'timeout' ? `Hlídači teď neodpovídá vůbec nikdo. Volá na \`${setting(S, 'vps-02', file('hlidac'), 'cil')}\`, stav je na ${INNER['vps-01']}.` : service(S, 'vps-01', 'stav')),
+      advice: (S) => service(S, 'vps-02', 'hlidac') ?? (caller(S, 'vps-02', 'hlidac')?.state === 'timeout' ? `Hlídači teď neodpovídá vůbec nikdo. Volá na ${Object.values(S.hosts['vps-02'].daemons.hlidac.target).join(':')}, stav je na ${INNER['vps-01']}.` : service(S, 'vps-01', 'stav')),
     },
   ],
   summary: ['Spojení začíná třemi pakety: SYN `[S]`, SYN-ACK `[S.]` a ACK `[.]`.', 'Na zavřený port odpoví systém `[R.]`, tedy odmítnutím.', '`sudo tcpdump -n -i eth0 port 80` ukáže, co přes kartu opravdu jde. Bez filtru uvidíš hlavně vlastní SSH.'],
@@ -258,12 +269,12 @@ const l3 = {
       link: ['ufw(8): výchozí chování', ubuntu('ufw', 8, 'notes')], advice: (S) => (saw(S, 'ufw:vps-02', 'Status: active') && !saw(S, 'ufw:vps-02', 'deny (incoming)') ? 'Pravidla vidíš. Co se stane s ostatním, ukáže až `verbose`.' : null),
     },
     {
-      id: 'povolit', title: 'Pusť hráče dovnitř', on: null,
+      id: 'povolit', title: 'Pusť hráče dovnitř', on: null, from: 'vps-02',
       why: 'Hra má být pro všechny, takže povol její port odkudkoli.',
       command: `sudo ufw allow 8080/tcp\nexit\ncurl http://${IP['vps-02']}:8080`, parts: [['allow', 'povol'], ['8080/tcp', 'port a protokol']],
       check: (S) => allows(S, 'vps-02', 8080) && got(S, 'notebook', IP['vps-02']).includes('Krypta'), shows: ['Krypta Online'], done: 'hra je zvenku dostupná',
       result: 'Pravidlo platí hned a přežije i restart serveru. Povoluj jen porty, které zvenku opravdu mají být vidět.',
-      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (opens(S, 'notebook', IP['vps-02'], 8080) ? 'Povolené to je. Teď to zkus z notebooku.' : null),
+      link: ['Ubuntu Server: otevření portu', `${FIREWALL}#open-or-close-a-port`], advice: (S) => (opens(S, 'notebook', IP['vps-02'], 8080) ? 'Povolené to je. Teď to zkus z notebooku.' : S.shell.at(-1).host === 'notebook' ? 'Na vps-02 port 8080 ještě povolený není. Přihlas se tam, `ssh vps-02`, a pusť `sudo ufw allow 8080/tcp`.' : null),
     },
     {
       id: 'jen-sousedi', title: 'Povol jen někoho', on: null,
@@ -409,8 +420,10 @@ const l4 = {
         const wrong = blocked(S, 'vps-01', 22, 80, 8080, ...(caller(S, 'vps-02', 'hlidac')?.state === 'open' ? [] : [9100])) ?? blocked(S, 'vps-02', 22, 8080, ...(opens(S, 'vps-01', INNER['vps-02'], 5432) ? [] : [5432]));
         if (wrong) return wrong;
         const game = S.hosts['vps-02'].daemons.hra;
-        if (game.bind === '0.0.0.0' && !opens(S, 'notebook', IP['vps-02'], 8080)) return 'Hra na vps-02 už poslouchá na všech adresách, ale zvenku pořád nic. Co ještě stojí v cestě?';
-        if (game.bind !== '0.0.0.0' && allows(S, 'vps-02', 8080)) return 'Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na 127.0.0.1.';
+        const seen = opens(S, 'notebook', IP['vps-02'], 8080);
+        const wide = ['0.0.0.0', IP['vps-02']].includes(game.bind);
+        if (!seen && wide && game.port === 8080) return 'Hra na vps-02 už poslouchá i zvenku, ale nikdo se k ní nedostane. Co ještě stojí v cestě?';
+        if (!seen && allows(S, 'vps-02', 8080)) return `Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na ${game.bind}:${game.port}.`;
         const db = S.hosts['vps-02'].fire.rules.some(({ v6, from, port }) => !v6 && from && port === 5432);
         if (db && opens(S, 'notebook', IP['vps-02'], 5432)) return 'Pravidlo pro vnitřní síť máš, ale to původní pro všechny platí pořád taky. Smaž ho tak, jak ho vypisuje `sudo ufw status`.';
         if (opens(S, 'notebook', IP['vps-01'], 9100)) return 'Stav na vps-01 je teď vidět z internetu. Povol ho jen pro vnitřní síť.';
@@ -425,7 +438,7 @@ const l4 = {
 // ---------------------------------------------------------------- téma
 
 export const TCP_COURSE = {
-  ...LAN, id: 'tcp-ip', name: 'TCP/IP', title: 'TCP/IP od portu po firewall', skill: 'tcp-ip', advice, warning, errors: ERRORS,
+  ...LAN, after: after([l1, l2, l3, l4]), id: 'tcp-ip', name: 'TCP/IP', title: 'TCP/IP od portu po firewall', skill: 'tcp-ip', advice, warning, errors: ERRORS,
   about: 'Kdo na portu poslouchá, jak se spojení naváže a podle které chyby poznáš, kde skončilo.',
   overview: 'Servery, pakety i firewall jsou simulované. Hra neposílá nic do sítě a firewall tvého počítače nechá být.', pretend: 'Servery i pakety jsou jen jako, do skutečné sítě se nic neposílá.',
   lessons: [l1, l2, l3, l4],

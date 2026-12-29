@@ -2,7 +2,7 @@
 // Výpisy odpovídají Ubuntu 24.04 (iproute2 6.1, iputils 20240117, curl 8.5, tcpdump 4.99.4, ufw 0.36.2), porovnává je test/lan.test.mjs.
 import * as net from './net.js';
 import { clockText, noteSeen, stamp } from './world.js';
-import { windowsOf } from './openssh.js';
+import { tunnels, windowsOf } from './openssh.js';
 import { GATE, addressIn, callers, cardOf, dial, hangUp, inNet, isIp, listeners, lookup, networkOf, nextPort, parseNet, routesOf, sessions, sourceOf, startDaemon, stopDaemon, trip, whole as wholeLan } from './lan.js';
 import { fits, nullable } from './course-save.js';
 
@@ -324,8 +324,13 @@ const curl = (ctx, args) => net.curl(ctx, args, (name, port, limit, whole) => {
   const ip = addressIn(ctx.H, name);
   if (!ip) return { error: [6, `Could not resolve host: ${name}`] };
   const wait = Number(limit) > 0 && Number(limit) < 130 ? Number(limit) : null;
-  const { state, body, hops } = call(ctx, ip, port, { count: wait ? Math.max(1, Math.floor(wait)) : 9, talk: 'http' });
-  if (state === 'open') return { body };
+  const { state, body, hops, socket } = call(ctx, ip, port, { count: wait ? Math.max(1, Math.floor(wait)) : 9, talk: 'http' });
+  if (state === 'open') {
+    // Tunel z kurzu SSH: na portu poslouchá ssh a odpovídá druhý konec.
+    const one = socket?.name === 'ssh' && tunnels(ctx.S).find((row) => row.client === ctx.host && row.port === port);
+    const page = body || (one ? dial(ctx.S, ctx.S.hosts[one.host], '127.0.0.1', one.toPort).body : null);
+    return page ? { body: page } : { error: socket?.name === 'sshd' ? [1, 'Received HTTP/0.9 when not allowed'] : [52, 'Empty reply from server'] };
+  }
   const after = `Failed to connect to ${name} port ${port} after`;
   const error = state === 'timeout' ? [28, !wait ? `${after} 132705 ms: Couldn't connect to server` : whole ? `Connection timed out after ${wait * 1000 + 2} milliseconds` : `${after} ${wait * 1000 + 2} ms: Timeout was reached`]
     : [7, `${after} ${state === 'noroute' ? 3087 : state === 'unreachable' || hops.length < 3 ? 0 : 12} ms: Couldn't connect to server`];

@@ -277,6 +277,15 @@ test('rada, která jmenuje příkaz, doslova funguje', async () => {
   assert.equal(output(spaced, 'cat "README.md prisery.txt"'), 'A\n');
   assert.match(output(spaced, 'cat README.md'), /MOJE/);
   assert.doesNotMatch(course.view(await clash('*.md')).advice, /`git restore [^`]+`/);
+  // Chyba, rada a příkazy kroku znovu: lekce se pak dojde až k úkolu a tlačítko „Od začátku“ není potřeba.
+  for (const [lesson, id, ...wrong] of [['co-se-zmenilo', 'pripravene', 'git add .'], ['vraceni', 'zahozeni', 'git add mapa.txt'], ['vraceni', 'tvrde', 'git reset --hard HEAD~2', 'cat mapa.txt'], ['vraceni', 'denik', 'git switch main'], ['vetve', 'rozchod', 'git switch main', 'echo Duch >> prisery.txt', 'git commit -am "Moje zpráva"'], ['konflikt', 'co-ceka', 'git merge --abort'], ['vzdaleny-repozitar', 'odmitnuti', 'echo "6. Věž" >> mapa.txt', 'git push']]) {
+    const box = { S: type(await atStep(lesson, id), ...wrong) };
+    for (let turn = 0; turn < 4 && !course.isTask(box.S); turn += 1) {
+      for (const [, line] of (course.view(box.S).advice ?? '').matchAll(/`((?:git|echo) [^`]+)`/g)) type(box.S, line);
+      await createPlayer(screenOf(box)).lesson(() => { throw new Error('dost'); }).catch(() => {});
+    }
+    assert.ok(course.isTask(box.S), `${lesson}/${id}: ${course.view(box.S).step.id}, ${course.view(box.S).advice}`);
+  }
   const S = await atStep('konflikt', 'reseni');
   type(S, 'nano mapa.txt', ['x\n']);
   for (const [, line] of course.view(S).advice.matchAll(/`(git [^`]+)`/g)) type(S, line);

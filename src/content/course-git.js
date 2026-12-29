@@ -12,7 +12,6 @@ import { adopt, gh } from '../engine/vcs-remote.js';
 import { explain } from './course-errors.js';
 
 // ---------------------------------------------------------------- odkazy
-
 /** Stránka dokumentace ve verzi 2.43. Některé se v ní neměnily, ty web vede pod starším číslem. */
 const SINCE = { 'git-add': '2.40.0', 'git-reset': '2.39.3', 'git-reflog': '2.39.0', 'git-remote': '2.37.0', gitignore: '2.42.0', gitrevisions: '2.42.0' };
 const doc = (page, anchor = '_description') => `https://git-scm.com/docs/${page}/${SINCE[page] ?? '2.43.0'}#${anchor}`;
@@ -24,7 +23,6 @@ const PULLS = 'GitHub-Přispívání-do-projektu';
 const ghDoc = (page) => `https://manpages.ubuntu.com/manpages/noble/man1/${page}.1.html`;
 
 // ---------------------------------------------------------------- svět
-
 const HRA = `${HOME}/hra`;
 const ME = 'Alex Novák <alex@krypta.example>';
 const KUBA = 'Kuba Dvořák <kuba@krypta.example>';
@@ -108,7 +106,6 @@ function kubaAdds(S, name, file, line, msg) {
 }
 
 // ---------------------------------------------------------------- čtení světa
-
 /** Repozitář na notebooku, nebo null, když na té cestě žádný není. */
 const at = (S, path = HRA) => (S.hosts.notebook.fs[`${path}/.git`]?.t === 'd' ? S.hosts.notebook.git[path] ?? null : null);
 const disk = (S, path) => vfs.textAt(S.hosts.notebook.fs, path) ?? '';
@@ -144,7 +141,6 @@ const MARKS = /^(<{7}|={7}|>{7})/m;
 const EDITED = /\b(nano|sed|git add|git commit)\b/; // po čem má smysl mluvit o značkách, které v souboru zbyly
 
 // ---------------------------------------------------------------- rady
-
 const AGAIN = 'tlačítko „Začít úkol znovu“';
 const NEW = 'Nová větev se zakládá přes `git switch -c`.';
 /** Příkaz do rady i se jménem, které přišlo z výpisu. Mezeru hlídají uvozovky. Se zástupným znakem by příkaz sáhl i na jiné soubory, takže se tam napíše jen `other`. */
@@ -215,15 +211,15 @@ function astray(S, { repo, branch, busy }) {
   const now = repo && at(S, repo);
   if (!now) return null;
   if (now.doing && !busy) return 'V repozitáři je něco rozdělané, sloučení nebo revert. Jak to dokončit nebo zrušit, řekne `git status`.';
-  return branch && now.head !== branch ? `Stojíš na větvi \`${now.head}\`, tenhle krok patří na \`${branch}\`: \`git switch ${branch}\`.` : null;
+  if (branch && now.head !== branch) return `Stojíš na větvi \`${now.head}\`, tenhle krok patří na \`${branch}\`: \`git switch ${branch}\`.`;
+  return busy && !now.doing && !together(now, 'mlha') ? 'Sloučení teď neběží a tenhle krok s ním počítá. Pusť ho znovu: `git merge --no-edit mlha`.' : null;
 }
 /** Rada po příkazu, který krok nesplnil. V editoru a uprostřed otázky mlčí. Napřed jde `dead`, tedy stav, ze kterého vede jen tlačítko, potom chyba, kterou Git vypsal, `tip` kroku a nakonec obecné věty, které o kroku nic nevědí. */
-const advice = (S, step, output) => (S.mode ? null : lost(S, step) ?? step.dead?.(S) ?? misplaced(S, step) ?? locked(S, step, output) ?? doubled(S, output) ?? explain(output, ERRORS) ?? step.tip?.(S) ?? idle(S, output) ?? astray(S, step));
+const advice = (S, step, output) => (S.mode ? null : lost(S, step) ?? step.dead?.(S) ?? misplaced(S, step) ?? locked(S, step, output) ?? doubled(S, output) ?? explain(output, ERRORS) ?? step.tip?.(S) ?? astray(S, step) ?? idle(S, output));
 /** Kroky, které počítají s repozitářem hry a s danou větví. */
 const inGame = (branch, ...steps) => steps.map((step) => ({ repo: HRA, branch, ...step }));
 
 // ---------------------------------------------------------------- lekce 1
-
 const README = '# Krypta\n\nTextová hra o hledání pokladu.\n';
 const MAP = rows('1. Brána', '2. Chodba', '3. Knihovna');
 const WIKI = `${HOME}/wiki`;
@@ -330,7 +326,6 @@ const l1 = {
 };
 
 // ---------------------------------------------------------------- lekce 2
-
 const MAP_2 = rows('1. Brána', '2. Dlouhá chodba', '3. Knihovna', '4. Sklep');
 const BEASTS = rows('Krysa', 'Kostlivec');
 /** Změnila se mapa tak, že z ní nic nezmizelo? Jak se bude chodba a sklep jmenovat, je na hráči. */
@@ -417,6 +412,7 @@ const l2 = {
       why: '`.gitignore` patří do historie jako každý jiný soubor, ať platí i pro kolegy. Tečka za `git add` znamená všechno v téhle složce. Dřív by přidala i log, teď ho Git přeskočí.',
       command: 'git add .\ngit commit -m "Neukládej logy"', parts: [['git add .', 'připrav všechno nové a změněné v téhle složce']],
       check: (S) => Boolean(at(S)) && saved(at(S), '.gitignore') !== '' && !get(filesAt(at(S), tip(at(S))), 'ladeni.log'), shows: ['create mode 100644 .gitignore'], done: '.gitignore je v historii a log ne',
+      tip: (S) => (get(at(S)?.index ?? {}, 'ladeni.log') ? '`ladeni.log` jsi předtím přidal i s ostatními. Git ho teď sleduje a na takový soubor pravidlo neplatí. Vyndej ho, ve složce zůstane: `git rm --cached ladeni.log`. Potom ulož `git commit -m "Přestaň sledovat log"`.' : null),
       result: 'Commit změnil jen `.gitignore`, log v něm není. `git add .` je pohodlné, ale vždycky po něm zkontroluj `git status`.',
       link: ['git add: co všechno přidá', doc('git-add')],
     }),
@@ -461,7 +457,6 @@ const l2 = {
 };
 
 // ---------------------------------------------------------------- lekce 3
-
 const GAME_3 = [['Založ mapu hry', { 'mapa.txt': MAP, 'README.md': README }], ['Přidej příšery', { 'prisery.txt': BEASTS }], ['Přidej sklep a prodluž chodbu', { 'mapa.txt': MAP_2 }]];
 const TOWER = '5. Věž';
 /** Rada, když v souboru chybí, co v něm předtím bylo. Skoro vždycky za to může `>` místo `>>`. */
@@ -483,6 +478,8 @@ const BOT_HISTORY = [
 /** Obsah souboru o jeden commit zpátky. */
 const before = (repo, name) => textOf(repo, get(filesAt(repo, commitAt(repo, tip(repo))?.parents[0]), name)) ?? '';
 /** Je věž někde v historii větve, i když v posledním commitu být nemusí? */
+/** Číslo revertu z deníku. Najde ho i potom, co ho hráč z větve vyhodil. */
+const undone = (S, size = 7) => at(S)?.log.find(({ id }) => commitAt(at(S), id)?.msg.startsWith('Revert'))?.id.slice(0, size);
 const towerIn = (repo) => line(repo).some(({ files }) => has(textOf(repo, get(files, 'mapa.txt')) ?? '', TOWER));
 const l3 = {
   id: 'vraceni', title: 'Vracení změn', about: 'Zahozená úprava, vyndání z připravených, revert, nebezpečný reset --hard a záchrana přes reflog.',
@@ -501,6 +498,7 @@ const l3 = {
       why: '`git restore` přepíše soubor ve složce podobou, kterou má Git připravenou. Nic připraveného teď nemáš, takže to je ta z posledního commitu.',
       command: 'git restore mapa.txt\ncat mapa.txt', parts: [['restore', 'zahoď nepřipravené změny v souboru']],
       check: (S) => Boolean(at(S)) && disk(S, `${HRA}/mapa.txt`) === MAP_2 && read(S, `${HRA}/mapa.txt`, '1. Brána', '4. Sklep'), shows: ['1. Brána', '4. Sklep'], done: 'mapa je zase celá',
+      tip: (S) => (at(S) && readied(at(S), 'mapa.txt') !== saved(at(S), 'mapa.txt') ? 'Úprava je připravená a `git restore` bere soubor právě odtamtud. Nejdřív ji vyndej: `git restore --staged mapa.txt`. Potom pusť příkazy kroku znovu.' : null),
       result: 'Mapa je zpátky. Tvoje úprava naopak zmizela a nevrátí ji nic, protože v Gitu nikdy nebyla. Než pustíš `git restore`, podívej se přes `git diff`, co zahazuješ.',
       link: ['git restore', doc('git-restore')],
     }, {
@@ -546,7 +544,7 @@ const l3 = {
       check: (S) => { const repo = at(S); return Boolean(repo) && has(saved(repo, 'mapa.txt'), TOWER) && repo.log.some(({ id }) => !contains(repo, tip(repo), id) && commitAt(repo, id).msg.startsWith('Revert')) && disk(S, `${HRA}/mapa.txt`) === saved(repo, 'mapa.txt') && read(S, `${HRA}/mapa.txt`, TOWER); }, shows: [TOWER, (S, output) => !output.includes('6. Půda')], done: 'větev stojí zase na věži a revert v ní není',
       result: 'Věž je zpátky a revert z větve zmizel. S ním ale zmizela i rozepsaná půda. To je na `reset --hard` to nebezpečné: neuložené změny ve sledovaných souborech zahodí a na nic se neptá.',
       link: ['git reset: --hard', option('git-reset', '--hard')],
-      tip: (S) => (Boolean(at(S)) && !towerIn(at(S)) ? 'Vrátil ses moc daleko, commit s věží ve větvi není. Najdeš ho v `git reflog`, vrátí tě k němu `git reset --hard` a jeho číslo.' : null),
+      tip: (S) => (Boolean(at(S)) && !towerIn(at(S)) && undone(S) ? `Vrátil ses moc daleko, commit s věží ve větvi není. Postav se zpátky na revert, jeho číslo je v \`git reflog\`: \`git reset --hard ${undone(S)}\`. Potom pusť příkazy kroku znovu.` : null),
     }, {
       id: 'denik', title: 'Najdi vyhozený commit', on: 'notebook',
       why: 'Commit vyhozený z větve hned nezmizí. Git si na tvém počítači píše deník, kde všude jsi stál, a říká mu reflog.',
@@ -559,6 +557,7 @@ const l3 = {
       why: 'Revert byl nakonec lepší nápad. Stejným příkazem se k němu vrátíš, jen místo `HEAD~1` napíšeš místo z deníku.',
       command: 'git reset --hard HEAD@{1}\ngit log --oneline', parts: [['HEAD@{1}', 'kde jsi stál před posledním krokem; jde napsat i číslo z reflogu']],
       check: (S) => Boolean(at(S)) && commitAt(at(S), tip(at(S)))?.msg.startsWith('Revert') === true && saved(at(S), 'mapa.txt') === MAP_2 && saw(S, 'log', 'Revert'), shows: ['Revert "Přidej věž"'], done: 'revert je zpátky ve větvi',
+      tip: (S) => (undone(S) && /\breset\b/.test(S.history.slice(-2).join('\n')) && at(S).log[0].id !== undone(S, 40) ? `Revert je v deníku jinde, od vyhození ses už pohnul. Vrať se k němu přes jeho číslo: \`git reset --hard ${undone(S)}\`. Potom pusť \`git log --oneline\`.` : null),
       result: 'Vyhozený commit je zachráněný. Půdu ti ale nevrátí ani reflog, protože v žádném commitu nebyla. Co jednou uložíš, o to přijdeš těžko. Co neuložíš, to nezachrání nikdo.',
       link: ['gitrevisions: zápis HEAD@{1}', doc('gitrevisions', 'Documentation/gitrevisions.txt-emltrefnamegtltngtemegemmaster1em')],
     }),
@@ -597,7 +596,6 @@ const l3 = {
 };
 
 // ---------------------------------------------------------------- lekce 4
-
 /** Je v commitu `other` všechno, co v `main`? U souboru `but` na obsahu nesejde, ten se měnit má. */
 const covers = (repo, main, other, but) => Object.entries(filesAt(repo, main)).every(([name, entry]) => {
   const theirs = get(filesAt(repo, other), name);
@@ -686,7 +684,7 @@ const l4 = {
       id: 'graf', title: 'Podívej se na to jako na mapu', on: 'notebook',
       why: 'V rovném seznamu se rozvětvení ztratí. S `--graph` ho Git nakreslí.',
       command: 'git log --oneline --graph', parts: [['--graph', 'vlevo nakreslí, který commit na který navazuje']],
-      check: (S) => saw(S, 'log', '* ', 'Přidej obchod', 'Přidej ducha'), shows: ['|\\', '|/', 'Přidej obchod', 'Přidej ducha'], done: 'vidíš, kde se řady rozešly a kde spojily',
+      check: (S) => { const repo = at(S); const both = repo && line(repo, 'main').find(({ parents }) => parents.length > 1)?.parents; return Boolean(both) && saw(S, 'log', '* ', ...both.map((id) => id.slice(0, 7))); }, shows: ['|\\', '|/', 'Přidej obchod', 'Přidej ducha'], done: 'vidíš, kde se řady rozešly a kde spojily',
       result: 'Hvězdička je commit, čáry vedou k jeho předkům. Dole se řady rozešly, nahoře je spojil commit „Merge branch“. Zlatý klíč je v rovné řadě, protože ten se slučoval jen posunem.',
       link: ['git log: --graph', option('git-log', '--graph')],
     }),
@@ -729,7 +727,6 @@ const l4 = {
 };
 
 // ---------------------------------------------------------------- lekce 5
-
 const CELLAR = (text) => MAP_2.replace('4. Sklep', `4. Sklep ${text}`);
 /** Zůstal v mapě zbytek hry a je z obou sklepů jeden, ve kterém je mlha i pochodeň? Slova si hráč smí zvolit. */
 function agreed(text) {
@@ -855,7 +852,6 @@ const l5 = {
 };
 
 // ---------------------------------------------------------------- lekce 6
-
 const BRIDGE = '5. Most';
 const TOWER_6 = '6. Věž';
 const WIKI_RULES = rows('Hraje se od 18 do 22 hodin.', 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.');
@@ -934,7 +930,7 @@ const l6 = {
       link: ['git pull: --no-rebase', option('git-pull', '--no-rebase')],
       tip(S) {
         const [map, beasts] = ['mapa.txt', 'prisery.txt'].map((name) => saved(at(S), name, 'main'));
-        if (!has(map, TOWER_6)) return null;
+        if (!has(map, TOWER_6)) return `Věž ještě není v commitu. ${has(disk(S, `${HRA}/mapa.txt`), TOWER_6) ? 'Ulož ji' : `Připiš ji do mapy: \`echo "${TOWER_6}" >> mapa.txt\` a ulož`}: \`git commit -am "Přidej věž"\`. Potom pusť příkazy kroku znovu.`;
         return shrunk(S, 'mapa.txt', map, ...linesOf(MAP_2), BRIDGE) ?? (S.course.tries >= 2 && has(beasts, 'Golem') ? 'Sloučené to u sebe máš, na serveru ještě ne. Chybí jen `git push`, tlačítko „Od začátku“ nepotřebuješ.' : null);
       },
     }),
@@ -969,7 +965,6 @@ const l6 = {
 };
 
 // ---------------------------------------------------------------- lekce 7
-
 const WARNING = 'Varování: prasklá podlaha';
 const REMARK = 'Jáma je dobrá, ale hráč musí předem něco poznat. Přidej varování.';
 const LIGA = { rules: rows('Startovné: 100 mincí', 'Hraje se na tři kola.'), plan: rows('1. kolo: pondělí 18:00', '2. kolo: středa 18:00', 'Finále: sobota 18:00') };
@@ -1100,7 +1095,6 @@ const l7 = {
 };
 
 // ---------------------------------------------------------------- téma
-
 /** Co má svět navíc jen v tomhle tématu: celé repozitáře na notebooku i na serveru. */
 const PULL = { number: 'number', title: 'string', body: 'string', base: 'string', head: 'string', state: 'string', at: 'number', said: [{ who: 'string', text: 'string', at: 'number' }], ends: nullable(['string']) };
 function whole(S, model) {

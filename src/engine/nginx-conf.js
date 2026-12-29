@@ -17,7 +17,7 @@ upstream_conf worker_cpu_affinity worker_priority worker_rlimit_nofile worker_sh
 /** Proměnné, které lekce umí dosadit, a k nim ty, které zná jen skutečný nginx. */
 const KNOWN = ['host', 'http_host', 'remote_addr', 'proxy_add_x_forwarded_for', 'proxy_host', 'scheme', 'server_name', 'server_port', 'request_uri', 'uri', 'request_method', 'hostname'];
 const OTHER = /^(arg_\w+|args|binary_remote_addr|body_bytes_sent|bytes_sent|connection|content_length|content_type|cookie_\w+|document_root|is_args|msec|nginx_version|pid|proxy_port|proxy_protocol_addr|query_string|remote_port|remote_user|request|request_filename|request_id|request_length|request_time|sent_http_\w+|server_addr|server_protocol|status|time_iso8601|time_local|upstream_\w+)$/;
-const VARIABLE = /\$(?:\{(\w+)\}|(\w+))/g;
+const VARIABLE = /\$(?:[1-9]|\{(\w+)\}|(\w+))/g; // $1 až $9 jsou části regulárního výrazu, tady vždycky prázdné
 
 class Trouble extends Error {}
 const fail = (text) => { throw new Trouble(text); };
@@ -65,17 +65,34 @@ function statement(src) {
   }
 }
 
-/** Čas jako v nginx: 30, 30s, 1m30s. Vrací sekundy, nebo null. */
+const UNITS = { y: 31536000, M: 2592000, w: 604800, d: 86400, h: 3600, m: 60, s: 1, '': 1 };
+/** Čas jako v nginx: 30, 30s, 1m30s. Každá jednotka smí být jen jednou a od největší po nejmenší. Vrací sekundy, nebo null. */
 function seconds(text) {
-  if (!/^(\d+[smhd])*\d*$/.test(text) || !text) return null;
-  return [...text.matchAll(/(\d+)([smhd]?)/g)].reduce((sum, [, n, unit]) => sum + Number(n) * { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[unit], 0);
+  if (!text || !/^(\d+y)?(\d+M)?(\d+w)?(\d+d)?(\d+h)?(\d+m)?(\d+s)?\d*$/.test(text.replace(/([a-z]) +/gi, '$1'))) return null;
+  return [...text.matchAll(/(\d+)([a-z]?)/gi)].reduce((sum, [, n, unit]) => sum + Number(n) * UNITS[unit], 0);
 }
 export const isAddress = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) < 256);
+/** Adresa zapsaná čísly jako 10.0.0.11, nebo null. Zkrácenou čte stejně jako inet_aton: 10.0.11 je 10.0.0.11 a číslo s nulou na začátku je v osmičkové soustavě. */
+export function numeric(text) {
+  const parts = text.split('.');
+  if (parts.length > 4 || !parts.every((part) => /^(0x[\da-f]+|0[0-7]*|[1-9]\d*)$/i.test(part))) return null;
+  const numbers = parts.map((part) => (/^0\d/.test(part) ? parseInt(part, 8) : Number(part)));
+  const last = numbers.pop();
+  if (numbers.some((one) => one > 255) || last >= 256 ** (4 - numbers.length)) return null;
+  const sum = numbers.reduce((all, one, i) => all + one * 256 ** (3 - i), last);
+  return [3, 2, 1, 0].map((power) => Math.floor(sum / 256 ** power) % 256).join('.');
+}
 /** Jména, která stroj zná ze svého /etc/hosts. */
 export function named(text, name) {
   if (name === 'localhost') return '127.0.0.1';
   const row = (text ?? '').split('\n').map((line) => line.replace(/#.*/, '').trim().split(/\s+/)).find(([ip, ...names]) => isAddress(ip) && names.includes(name.toLowerCase()));
   return row?.[0] ?? null;
+}
+/** Kam vede adresa nebo jméno v nastavení. Čtyři čísla čte nginx sám, vždycky v desítkové soustavě a vynechané bere jako nulu. Zbytek nechá na systému. */
+function locate(read, host) {
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((part) => /^\d*$/.test(part) && Number(part) < 256)) return parts.map(Number).join('.');
+  return numeric(host) ?? named(read.files[HOSTS], host);
 }
 const isPort = (text) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
 
@@ -111,7 +128,7 @@ function member(read, [url, ...options], at, node) {
   for (const one of options) {
     const [, key, value] = /^(weight|max_fails|fail_timeout|max_conns)=(.*)$/.exec(one) ?? [];
     if (key === 'max_conns' || ['resolve', 'slow_start=', 'route=', 'service='].some((word) => one.startsWith(word))) beyond(`volba ${one}`, at);
-    const number = key === 'fail_timeout' ? seconds(value) : /^\d+$/.test(value ?? '') ? Number(value) : null;
+    const number = key === 'fail_timeout' ? seconds(value) : /^\d{1,18}$/.test(value ?? '') ? Number(value) : null;
     if (key && number !== null && !(key === 'weight' && !number)) made[key] = number;
     else if (one === 'down') made.down = true;
     else if (one === 'backup') {
@@ -124,7 +141,7 @@ function member(read, [url, ...options], at, node) {
   if (url.startsWith('unix') || url.startsWith('[')) beyond('sokety a IPv6 ve skupině', at);
   if (rest.length || (port !== undefined && !isPort(port))) fail(`invalid port in upstream "${url}" in ${at}`);
   if (!host) fail(`no host in upstream "${url}" in ${at}`);
-  const ip = isAddress(host) ? host : named(read.files[HOSTS], host);
+  const ip = locate(read, host);
   if (!ip) fail(`host not found in upstream "${url}" in ${at}`);
   node.servers.push({ ...made, ip, port: Number(port ?? 80), at });
 }
@@ -144,7 +161,7 @@ function listen(read, [text, ...options], at, node) {
   const host = alone ? '*' : cut > 0 ? text.slice(0, cut) : text;
   const port = alone ? text : cut > 0 ? text.slice(cut).replace(/^:/, '') || '80' : '80';
   if (!isPort(port)) fail(`invalid port in "${text}" of the "listen" directive in ${at}`);
-  const ip = host === '*' ? '0.0.0.0' : host.startsWith('[') || isAddress(host) ? host : named(read.files[HOSTS], host);
+  const ip = host === '*' ? '0.0.0.0' : host.startsWith('[') ? host : locate(read, host);
   if (!ip) fail(`host not found in "${text}" of the "listen" directive in ${at}`);
   if (host.startsWith('[') && host !== '[::]') beyond('jiná IPv6 než [::]', at);
   if (Number(port) === 22) beyond('port 22, na tom poslouchá SSH', at);
@@ -161,6 +178,7 @@ function listen(read, [text, ...options], at, node) {
 }
 function titled(read, names, at, node) {
   if (names.some((name) => name.startsWith('~'))) beyond('regulární výraz v server_name', at);
+  for (const name of names) if (name.includes('/')) read.conf.warns.push(`server name "${name}" has suspicious symbols in ${at}`);
   node.names.push(...names.map((name) => name.toLowerCase()));
 }
 
@@ -174,6 +192,11 @@ function place(read, words, at, node) {
   const made = { kind, path, headers: null, parent: node };
   node.places.push(made);
   return made;
+}
+/** Vnořený blok hra neumí. Řekne to až na konci: častěji než vnoření za tím je chybějící závorka a na tu si nginx stěžuje jinak. */
+function inside(read, words, at) {
+  read.nested ??= at;
+  return { places: [], headers: null };
 }
 function pass(read, [url], at, node) {
   if (node.pass) fail(`"proxy_pass" directive is duplicate in ${at}`);
@@ -200,7 +223,7 @@ const TREE = {
   http: { ...COMMON, sendfile: [1, 1, switches], tcp_nopush: [1, 1, switches], tcp_nodelay: [1, 1, switches], types_hash_max_size: [1, 1], keepalive_timeout: [1, 2], upstream: [1, 1, group, 'upstream'], server: [0, 0, site, 'server'] },
   upstream: { server: [1, 99, member], ip_hash: [0, 0, method], least_conn: [0, 0, method] },
   server: { ...COMMON, listen: [1, 99, listen], server_name: [1, 99, titled], return: [1, 2, answers], location: [1, 2, place, 'location'] },
-  location: { ...COMMON, proxy_pass: [1, 1, pass], return: [1, 2, answers], location: [1, 2, (read, words, at) => beyond('location uvnitř location', at)] },
+  location: { ...COMMON, proxy_pass: [1, 1, pass], return: [1, 2, answers], location: [1, 2, inside, 'location'] },
 };
 
 function block(read, src, context, node, nested) {
@@ -211,7 +234,7 @@ function block(read, src, context, node, nested) {
     if (end === '}') {
       if (!nested) fail(`unexpected "}" in ${at}`);
       if (context === 'upstream' && !node.servers.length) fail(`no servers are inside upstream in ${at}`);
-      return undefined;
+      return at;
     }
     const rule = Object.hasOwn(TREE[context], name) ? TREE[context][name] : null;
     if (!rule && REAL.has(name)) beyond(`direktiva ${name}`, at);
@@ -221,7 +244,8 @@ function block(read, src, context, node, nested) {
     if (inner && end !== '{') fail(`directive "${name}" has no opening "{" in ${at}`);
     if (words.length < least || words.length > most) fail(`invalid number of arguments in "${name}" directive in ${at}`);
     const made = act?.(read, words, at, node, name, context);
-    if (inner) block(read, src, inner, made ?? node, true);
+    const last = inner && block(read, src, inner, made ?? node, true);
+    if (name === 'http') read.last = last;
   }
 }
 function source(read, path, context, node) {
@@ -233,13 +257,14 @@ function source(read, path, context, node) {
 /** Co jde poznat, až když je přečtené všechno: skupiny k proxy_pass, proměnné a stejná jména webů. */
 function link(read) {
   const { conf } = read;
+  if (read.nested) beyond('location uvnitř location', read.nested);
   for (const { name, servers, at } of conf.groups) if (servers.every(({ backup }) => backup)) fail(`no servers in upstream "${name}" in ${at}`);
   for (const one of conf.sites.flatMap(({ places }) => places)) {
     if (!one.pass) continue;
     const { host, port, at } = one.pass;
     const own = conf.groups.find(({ name }) => name === host);
     if (own && port !== null) fail(`upstream "${host}" may not have port ${port} in ${at}`);
-    const ip = isAddress(host) ? host : named(read.files[HOSTS], host);
+    const ip = locate(read, host);
     if (!own && !ip) fail(`host not found in upstream "${host}" in ${at}`);
     const server = { weight: 1, max_fails: 1, fail_timeout: 10, backup: false, down: false, ip, port: port ?? 80, at };
     one.pass.group = own ?? { name: port === null || port === 80 ? host : `${host}:${port}`, method: null, servers: [server], direct: true, at };
@@ -247,15 +272,25 @@ function link(read) {
   for (const { value, at } of read.values) {
     for (const [, braced, plain] of value.matchAll(VARIABLE)) {
       const name = braced ?? plain;
+      if (!name) continue;
       if (KNOWN.includes(name) || name.startsWith('http_')) continue;
       if (OTHER.test(name)) beyond(`proměnná $${name}`, at);
       fail(`unknown "${name}" variable`);
     }
+    if (value.replace(VARIABLE, '').includes('$')) fail(`invalid variable name in ${read.last}`);
+  }
+  for (const { headers } of [conf, ...conf.sites.flatMap((one) => [one, ...one.places])]) {
+    // Stejná hlavička víckrát: do tabulky o 64 bajtech se dlouhé jméno dvakrát nevejde.
+    const names = (headers ?? []).map(({ name }) => name.toLowerCase());
+    if (names.some((name) => names.filter((one) => one === name).length * (8 + 8 * Math.ceil((name.length + 2) / 8)) > 56)) conf.warns.push('could not build optimal proxy_headers_hash, you should increase either proxy_headers_hash_max_size: 512 or proxy_headers_hash_bucket_size: 64; ignoring proxy_headers_hash_bucket_size');
   }
   const taken = new Set();
   for (const one of conf.sites) {
     if (!one.listen.length) one.listen.push({ ip: '0.0.0.0', port: 80, first: false });
-    for (const { ip, port } of one.listen) for (const name of new Set(one.names)) {
+    for (const { ip, port } of one.listen) for (const name of one.names) {
+      // Jediný web na adrese jména neporovnává, takže mu nevadí ani dvakrát napsané.
+      if (!conf.sites.some((other) => other !== one && other.listen.some((its) => its.ip === ip && its.port === port))) continue;
+      if (name.includes('..')) fail(`invalid server name or wildcard "${name}" on ${ip}:${port}`);
       if (taken.has(`${name} ${ip}:${port}`)) conf.warns.push(`conflicting server name "${name}" on ${ip}:${port}, ignored`);
       taken.add(`${name} ${ip}:${port}`);
     }
@@ -280,4 +315,4 @@ export function parse(files, own = []) {
   return conf;
 }
 /** Dosadí proměnné. */
-export const fill = (text, values) => text.replace(VARIABLE, (whole, braced, plain) => values(braced ?? plain) ?? '');
+export const fill = (text, values) => text.replace(VARIABLE, (whole, braced, plain) => (braced ?? plain ? values(braced ?? plain) : null) ?? '');

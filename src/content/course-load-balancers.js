@@ -3,7 +3,7 @@
 import { explain } from './course-errors.js';
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, curl, draft, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, testKey, webKey, whole } from '../engine/nginx.js';
+import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, curl, draft, given, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, testKey, webKey, whole } from '../engine/nginx.js';
 
 // ---------------------------------------------------------------- odkazy
 
@@ -75,10 +75,24 @@ function tally(S, count, name = PLAY, from = 'notebook') {
   }
   return found;
 }
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 const same = (found, wanted) => Object.keys(found).length === Object.keys(wanted).length && Object.entries(wanted).every(([who, count]) => found[who] === count);
 const shares = (found) => Object.entries(found).map(([who, count]) => `${/^\d/.test(who) ? `chybu ${who}` : who} ${count}`).join(', ');
+const pooled = (conf, name) => poolOf(conf, name, LB);
+/**
+ * Null, když se weby o hráče dělí přesně v poměru `wanted`, jinak věta o tom, jak to teď dopadá.
+ * Zkouší celá kola vah: v kratší zkoušce by váhy 5 a 2 vypadaly jako 2 a 1.
+ */
+function skewed(S, wanted, name = PLAY) {
+  const weights = (pooled(loaded(lb(S)), name)?.servers ?? []).filter(({ down, backup }) => !down && !backup).map(({ weight }) => weight);
+  const round = Math.min(weights.reduce((sum, one) => sum + one, 0) / weights.reduce(gcd, 0) || 1, 40);
+  const each = Object.values(wanted).reduce((sum, one) => sum + one);
+  const times = round * Math.ceil(6 / (round * each));
+  const found = tally(S, times * each, name);
+  return same(found, Object.fromEntries(Object.entries(wanted).map(([who, part]) => [who, part * times]))) ? null : `Když přijde ${times * each} požadavků, dostane ${shares(found)}.`;
+}
 /** Servery skupiny, do které jde hra: jejich adresy, porty a volby. */
-const group = (S, conf = loaded(lb(S))) => poolOf(conf, PLAY)?.servers ?? [];
+const group = (S, conf = loaded(lb(S))) => pooled(conf, PLAY)?.servers ?? [];
 const member = (S, n, conf) => group(S, conf).find((one) => one.ip === ip(n));
 /** Proč web-0`n` ještě není záloha, nebo null. */
 function notSpare(S, n) {
@@ -89,7 +103,10 @@ function notSpare(S, n) {
   return one.backup ? null : `web-0${n} teď dostává hráče normálně. Zálohu z něj udělá volba \`backup\`.`;
 }
 const knows = (S, name) => Boolean(loaded(lb(S))?.sites.some(({ names }) => names.includes(name)));
-const busy = (S) => Object.values(lb(S).lb.peers).flat().some(({ open }) => open.some((until) => until > S.clock));
+/** Kolik serverů teď vyřizuje pomalý požadavek. */
+const busy = (S) => Object.values(lb(S).lb.peers).flat().filter(({ open }) => open.some((until) => until > S.clock)).length;
+/** Kolik požadavků z notebooku se zaměstnanému serveru vyhnulo. */
+const dodged = (S) => given(S, 'notebook').filter((one) => one.dodged).length;
 /** Tenhle svět po výpadku některých webů. Hráči se nic nezmění. */
 function without(S, ...numbers) {
   const W = { ...S, hosts: structuredClone(S.hosts) };
@@ -122,6 +139,8 @@ const MEANINGS = [
   [/"(.+?)" directive is duplicate/, (match) => `Direktiva \`${match[1]}\` smí být v jednom bloku jen jednou.`],
   [/invalid number of arguments in "(.+?)"/, (match) => `U \`${match[1]}\` je jiný počet slov, než nginx čeká. Často za to může chybějící středník, takže se k ní přilepil další řádek.`],
   [/balancing method does not support parameter "backup"/, 'S `ip_hash` nejde použít `backup`. Jedno z toho musí pryč.'],
+  [/invalid server name or wildcard "(.+?)"/, (match) => `Jméno \`${match[1]}\` v \`server_name\` je napsané špatně, nejspíš jsou v něm dvě tečky za sebou.`],
+  [/invalid variable name/, 'Za znakem `$` má být hned jméno proměnné, třeba `$host`.'],
   [/unknown "(.+?)" variable/, (match) => `Proměnnou \`$${match[1]}\` nginx nezná, nejspíš překlep.`],
   [/no servers (?:are inside|in) upstream/, 'Skupina potřebuje aspoň jeden obyčejný server. Samá záloha nestačí.'],
   [/open\(\) "(.+?)" failed \(2/, (match) => `Soubor \`${match[1]}\` neexistuje.`],
@@ -149,10 +168,15 @@ const ERRORS = [
   [/Job type reload is not applicable/, 'Tahle služba neumí načíst nastavení za běhu. Umí jen `start`, `stop` a `restart`.'],
   [/Permission denied.*nginx|nginx\/\w+\.log: Permission denied/, 'Logy nginxu obyčejný uživatel číst nesmí. Dej před příkaz `sudo`.'],
   [/curl: \(7\) Failed to connect to (\S+) port (\d+)/, (match) => `Na \`${match[1]}\` port ${match[2]} se nejde připojit. Buď v síti takový stroj není a v adrese je překlep, nebo stroj běží a na tomhle portu nic neposlouchá. Zkontroluj adresu, port a jestli služba běží.`],
+  [/curl: \(3\) URL rejected: Port number/, 'Za druhou dvojtečkou v adrese má být jen číslo portu, třeba `:8080`. Něco dalšího se k němu přilepilo.'],
+  [/curl: \([13]\)/, 'Adresa je napsaná špatně a `curl` se nikoho ani nezeptal. Má tvar `http://jméno:port/cesta`, bez mezer a čárek.'],
+  [/curl: \(28\) Operation timed out/, 'Odpověď nepřišla dřív, než vypršel čas, který jsi dal přes `-m`. Dej víc, nebo volbu vynech.'],
   [/curl: \(28\) Failed to connect to 10\./, 'Adresy 10.0.0.x platí jen uvnitř sítě serverů. Z notebooku se na ně nedostaneš, přihlas se nejdřív na lb-01.'],
   [/curl: \(28\)/, 'Na téhle adrese nikdo neodpovídá. Zkontroluj, jestli v ní není překlep.'],
   [/curl: \(6\) Could not resolve host: (\S+)/, (match) => `Jméno \`${match[1]}\` nikdo nezná. Zkontroluj překlepy. Zkratky z ~/.ssh/config zná jen SSH.`],
   [/502 Bad Gateway|^502$/m, `Balancer běží, ale žádný web za ním mu neodpověděl. Proč, je na konci logu na lb-01: \`sudo tail -n 5 ${LOGS.error}\`.`],
+  [/504 Gateway Time-out|^504$/m, `Balancer celou minutu čekal na server, který vůbec neodpovídá. Nejspíš je v nastavení adresa, která vede mimo vnitřní síť. Která, je na konci logu na lb-01: \`sudo tail -n 5 ${LOGS.error}\`.`],
+  [/\(110: Connection timed out\)/, 'Na adrese z konce řádku, za slovem `upstream`, vůbec nikdo neodpovídá. Nejspíš je v ní překlep a vede mimo vnitřní síť.'],
 ];
 
 const intact = (S) => Object.keys(S.hosts).every((name) => name === 'notebook' || vfs.textAt(S.hosts.notebook.fs, `${HOME}/.ssh/config`)?.includes(`Host ${name}`)) && S.hosts.notebook.fs[`${HOME}/.ssh/id_ed25519`];
@@ -161,7 +185,7 @@ function advice(S, step, output) {
   const alias = here(S) !== 'notebook' && /Could not resolve hostname (\S+?):/.exec(output)?.[1];
   if (alias && S.hosts[alias]) return `Zkratku \`${alias}\` zná jen notebook a ty jsi na ${here(S)}. Napiš to v okně, kde jsi na notebooku, nebo se nejdřív odhlas přes \`exit\`.`;
   // Příkaz se ani nedostal k nginxu: chybí sudo, je v něm překlep, nebo je na špatném stroji.
-  if (/sudo|command not found|No such file|curl: \((6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
+  if (/sudo|command not found|No such file|curl: \((1|3|6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
   // V kroku se `loose` se má soubor lišit od běžícího nastavení, s `loose: 'off'` má nginx dokonce stát.
   const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
   const stray = step.file && Object.keys(lb(S).fs).find((path) => path.startsWith(`${CONF}/`) && path.endsWith('.conf') && path !== FILE);
@@ -178,6 +202,13 @@ function asleep(S, step) {
 
 // ---------------------------------------------------------------- úkoly
 
+/** Jméno, pod kterým zůstane soubor hráče vedle. Cizí obsah nikdy nepřepíše. */
+function aside(fs, path) {
+  for (let n = 1; ; n += 1) {
+    const name = `${path}.moje${n > 1 ? n : ''}`;
+    if (!fs[name] || fs[name].c === fs[path].c) return name;
+  }
+}
 /**
  * Závěrečný úkol začíná s tímhle nastavením a se všemi weby v provozu. `before` je, co mají v souboru kroky lekce.
  * Co si hráč v nastavení napsal jinak, zůstane vedle s koncovkou .moje, kterou nginx nečte.
@@ -187,7 +218,7 @@ function plant(S, before, text, others = {}) {
   const kept = [];
   const wanted = { [MAIN]: MAIN_TEXT, [FILE]: text, ...others };
   for (const path of Object.keys(host.fs).filter((one) => one === MAIN || (one.startsWith(`${CONF}/`) && one.endsWith('.conf')))) {
-    if (![wanted[path], path === FILE ? before : null].includes(host.fs[path].c)) { host.fs[`${path}.moje`] = host.fs[path]; kept.push(`${path}.moje`); }
+    if (![wanted[path], path === FILE ? before : null].includes(host.fs[path].c)) { const name = aside(host.fs, path); host.fs[name] = host.fs[path]; kept.push(name); }
     delete host.fs[path];
   }
   Object.assign(host.fs, { [MAIN]: vfs.file(MAIN_TEXT), [FILE]: vfs.file(text) });
@@ -319,8 +350,10 @@ const PAIR = pool({ 1: '', 2: '' });
 const TYPO = PAIR.replace(`${ip(2)}:8080;`, `${ip(2)}:8080`);
 const TRIO = pool({ 1: '', 2: '', 3: '' });
 const MAPA_BAD = site(['proxy_pas http://krypta'], MAPA);
-const halves = (S) => same(tally(S, 4), { 'web-01': 2, 'web-02': 2 });
-const uneven = (S) => (halves(S) ? 'Nginx už běží správně. Ještě si nech nastavení zkontrolovat: `sudo nginx -t`.' : `Ze čtyř požadavků dostane ${shares(tally(S, 4))}. Ve skupině mají být \`${ip(1)}:8080\` a \`${ip(2)}:8080\`, každý jednou a bez dalších voleb.`);
+const PAIRED = { 'web-01': 1, 'web-02': 1 };
+const THREE = { ...PAIRED, 'web-03': 1 };
+const halves = (S) => !skewed(S, PAIRED);
+const uneven = (S) => (halves(S) ? 'Nginx už běží správně. Ještě si nech nastavení zkontrolovat: `sudo nginx -t`.' : `${skewed(S, PAIRED)} Ve skupině mají být \`${ip(1)}:8080\` a \`${ip(2)}:8080\`, každý jednou a bez dalších voleb.`);
 const l2 = {
   id: 'skupina-serveru', title: 'Skupina serverů', about: 'Blok upstream, střídání popořadě, nginx -t a co udělá reload s chybou v souboru.',
   setup: 'web-01 nestíhá. Vedle něj už běží web-02 se stejnou hrou, jen na něj zatím nikdo nechodí. Oba servery dáš do jedné skupiny a balancer mezi ně hráče rozdělí.',
@@ -337,7 +370,7 @@ const l2 = {
       advice(S) {
         const { error } = draft(lb(S));
         if (error) return meaning(error);
-        const pass = poolOf(draft(lb(S)), PLAY);
+        const pass = pooled(draft(lb(S)), PLAY);
         return pass?.direct ? '`proxy_pass` pořád ukazuje na jeden server. Napiš tam jméno skupiny: `proxy_pass http://krypta;`.' : `Ve skupině mají být \`${ip(1)}:8080\` a \`${ip(2)}:8080\`, každý na vlastním řádku se slovem \`server\`.`;
       },
     },
@@ -387,7 +420,7 @@ const l2 = {
       id: 'reload-s-chybou', title: 'Načti chybu schválně', on: 'lb-01', loose: true,
       why: 'Co se stane, když kontrolu vynecháš? Zkus nastavení načíst a hned potom se zeptej hry.',
       command: `sudo systemctl reload nginx\ncurl http://${PLAY}`, parts: [['reload', 'nginx si nastavení nejdřív sám zkontroluje'], ['curl', 'ověří, jestli hra pořád odpovídá']],
-      check: (S) => refusedReload(S) && seen(S, 'lb-01', 'Tady web-0'), shows: ['Tady web-0'], done: 'načtení selhalo a hra jede dál',
+      check: (S) => refusedReload(S) && given(S, 'lb-01').length > 0 && seen(S, 'lb-01', 'Tady web-0'), shows: ['Tady web-0'], done: 'načtení selhalo a hra jede dál',
       result: '`Job for nginx.service failed`: nové nastavení nginx odmítl a nechal běžet staré, takže hráči nic nepoznali. S `restart` by to dopadlo hůř: nginx by se vypnul a s chybou už nenaběhl.',
       link: RELOAD_LINK,
       advice(S) {
@@ -408,8 +441,8 @@ const l2 = {
       id: 'sam', title: 'Teď sám: třetí server a cizí překlep', begin: (S) => plant(S, PAIR, PAIR, { [MAPA_FILE]: MAPA_BAD }),
       why: `Přibyl server web-03 s adresou \`${ip(3)}\`, hra na něm běží na portu 8080. Kolega mezitím přidal soubor \`${MAPA_FILE}\` pro jméno \`${MAPA}\`, které má jít do stejné skupiny. Načíst se mu to prý nepovedlo a šel domů.`,
       goals: [
-        { text: `Na ${PLAY} se rovnoměrně střídají web-01, web-02 a web-03.`, check: (S) => same(tally(S, 6), { 'web-01': 2, 'web-02': 2, 'web-03': 2 }) },
-        { text: `Nginx zná i jméno ${MAPA} a posílá ho do stejné skupiny jako hru.`, check: (S) => knows(S, MAPA) && poolOf(loaded(lb(S)), MAPA)?.name === poolOf(loaded(lb(S)), PLAY)?.name && same(tally(S, 6, MAPA), { 'web-01': 2, 'web-02': 2, 'web-03': 2 }) },
+        { text: `Na ${PLAY} se rovnoměrně střídají web-01, web-02 a web-03.`, check: (S) => !skewed(S, THREE) },
+        { text: `Nginx zná i jméno ${MAPA} a posílá ho do stejné skupiny jako hru.`, check: (S) => knows(S, MAPA) && pooled(loaded(lb(S)), MAPA)?.name === pooled(loaded(lb(S)), PLAY)?.name && !skewed(S, THREE, MAPA) },
         LIVE,
       ],
       help: [
@@ -420,10 +453,10 @@ const l2 = {
       link: ['nginx: server ve skupině', upstream('server')],
       advice(S) {
         if (!member(S, 3)) return `Ve skupině ještě není web-03. Přidej ho do \`${FILE}\` stejně jako ty dva předchozí.`;
-        const found = tally(S, 6);
-        if (!same(found, { 'web-01': 2, 'web-02': 2, 'web-03': 2 })) return `Z šesti požadavků dostane ${shares(found)}. Každý server má být ve skupině jednou, na portu 8080 a bez dalších voleb.`;
+        const wrong = skewed(S, THREE);
+        if (wrong) return `${wrong} Každý server má být ve skupině jednou, na portu 8080 a bez dalších voleb.`;
         if (!knows(S, MAPA)) return `Hra jede správně. Jméno \`${MAPA}\` ale nginx nemá v žádném \`server_name\`, a tak ho bere jako první web, který najde. Patří mu blok \`server\` v \`${MAPA_FILE}\`.`;
-        return `Hra jede správně. \`${MAPA}\` má jít do stejné skupiny, tedy \`proxy_pass http://${poolOf(loaded(lb(S)), PLAY).name};\`.`;
+        return `Hra jede správně. \`${MAPA}\` má jít do stejné skupiny, tedy \`proxy_pass http://${pooled(loaded(lb(S)), PLAY).name};\`.`;
       },
     },
   ],
@@ -434,6 +467,8 @@ const l2 = {
 
 const TRIES = pool({ 1: 'max_fails=2 fail_timeout=30s', 2: 'max_fails=2 fail_timeout=30s' });
 const WRONG = pool({ 1: '', 2: '', 3: '' }, { ports: { 1: 8081 } }).replace(`${ip(3)}:`, '10.0.0.31:');
+/** Poslední dva řádky, kterými si balancer stěžoval na web-0`n`. */
+const complaints = (S, n) => (lb(S).fs[LOGS.error]?.c ?? '').split('\n').filter((line) => line.includes('(111: Connection refused)') && line.includes(`${ip(n)}:8080`)).slice(-2);
 const refused = (S, n) => log(S).split('\n').filter((line) => line.includes('(111: Connection refused)') && line.includes(`${ip(n)}:8080`)).length;
 const l3 = {
   id: 'kdyz-server-spadne', title: 'Když server spadne', about: 'Co udělá nginx s mrtvým serverem, max_fails a fail_timeout, chyba 502 a kde ji hledat v logu.',
@@ -479,7 +514,7 @@ const l3 = {
       id: 'dva-pokusy', title: 'Spočítej pokusy', on: 'lb-01', window: 2,
       why: 'Po `reload` začíná počítání chyb znovu. Pošli šest požadavků a podívej se, kolikrát to nginx na web-01 zkusil, než ho nechal být.',
       command: `${loop(6)}\nsudo tail -n 2 ${LOGS.error}`, parts: [['for i in 1 2 3 4 5 6; do … done', 'šest požadavků'], ['tail -n 2', 'poslední dva řádky logu']],
-      check: (S) => refused(S, 1) >= 2 && lb(S).lb.peers[poolOf(loaded(lb(S)), PLAY)?.name]?.some(({ fails }) => fails >= 2), shows: [(S, output) => (output.match(/Connection refused/g) ?? []).length === 2], done: 'v logu jsou dva pokusy o web-01',
+      check: (S) => complaints(S, 1).length === 2 && complaints(S, 1).every((line) => log(S).includes(line)) && lb(S).lb.peers[pooled(loaded(lb(S)), PLAY)?.name]?.some(({ fails }) => fails >= 2), shows: [(S, output) => (output.match(/Connection refused/g) ?? []).length === 2], done: 'v logu jsou dva pokusy o web-01',
       result: 'Šest požadavků, ale jen dva pokusy. Číslo za hvězdičkou je číslo spojení, takže vidíš, že to byly dva různé požadavky. Potom nginx web-01 na 30 vteřin vynechal. Až pauza skončí, zkusí ho znovu.',
       link: ['nginx: fail_timeout', upstream('fail_timeout')],
       advice: (S) => (running(web(S, 1), 'web') ? 'web-01 teď běží, takže není co počítat. Zastav ho z notebooku: `ssh web-01 sudo systemctl stop krypta-web`.' : 'Pošli těch šest požadavků a potom si vypiš konec logu.'),
@@ -523,12 +558,12 @@ const l3 = {
       },
       why: `Je sobota ráno a \`${PLAY}\` vrací všem 502. Do skupiny měl v noci přibýt web-03 s adresou \`${ip(3)}\`. Kolega přitom měnil nastavení balanceru a něco dělal i na serverech. Na všech třech má hra běžet na portu 8080. Zjisti, co je špatně, a dej to do pořádku.`,
       goals: [
-        { text: 'Na hru se rovnoměrně střídají web-01, web-02 a web-03 a nikdo nedostane chybu.', check: (S) => same(tally(S, 6), { 'web-01': 2, 'web-02': 2, 'web-03': 2 }) },
+        { text: 'Na hru se rovnoměrně střídají web-01, web-02 a web-03 a nikdo nedostane chybu.', check: (S) => !skewed(S, THREE) },
         { text: 'Služba krypta-web běží na všech třech serverech.', check: (S) => [1, 2, 3].every((n) => running(web(S, n), 'web')) },
         LIVE,
       ],
       help: [
-        [`ssh lb-01 'curl -s http://${PLAY} > /dev/null; sudo tail -n 3 ${LOGS.error}'`, 'V prvním okně. Pro každý server jeden řádek: u web-01 je port 8081, web-02 odmítá spojení a 10.0.0.31 v síti není.'],
+        [`ssh lb-01 'curl -s http://${PLAY} > /dev/null; sudo grep failed ${LOGS.error} | tail -n 3'`, 'V prvním okně. Poslední tři neúspěšná spojení. Dokud jsi nic neopravil, je tam každý server jednou: u web-01 je port 8081, web-02 odmítá spojení a 10.0.0.31 v síti není.'],
         [service(2, 'start'), 'V prvním okně. Na web-02 služba neběží.'],
         [`sudo nano ${FILE}`, `V druhém okně na lb-01. Oprav port u web-01 a adresu u web-03. V souboru má být:\n${TRIO}`], [LOAD, 'V druhém okně. Kontrola a načtení, zároveň zruší pauzy.'], [loop(6), 'V druhém okně. Každý web dvakrát.'],
       ],
@@ -542,8 +577,8 @@ const l3 = {
         if (wrong) return `Ve skupině je web-0${wrong.n} s portem ${wrong.at.port}. Na jakém portu opravdu poslouchá, ukáže \`ssh web-0${wrong.n} ss -tln\`.`;
         const lost = lines.find(({ at }) => !at);
         if (lost) return `Ve skupině není adresa \`${ip(lost.n)}\`, na které je web-0${lost.n}. Porovnej ji s tím, co je v \`${FILE}\` a v logu.`;
-        const found = tally(S, 6);
-        return same(found, { 'web-01': 2, 'web-02': 2, 'web-03': 2 }) ? null : `Z šesti požadavků dostane ${shares(found)}. Zkontroluj, jestli má každý server ve skupině jen jeden řádek a žádné zvláštní volby.`;
+        const uneven = skewed(S, THREE);
+        return uneven && `${uneven} Zkontroluj, jestli má každý server ve skupině jen jeden řádek a žádné zvláštní volby.`;
       },
     },
   ],
@@ -554,6 +589,7 @@ const l3 = {
 
 const RESTING = pool({ 1: 'down', 2: '', 3: '' });
 const WEIGHTS = pool({ 1: '', 2: 'weight=2', 3: 'backup' });
+const DOUBLE = { 'web-01': 2, 'web-03': 1 };
 const FOUR = pool({ 1: 'weight=2', 2: 'down', 3: '', 4: 'backup' });
 const l4 = {
   id: 'udrzba-bez-vypadku', title: 'Údržba bez výpadku', about: 'Jak server ohlášeně odstavit přes down, rozdělit provoz přes weight a mít zálohu přes backup.',
@@ -572,10 +608,10 @@ const l4 = {
     },
     {
       id: 'restart', title: 'Restartuj ho za provozu', on: 'notebook', window: 1,
-      why: 'Teď si s web-01 můžeš dělat, co chceš. Restartuj celý stroj a hned se podívej, jestli to hráči poznají.',
-      command: `ssh web-01 sudo reboot\n${loop(4)}`, parts: [['sudo reboot', 'restartuje celý server; spojení se tím přeruší, to je v pořádku'], ['for i in 1 2 3 4; do … done', 'čtyři hráči během restartu']],
-      check: (S) => Boolean(web(S, 1).booted) && seen(S, 'notebook', 'Tady web-02.', 'Tady web-03.'), shows: ['Tady web-02.', 'Tady web-03.'], done: 'web-01 se restartoval a hra jela dál',
-      result: 'Hráče obsloužily web-02 a web-03. V `error.log` kvůli tomu nepřibyl ani řádek, protože to na web-01 nikdo nezkoušel. Takhle po jednom obejdeš všechny servery: odstavit, opravit, vrátit.',
+      why: 'Teď si s web-01 můžeš dělat, co chceš. Restartuj celý stroj a podívej se, kdo hráče obsluhuje.',
+      command: `ssh web-01 sudo reboot\n${loop(4)}`, parts: [['sudo reboot', 'restartuje celý server; spojení se tím přeruší, to je v pořádku'], ['for i in 1 2 3 4; do … done', 'čtyři hráči, kteří přišli po něm']],
+      check: (S) => Boolean(web(S, 1).booted) && [2, 3].every((n) => given(S, 'notebook').some(({ by }) => by === `web-0${n}`)) && seen(S, 'notebook', 'Tady web-02.', 'Tady web-03.'), shows: ['Tady web-02.', 'Tady web-03.'], done: 'web-01 se restartoval a hráče obsluhují web-02 a web-03',
+      result: 'Hráče obsluhují web-02 a web-03. Na odstavený web-01 balancer nikoho neposílá, takže jeho restart nikdo nepoznal a v `error.log` kvůli němu nepřibyl ani řádek. Ve hře příkaz počká, až stroj naběhne. Ve skutečnosti se terminál vrátí hned a web chybí ještě půl minuty nebo déle. Takhle po jednom obejdeš všechny servery: odstavit, opravit, vrátit.',
       link: ['nginx: down', upstream('down')],
       advice: (S) => (web(S, 1).booted ? 'Restart proběhl. Ještě se čtyřikrát zeptej hry.' : null),
     },
@@ -583,10 +619,10 @@ const l4 = {
       id: 'vahy', title: 'Dej silnějšímu víc a jeden si nech bokem', on: 'lb-01', window: 2,
       why: 'web-01 je zpátky. web-02 mezitím dostal dvakrát silnější stroj, tak ať dělá dvakrát víc. A web-03 bude záloha pro případ, že spadnou oba.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, WEIGHTS], parts: [['weight=2', 'dvojnásobný podíl; kdo váhu napsanou nemá, má 1'], ['backup', 'dostane požadavek, jen když neodpovídá žádný z ostatních']],
-      check: (S) => settled(S) && same(tally(S, 6), { 'web-01': 2, 'web-02': 4 }) && same(tally(without(S, 1, 2), 2), { 'web-03': 2 }), shows: ['test is successful'], done: 'web-02 má dvojnásobný podíl a web-03 je záloha',
+      check: (S) => settled(S) && !skewed(S, { 'web-01': 1, 'web-02': 2 }) && same(tally(without(S, 1, 2), 2), { 'web-03': 2 }), shows: ['test is successful'], done: 'web-02 má dvojnásobný podíl a web-03 je záloha',
       result: 'Váhy jsou poměr, ne procenta. S váhami 1 a 2 připadnou z každých tří požadavků dva na web-02.',
       link: ['nginx: weight', upstream('weight')],
-      advice: (S) => `web-01 má být bez voleb, web-02 s \`weight=2\` a web-03 s \`backup\`. Teď z šesti požadavků dostane ${shares(tally(S, 6))}.`,
+      advice: (S) => `web-01 má být bez voleb, web-02 s \`weight=2\` a web-03 s \`backup\`. ${skewed(S, { 'web-01': 1, 'web-02': 2 }) ?? notSpare(S, 3) ?? ''}`.trim(),
     },
     {
       id: 'pomer', title: 'Spočítej podíly', on: 'notebook', window: 1,
@@ -613,7 +649,7 @@ const l4 = {
       why: `web-02 hlásí, že mu odchází disk, a technik ho jde vyměnit. Kurz ti pustil všechny weby a skupina je zase bez voleb. web-01 je dvakrát silnější než web-03. A přibyl server web-04 s adresou \`${ip(4)}\` a hrou na portu 8080, který má být jen záloha.`,
       goals: [
         { text: 'Na web-02 nejde žádný požadavek a služba krypta-web je na něm zastavená.', check: (S) => !running(web(S, 2), 'web') && !group(S).some((one) => one.ip === ip(2) && !one.down) },
-        { text: 'web-01 dostává přesně dvakrát víc požadavků než web-03 a nikdo nedostane chybu.', check: (S) => same(tally(S, 9), { 'web-01': 6, 'web-03': 3 }) },
+        { text: 'web-01 dostává přesně dvakrát víc požadavků než web-03 a nikdo nedostane chybu.', check: (S) => !skewed(S, DOUBLE) },
         { text: 'web-04 odpovídá, jen když nejede ani web-01, ani web-03.', check: (S) => ['web-01', 'web-03'].every((name, i) => !tally(without(S, i ? 3 : 1), 4)['web-04']) && same(tally(without(S, 1, 3), 4), { 'web-04': 4 }) },
         LIVE,
       ],
@@ -630,8 +666,8 @@ const l4 = {
         if (stopped) return `Na web-0${stopped} web neběží. Vypnutý má být jen web-02: \`${service(stopped, 'start')}\`.`;
         const spare = notSpare(S, 4);
         if (spare) return spare;
-        const found = tally(S, 9);
-        return same(found, { 'web-01': 6, 'web-03': 3 }) ? null : `Z devíti požadavků dostane ${shares(found)}. Má to být web-01 šest a web-03 tři.`;
+        const wrong = skewed(S, DOUBLE);
+        return wrong && `${wrong} web-01 má dostávat přesně dvakrát víc než web-03 a nikdo jiný nic.`;
       },
     },
   ],
@@ -652,7 +688,7 @@ const LIE = '192.0.2.99';
 const chained = (S) => view(S, 'notebook')['X-Forwarded-For'] === ME && view(S, 'notebook', { 'x-forwarded-for': LIE })['X-Forwarded-For'] === `${LIE}, ${ME}`;
 const real = (S) => [['notebook', ME], ['venku-01', OUTSIDE]].every(([from, address]) => [{}, { 'x-forwarded-for': LIE }].every((sent) => { const got = view(S, from, sent); return got['X-Real-IP'] === address && got.Host === PLAY; }));
 /** Rada ke kroku, který mění jen způsob výběru: chybí ten, nebo se cestou pokazilo něco jiného? */
-const method = (S, name, how) => (poolOf(loaded(lb(S)), PLAY)?.method !== name ? how : real(S) ? 'Způsob výběru je správně, ale ve skupině mají být web-01 a web-02 na portu 8080, bez dalších voleb. Porovnej soubor s ukázkou v kroku.' : 'Způsob výběru je správně, ale z bloku `location /` zmizely hlavičky, nebo je v nich překlep. Porovnej soubor s ukázkou v kroku.');
+const method = (S, name, how) => (pooled(loaded(lb(S)), PLAY)?.method !== name ? how : real(S) ? 'Způsob výběru je správně, ale ve skupině mají být web-01 a web-02 na portu 8080, bez dalších voleb. Porovnej soubor s ukázkou v kroku.' : 'Způsob výběru je správně, ale z bloku `location /` zmizely hlavičky, nebo je v nich překlep. Porovnej soubor s ukázkou v kroku.');
 const l5 = {
   id: 'skutecna-adresa', title: 'Kdo se ptá a kdo hlídá dveře', about: 'Skutečná adresa hráče v hlavičkách, ip_hash a least_conn, a proč je balancer sám slabé místo.',
   setup: 'Za balancerem běží dva weby. Stránka `/kdo` na nich vypíše, co web o požadavku ví. K tomu máš server venku-01 u jiného poskytovatele, ze kterého se hra zkouší zvenku. Okno 1 je notebook, okno 2 balancer.',
@@ -700,8 +736,8 @@ const l5 = {
       id: 'stejny-server', title: 'Drž hráče u jednoho serveru', on: 'lb-01', window: 2,
       why: 'Některé weby si přihlášení pamatují jen u sebe. Při střídání by hráče druhý server neznal a každým kliknutím by se odhlásil. `ip_hash` vybírá server podle adresy hráče, takže stejná adresa chodí pořád na stejný.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, HASHED], parts: [['ip_hash;', 'první řádek ve skupině; z adresy hráče se spočítá, kam patří']],
-      check: (S) => settled(S) && real(S) && poolOf(loaded(lb(S)), PLAY)?.method === 'ip_hash' && tally(S, 3)['web-01'] === 3 && tally(S, 3, PLAY, 'venku-01')['web-02'] === 3, shows: ['test is successful'], done: 'skupina vybírá podle adresy hráče',
-      result: 'Místo střídání teď rozhoduje adresa. S `ip_hash` nejde použít `backup`, nginx by takové nastavení odmítl.',
+      check: (S) => settled(S) && real(S) && pooled(loaded(lb(S)), PLAY)?.method === 'ip_hash' && tally(S, 3)['web-01'] === 3 && tally(S, 3, PLAY, 'venku-01')['web-02'] === 3, shows: ['test is successful'], done: 'skupina vybírá podle adresy hráče',
+      result: 'Místo střídání teď rozhoduje adresa. Zálohu přes `backup` s `ip_hash` nginx nepodporuje. Když je `ip_hash` ve skupině první jako tady, takové nastavení rovnou odmítne.',
       link: ['nginx: ip_hash', upstream('ip_hash')],
       advice: (S) => method(S, 'ip_hash', 'Do bloku `upstream krypta` patří na první řádek `ip_hash;`.'),
     },
@@ -709,7 +745,7 @@ const l5 = {
       id: 'dva-hraci', title: 'Porovnej dva hráče', on: 'notebook', window: 1,
       why: 'Zeptej se třikrát z notebooku a třikrát z venku-01, který je v jiné síti.',
       command: `${loop(3)}\nssh venku-01 '${loop(3)}'`, parts: [[loop(3), 'tři požadavky od tebe'], ['ssh venku-01 \'…\'', `totéž ze serveru s adresou ${OUTSIDE}`]],
-      check: (S) => seen(S, 'notebook', 'Tady web-01.') && seen(S, 'venku-01', 'Tady web-02.') && poolOf(loaded(lb(S)), PLAY)?.method === 'ip_hash', shows: ['Tady web-02.\nTady web-02.\nTady web-02.'], done: 'každý z vás má svůj server',
+      check: (S) => seen(S, 'notebook', 'Tady web-01.') && seen(S, 'venku-01', 'Tady web-02.') && pooled(loaded(lb(S)), PLAY)?.method === 'ip_hash', shows: ['Tady web-02.\nTady web-02.\nTady web-02.'], done: 'každý z vás má svůj server',
       result: 'Ty jsi vždycky na web-01, venku-01 na web-02. U IPv4 se počítá jen z prvních tří čísel adresy, takže celá firma nebo škola skončí na jednom serveru. A kdo přejde z wifi na mobilní data, změní adresu a může skončit jinde. Lepší je mít přihlášení mimo weby, třeba ve společné databázi.',
       link: ['nginx: stálé spojení přes ip_hash', docs('http/load_balancing', 'nginx_load_balancing_with_ip_hash')],
       advice: (S) => (seen(S, 'notebook', 'Tady web-01.') && !seen(S, 'venku-01', 'Tady') ? 'Tvoje tři odpovědi už máš. Ještě totéž z venku-01.' : null),
@@ -718,7 +754,7 @@ const l5 = {
       id: 'nejmin-prace', title: 'Posílej tam, kde je nejmíň práce', on: 'lb-01', window: 2,
       why: 'Střídání počítá požadavky, ne jak dlouho trvají. Když jeden hráč chce něco pomalého, server je zaměstnaný a stejně dostane další. `least_conn` vybírá server, který má zrovna nejmíň otevřených spojení.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, LEAST], parts: [['least_conn;', 'nahradí řádek s ip_hash; platí jen jeden způsob výběru']],
-      check: (S) => settled(S) && real(S) && poolOf(loaded(lb(S)), PLAY)?.method === 'least_conn' && halves(S), shows: ['test is successful'], done: 'skupina vybírá podle otevřených spojení',
+      check: (S) => settled(S) && real(S) && pooled(loaded(lb(S)), PLAY)?.method === 'least_conn' && halves(S), shows: ['test is successful'], done: 'skupina vybírá podle otevřených spojení',
       result: 'Když jsou na tom servery stejně, `least_conn` je dál střídá.',
       link: ['nginx: least_conn', upstream('least_conn')],
       advice: (S) => method(S, 'least_conn', 'V bloku `upstream krypta` nahraď řádek `ip_hash;` řádkem `least_conn;`.'),
@@ -727,10 +763,13 @@ const l5 = {
       id: 'pomaly', title: 'Zaměstnej jeden server', on: 'notebook', window: 1,
       why: 'Stránka `/zebricek` se počítá 40 vteřin. Pusť ji na pozadí a hned pošli čtyři obyčejné požadavky.',
       command: `curl -s http://${PLAY}/zebricek > /dev/null &\n${loop(4)}`, parts: [['> /dev/null', 'odpověď zahoď'], ['&', 'nech příkaz běžet na pozadí a vrať mi terminál; skutečný Bash k tomu vypíše ještě číslo úlohy'], [loop(4), 'čtyři rychlé požadavky, dokud ten pomalý běží']],
-      check: (S) => busy(S) && poolOf(loaded(lb(S)), PLAY)?.method === 'least_conn' && seen(S, 'notebook', 'Tady web-0'), shows: [(S, output) => new Set(output.match(/web-0\d/g)).size === 1 && (output.match(/web-0\d/g) ?? []).length === 4], done: 'rychlé požadavky se zaměstnanému serveru vyhnuly',
+      check: (S) => pooled(loaded(lb(S)), PLAY)?.method === 'least_conn' && dodged(S) >= 4 && seen(S, 'notebook', 'Tady web-0'), shows: [(S, output) => new Set(output.match(/web-0\d/g)).size === 1 && (output.match(/web-0\d/g) ?? []).length === 4], done: 'rychlé požadavky se zaměstnanému serveru vyhnuly',
       result: 'Všechny čtyři vyřídil jeden server, protože druhý počítal žebříček. Obyčejné střídání by na něj poslalo dva z nich.',
       link: ['nginx: nejmíň spojení', docs('http/load_balancing', 'nginx_load_balancing_with_least_connected')],
-      advice: (S) => (busy(S) ? null : 'Pomalý požadavek už doběhl, nebo neběžel na pozadí. Pusť oba řádky hned za sebou a na konci prvního nezapomeň `&`.'),
+      advice(S) {
+        if (busy(S) > 1) return 'Žebříček teď počítají oba servery, takže se není komu vyhýbat. Počkej, až to dodělají: `sleep 40`. Potom pusť znovu oba řádky, každý jednou.';
+        return busy(S) ? `Žebříček se počítá. Teď, dokud běží, pošli čtyři rychlé požadavky: \`${loop(4)}\`.` : 'Pomalý požadavek teď neběží. Nejdřív pusť první řádek, na konci s `&`, a hned po něm druhý.';
+      },
     },
     {
       id: 'slabe-misto', title: 'Vypni balancer', on: 'notebook', window: 1,
@@ -758,7 +797,7 @@ const l5 = {
       },
       why: `Kolega připravoval balancer na turnaj a nestihl to. web-01 je po údržbě, web-02 dostal ve skupině špatný port a web-03 (\`${ip(3)}\`) má být jen záloha. Hra běží všude na portu 8080. Pořadatelé navíc chtějí vidět skutečné adresy hráčů.`,
       goals: [
-        { text: 'web-01 a web-02 se o hráče rovnoměrně střídají a nikdo nedostane chybu.', check: (S) => same(tally(S, 6), { 'web-01': 3, 'web-02': 3 }) },
+        { text: 'web-01 a web-02 se o hráče rovnoměrně střídají a nikdo nedostane chybu.', check: halves },
         { text: 'web-03 odpovídá, jen když nejede ani web-01, ani web-02.', check: (S) => [1, 2].every((n) => !tally(without(S, n), 4)['web-03']) && same(tally(without(S, 1, 2), 4), { 'web-03': 4 }) },
         { text: `Weby dostanou v X-Real-IP skutečnou adresu hráče a v Host jméno ${PLAY}.`, check: real },
         LIVE,
@@ -774,11 +813,11 @@ const l5 = {
         if (stopped) return `Na web-0${stopped} hra neběží. Podívej se z notebooku na něj: \`ssh web-0${stopped} systemctl status krypta-web\`. Když služba stojí, pusť ji.`;
         const wrong = [1, 2, 3].map((n) => member(S, n)).find((one) => one && one.port !== 8080);
         if (wrong) return `Server \`${wrong.ip}\` je ve skupině s portem ${wrong.port}, hra ale běží na 8080.`;
-        if (poolOf(loaded(lb(S)), PLAY)?.method === 'ip_hash') return '`ip_hash` posílá stejného hráče pořád na stejný server, takže se weby nestřídají. A zálohu s ním nginx neumí.';
+        if (pooled(loaded(lb(S)), PLAY)?.method === 'ip_hash') return '`ip_hash` posílá stejného hráče pořád na stejný server, takže se weby nestřídají. A zálohu s ním nginx neumí.';
         const spare = notSpare(S, 3);
         if (spare) return spare;
-        const found = tally(S, 6);
-        if (!same(found, { 'web-01': 3, 'web-02': 3 })) return `Z šesti požadavků dostane ${shares(found)}. Má to být web-01 tři a web-02 tři.`;
+        const uneven = skewed(S, PAIRED);
+        if (uneven) return `${uneven} web-01 a web-02 mají dostávat stejně a nikdo jiný nic.`;
         const now = view(S, 'notebook');
         return now.Host !== PLAY ? `Web dostává v \`Host\` hodnotu \`${now.Host}\` místo jména hry. Patří tam \`$host\`.` : real(S) ? null : 'Web pořád nezná skutečnou adresu hráče. Chybí mu hlavička `X-Real-IP` s proměnnou `$remote_addr`.';
       },

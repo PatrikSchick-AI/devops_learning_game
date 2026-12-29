@@ -3,7 +3,7 @@
 import * as vfs from './fs.js';
 import { each, fits } from './course-save.js';
 import { restartServer, ss as sockets } from './net.js';
-import { CONF, LOGS, MAIN, fill, isAddress, named, parse, sources } from './nginx-conf.js';
+import { CONF, LOGS, MAIN, fill, isAddress, named, numeric, parse, sources } from './nginx-conf.js';
 import { tunnels } from './openssh.js';
 import { noteSeen, resolveName, stamp } from './world.js';
 
@@ -12,6 +12,7 @@ const VERSION = 'nginx/1.24.0 (Ubuntu)';
 const APP_PORT = 8080;
 const SLOW = 40; // tak dlouho web počítá žebříček
 const LONG = 134; // tak dlouho čeká curl na stroj, který vůbec neodpovídá
+const SILENCE = { 110: 60, 113: 3 }; // a tak dlouho nginx: na stroj, který mlčí, a na adresu, kterou v síti nikdo nemá
 const REASONS = { 200: 'OK', 204: 'No Content', 301: 'Moved Permanently', 302: 'Moved Temporarily', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Temporarily Unavailable', 504: 'Gateway Time-out' };
 export const MAIN_TEXT = `user www-data;
 worker_processes 1;
@@ -43,7 +44,7 @@ export function addBalancer(S, host, text, names = []) {
     '/etc/nginx': vfs.dir(), [CONF]: vfs.dir(), [MAIN]: vfs.file(MAIN_TEXT), [`${CONF}/krypta.conf`]: vfs.file(text), '/var/log/nginx': vfs.dir(), [WELCOME]: vfs.file('<h1>Welcome to nginx!</h1>\n'),
     '/etc/hosts': vfs.file(`127.0.0.1 localhost\n127.0.1.1 ${host.name}\n${names.map((name) => `${S.hosts[name].priv} ${name}\n`).join('')}`),
   });
-  host.lb = { files: {}, pid: 0, serial: 0, failed: false, peers: {} };
+  host.lb = { files: {}, pid: 0, serial: 0, failed: false, peers: {}, given: [] };
   launch(S, host);
 }
 /** Udělá ze serveru web hry. Poslouchá jen na vnitřní adrese, zvenku se na něj nikdo nedostane. */
@@ -53,11 +54,15 @@ export function addSite(S, host) {
   startSite(S, host);
 }
 const spawn = (host, part, user, cmd) => { host.nextPid = (host.nextPid ?? 900) + 1; host.procs.push({ pid: host.nextPid, user, cmd, part }); return host.nextPid; };
-export const startSite = (S, host) => { if (!running(host, 'web')) { spawn(host, 'web', 'www-data', `/usr/local/bin/krypta-web --listen ${host.priv}:${APP_PORT}`); record(S, host, 'krypta-web.service', 'krypta-web', `naslouchám na ${host.priv}:${APP_PORT}`); } };
+export const startSite = (S, host) => { if (!running(host, 'web')) { changed(S); spawn(host, 'web', 'www-data', `/usr/local/bin/krypta-web --listen ${host.priv}:${APP_PORT}`); record(S, host, 'krypta-web.service', 'krypta-web', `naslouchám na ${host.priv}:${APP_PORT}`); } };
 const kill = (host, part) => { host.procs = host.procs.filter((one) => one.part !== part && one.part !== `${part}:worker`); };
+/** Na síti se něco změnilo: odpovědi, které balancer dal předtím, o ní už nic neříkají. */
+const changed = (S) => { for (const { lb } of Object.values(S.hosts)) if (lb) lb.given = []; };
+/** Co balancer od poslední změny odpověděl stroji `from`: [{ by: web, dodged: vyhnul se výběr zaměstnanému serveru? }]. */
+export const given = (S, from) => Object.values(S.hosts).flatMap(({ lb }) => lb?.given ?? []).filter((one) => one.from === from);
 /** Běží na stroji `nginx` nebo `web`? */
 export const running = (host, part) => host.procs.some((one) => one.part === part);
-export const stopSite = (S, host) => { kill(host, 'web'); record(S, host, 'krypta-web.service', 'systemd', 'Stopped krypta-web.service - Web hry Krypta.'); };
+export const stopSite = (S, host) => { changed(S); kill(host, 'web'); record(S, host, 'krypta-web.service', 'systemd', 'Stopped krypta-web.service - Web hry Krypta.'); };
 const record = (S, host, unit, from, text) => { host.journal = [...host.journal, { unit, t: S.clock, from: from === 'systemd' ? 'systemd[1]' : `${from}[${host.nextPid}]`, text }].slice(-120); };
 
 const own = (host) => [host.ip, host.priv];
@@ -69,7 +74,7 @@ export const loaded = (host) => (running(host, 'nginx') ? parse(host.lb.files, o
 /** Načte nastavení z disku do běžícího nginxu. Počítadla skupin začínají znovu, protože je mají na starosti noví workeři. */
 function adopt(host, conf) {
   const files = sources(host);
-  Object.assign(host.lb, { files: Object.fromEntries([...conf.used, '/etc/hosts'].filter((path) => Object.hasOwn(files, path)).map((path) => [path, files[path]])), peers: {}, failed: false });
+  Object.assign(host.lb, { files: Object.fromEntries([...conf.used, '/etc/hosts'].filter((path) => Object.hasOwn(files, path)).map((path) => [path, files[path]])), peers: {}, given: [], failed: false });
   host.procs = host.procs.filter(({ part }) => part !== 'nginx:worker');
   spawn(host, 'nginx:worker', 'www-data', 'nginx: worker process');
   for (const path of Object.values(LOGS)) if (host.fs[path]?.t !== 'f') host.fs[path] = vfs.file('', 'www-data', 0o640);
@@ -192,9 +197,9 @@ function placeFor(site, path) {
   const places = site.places.filter((one) => (one.kind === '=' ? path === one.path : path.startsWith(one.path)));
   return places.find(({ kind }) => kind === '=') ?? places.sort((a, b) => b.path.length - a.path.length)[0] ?? site;
 }
-/** Skupina serverů, kam nastavení `conf` posílá jméno, nebo null. */
-export function poolOf(conf, name) {
-  const site = conf && !conf.error ? siteFor(conf, '0.0.0.0', 80, name) : null;
+/** Skupina serverů, kam nastavení `conf` posílá jméno, když se na něj někdo zeptá na adrese `address`, nebo null. */
+export function poolOf(conf, name, address) {
+  const site = conf && !conf.error ? siteFor(conf, address, 80, name) : null;
   return site && !site.returns ? placeFor(site, '/').pass?.group ?? null : null;
 }
 
@@ -226,12 +231,15 @@ function nginxAnswer(S, host, request, depth) {
     const text = path === '/' ? vfs.textAt(host.fs, WELCOME) : undefined;
     answer = text === undefined ? page(path === '/' ? 403 : 404) : { code: 200, type: 'text/html', body: text, size: bytes(text) };
   }
+  if (answer.by) lb.given = [...lb.given, { from: request.asker, by: answer.by, dodged: Boolean(answer.dodged) }].slice(-60);
   append(host, LOGS.access, `${from} - - [${accessTime(S.clock)}] "${method} ${path}${query} HTTP/1.1" ${answer.code} ${method === 'HEAD' ? 0 : answer.size} "-" "${headers['user-agent']}"`);
   return { ...answer, server: VERSION };
 }
 
+/** Hráč se odpovědi nedočkal a zavěsil. nginx to zapíše jako 499. */
+const GONE = { code: 499, type: '', body: '', size: 0, gone: true };
 /** Předá požadavek serveru ze skupiny. Když se s ním nespojí, zkusí další, dokud nějaký zbývá. */
-function forward(S, host, { place, values, log, path, query, method, headers, from }, depth) {
+function forward(S, host, { place, values, log, path, query, method, headers, from, until = Infinity }, depth) {
   const { group, uri } = place.pass;
   const target = (uri === null ? path : uri + path.slice(place.path.length)) + query;
   const level = [place, place.parent, place.parent.parent].find((one) => one?.headers);
@@ -245,17 +253,23 @@ function forward(S, host, { place, values, log, path, query, method, headers, fr
     const { server, state } = peer;
     host.lb.serial += 1;
     const got = depth > 3 ? { broken: 104 } : dial(S, host, server.ip, server.port, { path: target.split('?')[0], query, method, headers: sent }, depth + 1);
+    const wait = got.took ?? SILENCE[got.broken] ?? 0;
+    const patience = until - S.clock;
     if (!got.broken) {
       if (!pick.single && state.accessed < state.checked) state.fails = 0;
-      state.open = [...state.open.filter((until) => until > S.clock), ...(got.took ? [S.clock + got.took] : [])];
-      return got;
+      const open = (one) => one.open.filter((end) => end > S.clock);
+      const dodged = peers.some((other) => other.state !== state && open(other.state).length > open(state).length);
+      state.open = [...open(state), ...(wait ? [S.clock + Math.min(wait, patience)] : [])];
+      return wait > patience ? GONE : { ...got, dodged };
     }
-    if (got.broken === 113) S.clock += 3;
-    log({ 104: 'recv() failed (104: Connection reset by peer) while reading response header from upstream', 111: 'connect() failed (111: Connection refused) while connecting to upstream', 113: 'connect() failed (113: No route to host) while connecting to upstream' }[got.broken], `http://${server.ip}:${server.port}${target}`);
-    if (pick.single) return page(502);
+    if (wait > patience) { S.clock = until; return GONE; }
+    S.clock += wait;
+    log({ 104: 'recv() failed (104: Connection reset by peer) while reading response header from upstream', 110: 'upstream timed out (110: Connection timed out) while connecting to upstream', 111: 'connect() failed (111: Connection refused) while connecting to upstream', 113: 'connect() failed (113: No route to host) while connecting to upstream' }[got.broken], `http://${server.ip}:${server.port}${target}`);
+    const failed = page(got.broken === 110 ? 504 : 502);
+    if (pick.single) return failed;
     Object.assign(state, { fails: state.fails + 1, accessed: S.clock, checked: S.clock });
     if (server.max_fails) state.effective = Math.max(0, state.effective - Math.trunc(server.weight / server.max_fails));
-    if (left === 1) return page(502);
+    if (left === 1) return failed;
   }
   log('no live upstreams while connecting to upstream', `http://${group.name}${target}`);
   return page(502);
@@ -270,7 +284,7 @@ function dial(S, from, address, port, request, depth = 0) {
   const inside = address.startsWith('10.');
   if (inside && !from.priv) return { broken: 110 };
   if (!target?.up) return { broken: inside ? 113 : 110 };
-  const asked = { ...request, address, port, from: sourceOf(from, target, address) };
+  const asked = { ...request, address, port, from: sourceOf(from, target, address), asker: from.name };
   if (target.lb && loaded(target)?.sites.some(({ listen }) => listen.some((one) => one.port === port && ['0.0.0.0', address].includes(one.ip)))) {
     return nginxAnswer(S, target, asked, depth);
   }
@@ -288,9 +302,9 @@ export function probe(S, from, name, { path = '/', count = 1, headers = {} } = {
 
 // ---------------------------------------------------------------- curl
 
-const CURL_VALUES = { o: 'file', output: 'file', w: 'format', 'write-out': 'format', m: 'limit', 'max-time': 'limit', 'connect-timeout': 'limit', H: 'header', header: 'header', X: 'method', request: 'method', A: 'agent', 'user-agent': 'agent' };
+const CURL_VALUES = { o: 'file', output: 'file', w: 'format', 'write-out': 'format', m: 'limit', 'max-time': 'limit', 'connect-timeout': 'connect', H: 'header', header: 'header', X: 'method', request: 'method', A: 'agent', 'user-agent': 'agent' };
 const CURL_FLAGS = { silent: 's', 'show-error': 'S', location: 'L', insecure: 'k', fail: 'f', include: 'i', head: 'I', verbose: 'v', 'no-progress-meter': 's' };
-const addressOf = (S, host, name) => (isAddress(name) ? name : named(vfs.textAt(host.fs, '/etc/hosts'), name) ?? resolveName(S, name)?.ip ?? null);
+const addressOf = (S, host, name) => numeric(name) ?? named(vfs.textAt(host.fs, '/etc/hosts'), name) ?? resolveName(S, name)?.ip ?? null;
 
 /** Volby curl. Vrací { flags, given, headers, urls }, nebo { trouble }. */
 function curlArgs(args) {
@@ -324,13 +338,25 @@ const headText = ({ code, server, type, size, location }, clock) => `HTTP/1.1 ${
 /** Co měl hráč v tomhle kroku na obrazovce z odpovědí na dotazy ze stroje `from`. */
 export const webKey = (S, from) => `http:${S.course.step}:${from}`;
 
+/** Rozebere adresu jako curl 8.5. Vrací její části, nebo { refused: [číslo chyby, text] }. */
+function readUrl(url) {
+  const bad = (why, number = 3) => ({ refused: [number, why] });
+  if (!url || /[\s\p{Cc}]/u.test(url)) return bad('URL rejected: Malformed input to a URL function');
+  const [, given, rest] = /^(?:([a-z][a-z\d+.-]*):\/{1,3})?(.*)$/i.exec(url);
+  const scheme = given?.toLowerCase() ?? 'http';
+  if (['ftp', 'ftps', 'file', 'ws', 'wss', 'scp', 'sftp'].includes(scheme) || /[[\]{}@]/.test(url)) return { strange: true };
+  if (!['http', 'https'].includes(scheme)) return bad(`Protocol "${given}" not supported or disabled in libcurl`, 1);
+  const [, place, path, query = ''] = /^([^/?#]*)([^?#]*)(\?[^#]*)?/.exec(rest);
+  const [, host, port] = /^([^:]*)(?::(.*))?$/.exec(place);
+  if (port === '' ? !given : port && (!/^\d+$/.test(port) || Number(port) > 65535)) return bad('URL rejected: Port number was not a decimal number between 0 and 65535');
+  if (!host) return bad('URL rejected: No host part in the URL');
+  if (/[%!\\$'"^`*<>=;,+&()]/.test(host)) return bad('URL rejected: Bad hostname');
+  return { scheme, name: numeric(host) ?? host, port: port ? Number(port) : scheme === 'https' ? 443 : 80, path: path || '/', query };
+}
 function fetchOne(ctx, url, { flags, given, headers }, hops = 0) {
   const { S, H: host } = ctx;
-  const match = /^(?:(\w+):\/\/)?([^/:?#]+)(?::(\d+))?(\/[^?#]*)?(\?[^#]*)?/.exec(url);
-  const scheme = match?.[1]?.toLowerCase() ?? 'http';
-  if (!match || !['http', 'https'].includes(scheme)) { ctx.err(match ? `simulátor: curl umí jen http, ${scheme} ne\n` : 'curl: (3) URL using bad/illegal format or missing URL\n'); return match ? 1 : 3; }
-  const [, , name, , path = '/', query = ''] = match;
-  const port = Number(match[3] ?? (scheme === 'https' ? 443 : 80));
+  const { scheme, name, port, path, query, refused, strange } = readUrl(url);
+  if (strange) { ctx.err(`simulátor: curl umí jen adresy http bez jména a závorek, ${url} ne\n`); return 1; }
   const talk = (text) => { if (flags.has('v')) ctx.err(text); };
   const format = (code) => { if (given.format !== undefined) { const text = given.format.replaceAll('%{http_code}', String(code).padStart(3, '0')).replaceAll('\\n', '\n'); noteSeen(S, webKey(S, ctx.host), text); ctx.out(text); } };
   const complain = (number, text) => {
@@ -338,17 +364,25 @@ function fetchOne(ctx, url, { flags, given, headers }, hops = 0) {
     noteSeen(S, webKey(S, ctx.host), `curl: (${number}) ${text}`);
     return number;
   };
+  if (refused) { format(0); return complain(...refused); }
   const address = addressOf(S, host, name);
   if (!address) { format(0); return complain(6, `Could not resolve host: ${name}`); }
   if (!isAddress(name)) talk(`* Host ${name}:${port} was resolved.\n* IPv6: (none)\n* IPv4: ${address}\n`);
   talk(`*   Trying ${address}:${port}...\n`);
   const method = given.method?.toUpperCase() ?? (flags.has('I') ? 'HEAD' : 'GET');
-  const sent = { host: name + (match[3] && port !== 80 ? `:${port}` : ''), 'user-agent': given.agent ?? 'curl/8.5.0', accept: '*/*', ...headers };
+  const sent = { host: name + (port !== (scheme === 'https' ? 443 : 80) ? `:${port}` : ''), 'user-agent': given.agent ?? 'curl/8.5.0', accept: '*/*', ...headers };
   const tunnel = address.startsWith('127.') ? tunnels(S).find((one) => one.client === ctx.host && one.port === port) : null;
   const clock = S.clock;
-  const got = dial(S, tunnel ? S.hosts[tunnel.host] : host, address, tunnel?.toPort ?? port, { path, query, method, headers: sent });
+  const patience = Number(given.limit) || Infinity;
+  const got = dial(S, tunnel ? S.hosts[tunnel.host] : host, address, tunnel?.toPort ?? port, { path, query, method, headers: sent, until: clock + patience });
+  if (ctx.background) S.clock = clock;
+  if (got.gone || got.took > patience) {
+    if (!ctx.background) S.clock = clock + patience;
+    format(0);
+    return complain(28, `Operation timed out after ${patience * 1000} milliseconds with 0 bytes received`);
+  }
   if (got.broken) {
-    const limit = Number(given.limit) || Infinity;
+    const limit = Math.min(patience, Number(given.connect) || Infinity);
     const wait = Math.min({ 110: LONG, 113: 3 }[got.broken] ?? 0, limit);
     if (!ctx.background) S.clock += wait;
     format(0);
@@ -495,6 +529,7 @@ function service(part, ctx, verb, name, deny) {
     say(`${verb === 'reload' ? 'Reloaded' : 'Started'} ${name} - ${about}.`);
     return 0;
   }
+  changed(S);
   const pid = (host.nextPid += 1);
   noteSeen(S, `job:${S.course.step}`, `Job for ${name} failed`);
   record(S, host, name, 'nginx', conf.error.startsWith('simulátor') ? conf.error : `${errorTime(S.clock)} [emerg] ${pid}#${pid}: ${conf.error}`);
@@ -531,6 +566,6 @@ export const whole = ({ hosts }, model) => Object.entries(model.hosts).every(([n
   const { [name]: host } = hosts;
   if (site && host?.site?.port !== site.port) return false;
   if (!lb) return true;
-  return fits({ files: each('string'), pid: 'number', serial: 'number', failed: 'boolean', peers: each([PEER]) }, host?.lb) && typeof host.nextPid === 'number'
+  return fits({ files: each('string'), pid: 'number', serial: 'number', failed: 'boolean', peers: each([PEER]), given: [{ from: 'string', by: 'string', dodged: 'boolean' }] }, host?.lb) && typeof host.nextPid === 'number'
     && (!running(host, 'nginx') || (!parse(host.lb.files, own(host)).error && host.procs.some(({ part, pid }) => part === 'nginx:worker' && typeof pid === 'number')));
 });

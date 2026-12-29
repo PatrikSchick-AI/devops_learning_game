@@ -290,7 +290,7 @@ const l1 = {
     },
     {
       id: 'precti', title: 'Přečti si nastavení', on: 'lb-01',
-      why: `Hlavní soubor \`${MAIN}\` si sám načte všechno, co v \`${CONF}\` končí na \`.conf\`. Každý web tak může mít vlastní soubor.`,
+      why: `Hlavní soubor \`${MAIN}\` si sám načte všechno, co v \`${CONF}\` končí na \`.conf\` a nezačíná tečkou. Každý web tak může mít vlastní soubor.`,
       command: `cat ${FILE}`, parts: [[FILE, 'nastavení webu hry']],
       check: (S) => (S.facts[`read:lb-01:${FILE}`] ?? '').includes('server_name'), shows: ['listen 80;', `server_name ${PLAY};`, 'location / {'], done: 'víš, co nginx o webu hry ví',
       result: 'Blok `server` je jeden web. `listen` říká, na jakém portu poslouchá, `server_name`, pro jaké jméno platí. `location /` platí pro všechny cesty, které začínají lomítkem, tedy pro každou. Uvnitř je zatím jen `return`: hotová odpověď, kterou nginx vrátí sám.',

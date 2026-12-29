@@ -428,7 +428,8 @@ test('zastavený nginx rozdělaný požadavek nedokončí ani nezapíše, při r
   }
 });
 
-test('rada o souboru navíc ví, že soubor s tečkou na začátku nginx nečte', async () => {
+test('rada o souboru navíc ví, že soubor s tečkou na začátku nginx nečte, a lekce to říká taky', async () => {
+  assert.match(LESSONS[0].steps.find(({ id }) => id === 'precti').why, /končí na `\.conf` a nezačíná tečkou/);
   for (const [name, wanted] of [['.krypta', /`\S+\/\.krypta\.conf`, ale nginx ho nečte/], ['krypta2', /`\S+\/krypta2\.conf` a nginx ho čte taky/]]) {
     const S = await atStep('jedny-dvere', 'predej');
     write(S, course.stepOf(S).file[1], FILE.replace('krypta', name));

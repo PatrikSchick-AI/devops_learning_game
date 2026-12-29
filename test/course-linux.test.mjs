@@ -716,6 +716,10 @@ test('rada neopravuje, co už platí, a u chyby pojmenuje pravou příčinu', as
     ['uzivatele', 'skupina', ['sudo groupadd mapy; sudo usermod -aG jana mapy'], /přehozené: za `-aG` patří nejdřív skupina/],
     ['soubory', 'cp-r', ['mv ~/pokus ~/pokus-zaloha; ls ~/pokus-zaloha'], /`cp -r ~\/pokus-zaloha ~\/pokus`/],
     ['soubory', 'sam', ['cp -r ~/stahovani ~/zaloha; mv ~/stahovani/drak.map ~/mapy'], /`mv ~\/mapy ~\/stahovani\/drak\.map`.*`mkdir ~\/mapy`/],
+    ['soubory', 'rm', ['rm ~/pokus'], /ta má zůstat.*`rm ~\/pokus\/test\.ini`/],
+    ['uzivatele', 'sam', ['sudo useradd grafici'], /`grafici` je teď účet.*„Začít úkol znovu“/],
+    ['prava', 'x', ['sudo ./uklid.sh'], /není, nebo mu chybí právo `x`/],
+    ['sluzby', 'sam', ['sudo useradd -r turnaj; sudo chown turnaj /srv/turnaj/config.ini; pkill turnaj-server', ['/etc/systemd/system/turnaj.service', unit('[Service]').replace('/srv/turnaj\n', '/srv/krypta-test\n')], 'sudo systemctl enable --now turnaj', 'journalctl -u turnaj -n 20'], /Do `WorkingDirectory=` patří `\/srv\/turnaj`/],
     ['prava', 'sam', ['sudo -u nobody cat /srv/turnaj/losovani.sh'], /Odmítnutý je účet `nobody`, ne ty/],
     ['sluzby', 'enable', ['sudo systemctl enable kripta'], /`kripta\.service` systemd nezná/],
     ['sluzby', 'sam', ['sudo useradd -r turnaj; pkill turnaj-server', ['/etc/systemd/system/turnaj.service', unit('[Servce]')], 'sudo systemctl daemon-reload', 'sudo systemctl enable --now turnaj'], /soubor služby nevzal/],
@@ -739,6 +743,28 @@ test('výklad mluví o výpisu jen k tomu, kdo napsal, co krok ukazuje', async (
     type(S, ...lines);
     assert.deepEqual(S.course.apart, [step], lines.join('; '));
   }
+});
+
+test('kdo přesune mapu dřív, než založí složku nebo zálohu, dojde podle postupu do konce', async () => {
+  for (const slip of ['mv ~/stahovani/drak.map ~/mapy', 'mv ~/stahovani/labyrint.map ~/zaloha', 'mv ~/stahovani/drak.map ~/zaloha; mv ~/zaloha ~/zaloha_stary', 'cp ~/stahovani/drak.map ~/zaloha']) {
+    const { box, screen, player } = await atTask('soubory');
+    screen.type(slip);
+    screen.help();
+    await player.follow();
+    assert.ok(box.S.course.finished, `${slip}: ${box.S.course.advice}`);
+  }
+});
+
+test('řádek z logu není hráčova chyba a zastavení se v pokusech o start neopakuje', () => {
+  const { S } = at('sluzby', 'oprava');
+  assert.match(type(S, 'journalctl -u krypta-test -n 20'), /config\.ini: Permission denied/);
+  assert.equal(S.course.advice, null);
+  const { S: box } = at('sluzby', 'sam');
+  save(box, '/etc/systemd/system/krypta-test.service', S.hosts['vps-01'].fs['/etc/systemd/system/krypta-test.service'].c.replace('User=deploy', 'User=nikdo'));
+  type(box, 'sudo systemctl daemon-reload', 'sudo systemctl restart krypta-test');
+  assert.equal(type(box, 'journalctl -u krypta-test -n 60').split('Scheduled restart job, restart counter is at 1.').at(-1).match(/Stopp|Deactivated/g), null);
+  type(box, 'chmod 644 /srv/turnaj; sudo chown deploy /srv/turnaj; chmod 644 /srv/turnaj; mkdir -p ~/x/y; chmod 644 ~/x');
+  assert.match(type(box, 'ls -l ~/x'), /^d\?{9} /m);
 });
 
 test('zavřít složku služby před ostatními je správné řešení, ne závada', async () => {

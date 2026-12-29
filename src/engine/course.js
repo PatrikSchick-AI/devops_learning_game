@@ -104,7 +104,7 @@ function advise(S, output) {
   const step = stepOf(S);
   if (!step) return null;
   const topic = topicOf(S);
-  const said = topic.advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, topic.errors);
+  const said = topic.advice?.(S, step, output) ?? step.advice?.(S, output) ?? explain(output, topic.errors, topic.logs ? lastOutput(S, 'err') : output);
   return !(S.course.tries >= 2) || S.mode || S.course.missed || said?.includes('„Od začátku“') ? said : [said, STUCK].filter(Boolean).join(' ');
 }
 
@@ -194,7 +194,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   }
   return settle(S, lastOutput(S));
 }
-const lastOutput = (S) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('').slice(-20000); // chyba je na konci a delší výpis by se prohledával zbytečně
+const lastOutput = (S, kind) => S.term.slice(S.term.findLastIndex(({ k }) => k === 'cmd') + 1).filter(({ k }) => !kind || k === kind).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('').slice(-20000); // chyba je na konci a delší výpis by se prohledával zbytečně
 
 const WINDOW_COMMAND = /^\s*okno\s+([12])\s*$/;
 export const accepts = (S, text) => !S.mode || WINDOW_COMMAND.test(text);

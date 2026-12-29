@@ -56,7 +56,7 @@ const blocks = (node) => (node.t === 'd' ? 4 : Math.ceil(vfs.sizeOf(node) / 4096
 /** Zarovnané řádky `ls -l`. Šířky sloupců se řídí nejdelší hodnotou. */
 function details(ctx, items, human) {
   const cells = items.map(({ name, node, path }) => {
-    if (!node) return ['-?????????', '?', '?', '?', '?', '           ?', name];
+    if (!node) return [`${ctx.fs[path]?.t === 'd' ? 'd' : '-'}?????????`, '?', '?', '?', '?', '           ?', name];
     const links = node.t === 'd' ? 2 + vfs.children(ctx.fs, path).filter((one) => ctx.fs[inside(path, one)].t === 'd').length : 1;
     const size = vfs.sizeOf(node);
     return [vfs.modeText(node), String(links), node.o, groupOf(ctx.fs, node), human ? vfs.human(size) : String(size), changed(node, ctx.S.clock), name];
@@ -676,7 +676,8 @@ function strangeKeys(text) {
 function afterStart(ctx, name, last) {
   const { S, H: host } = ctx;
   const unit = host.units[name];
-  const fresh = host.journal.slice(host.journal.indexOf(last) + 1).filter((one) => one.unit === name);
+  const rows = host.journal.slice(host.journal.indexOf(last) + 1).filter((one) => one.unit === name);
+  const fresh = rows.slice(Math.max(0, rows.findIndex(({ text }) => text.startsWith('Started ')))); // zastavení té předchozí se neopakuje
   const [, how] = fresh.map(({ text }) => /^Main process exited, (code=exited, status=\S+)$/.exec(text)).find(Boolean) ?? [];
   if (!how) return;
   unit.main = { started: S.clock, pid: unit.main?.pid ?? (host.nextPid += 7), ended: S.clock, how };

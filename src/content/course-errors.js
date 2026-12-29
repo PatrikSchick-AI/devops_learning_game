@@ -34,10 +34,10 @@ const ERRORS = [
   [/Permission denied(?!, please)/, 'Na tohle nemáš jako obyčejný uživatel práva. U souborů v /etc pomůže `sudo` na začátku příkazu.'],
 ];
 
-/** Vysvětlení poslední chyby, nebo null. Přednost mají `own`, chyby tématu. Rady, které na notebooku něco přesouvají, sem nepatří: ty zná jen téma, viz `repair`. */
-export function explain(output, own = []) {
-  for (const [pattern, text] of [...own, ...ERRORS]) {
-    const match = pattern.exec(output);
+/** Vysvětlení poslední chyby, nebo null. Přednost mají `own`, chyby tématu. Společné se hledají jen v `errors`, když je téma zná zvlášť: řádek z logu není hráčova chyba. Rady, které na notebooku něco přesouvají, sem nepatří: ty zná jen téma, viz `repair`. */
+export function explain(output, own = [], errors = output) {
+  for (const [pattern, text, where = output] of [...own, ...ERRORS.map((one) => [...one, errors])]) {
+    const match = pattern.exec(where);
     if (match) return typeof text === 'function' ? text(match) : text;
   }
   return null;

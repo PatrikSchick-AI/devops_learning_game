@@ -56,6 +56,8 @@ const websOf = (S) => Object.values(S.hosts).filter((host) => host.site);
 const seen = (S, from, ...pieces) => pieces.every((piece) => (S.facts[webKey(S, from)] ?? '').includes(piece));
 /** Viděl hráč v tomhle kroku, jak dopadlo `nginx -t`? */
 const tested = (S, how) => (S.facts[testKey(S)] ?? '').includes(`test ${how}`);
+/** Viděl hráč v tomhle kroku, že systemctl načtení odmítl? */
+const refusedReload = (S) => (S.facts[`job:${S.course.step}`] ?? '').includes('Job for nginx.service failed');
 const log = (S) => S.facts[`read:lb-01:${LOGS.error}`] ?? '';
 /** Běží nginx s tím, co je na disku? Teprve potom nastavení přežije restart. */
 function settled(S) {
@@ -67,7 +69,10 @@ function settled(S) {
 /** Kdo by odpověděl na `count` dotazů za sebou: { 'web-01': 3, 502: 1 }. Zkouší se na kopii světa. */
 function tally(S, count, name = PLAY, from = 'notebook') {
   const found = {};
-  for (const { by, code, broken } of probe(S, from, name, { count })) found[by ?? code ?? `chyba ${broken}`] = (found[by ?? code ?? `chyba ${broken}`] ?? 0) + 1;
+  for (const { by, code, broken } of probe(S, from, name, { count })) {
+    const who = (code === 200 && by) || (code ?? `chyba ${broken}`);
+    found[who] = (found[who] ?? 0) + 1;
+  }
   return found;
 }
 const same = (found, wanted) => Object.keys(found).length === Object.keys(wanted).length && Object.entries(wanted).every(([who, count]) => found[who] === count);
@@ -75,6 +80,14 @@ const shares = (found) => Object.entries(found).map(([who, count]) => `${/^\d/.t
 /** Servery skupiny, do které jde hra: jejich adresy, porty a volby. */
 const group = (S, conf = loaded(lb(S))) => poolOf(conf, PLAY)?.servers ?? [];
 const member = (S, n, conf) => group(S, conf).find((one) => one.ip === ip(n));
+/** Proč web-0`n` ještě není záloha, nebo null. */
+function notSpare(S, n) {
+  const one = member(S, n);
+  if (!one) return `Ve skupině ještě není web-0${n}, má tam být jako záloha.`;
+  if (one.port !== 8080) return `web-0${n} je ve skupině s portem ${one.port}, hra na něm ale běží na 8080.`;
+  if (one.down) return `web-0${n} je odstavený přes \`down\`, takže nedostane nikoho, ani když ostatní spadnou. Zálohu z něj udělá volba \`backup\`.`;
+  return one.backup ? null : `web-0${n} teď dostává hráče normálně. Zálohu z něj udělá volba \`backup\`.`;
+}
 const knows = (S, name) => Boolean(loaded(lb(S))?.sites.some(({ names }) => names.includes(name)));
 const busy = (S) => Object.values(lb(S).lb.peers).flat().some(({ open }) => open.some((until) => until > S.clock));
 /** Tenhle svět po výpadku některých webů. Hráči se nic nezmění. */
@@ -103,7 +116,7 @@ const MEANINGS = [
   [/invalid URL prefix/, 'Adresa za `proxy_pass` musí začínat `http://`.'],
   [/upstream "(.+?)" may not have port/, (match) => `Za jméno skupiny \`${match[1]}\` se port nepíše. Porty jsou u jednotlivých serverů uvnitř skupiny.`],
   [/invalid (?:port|host) in upstream "(.+?)"/, (match) => `Adresa \`${match[1]}\` není v pořádku. Ve skupině má tvar adresa:port, bez \`http://\` a bez lomítka.`],
-  [/duplicate upstream "(.+?)"/, (match) => `Skupina \`${match[1]}\` je v nastavení dvakrát. Nech jen jednu.`],
+  [/duplicate upstream "(.+?)"/, (match) => `Skupina \`${match[1]}\` je v nastavení dvakrát, třeba ve dvou souborech. Nech jen jednu.`],
   [/duplicate location "(.+?)"/, (match) => `Blok \`location ${match[1]}\` je u jednoho webu dvakrát. Nech jen jeden.`],
   [/a duplicate /, 'Stejný `listen` je v nastavení dvakrát.'],
   [/"(.+?)" directive is duplicate/, (match) => `Direktiva \`${match[1]}\` smí být v jednom bloku jen jednou.`],
@@ -150,7 +163,9 @@ function advice(S, step, output) {
   // Příkaz se ani nedostal k nginxu: chybí sudo, je v něm překlep, nebo je na špatném stroji.
   if (/sudo|command not found|No such file|curl: \((6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
   // V kroku se `loose` se má soubor lišit od běžícího nastavení, s `loose: 'off'` má nginx dokonce stát.
-  return (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
+  const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
+  const stray = step.file && Object.keys(lb(S).fs).find((path) => path.startsWith(`${CONF}/`) && path.endsWith('.conf') && path !== FILE);
+  return told && stray ? `${told} Ve složce je navíc soubor \`${stray}\` a nginx ho čte taky. Jestli vznikl překlepem ve jméně, patří jeho obsah do \`${FILE}\`.` : told;
 }
 /** Web, který stojí, i když ho žádný krok lekce zastavit nenechal. Úkol, ve kterém se weby zastavují nebo pouštějí, si to řekne sám. */
 function asleep(S, step) {
@@ -286,7 +301,7 @@ const l1 = {
       advice(S) {
         const [chat, play] = [tally(S, 1, CHAT), tally(S, 1)];
         if (!play['web-01']) return `Na \`${PLAY}\` už neodpovídá web-01. Původní blok \`server\` má zůstat, jak byl, nový patří až pod něj.`;
-        return chat['web-01'] ? `Na \`${CHAT}\` odpovídá web-01, protože pro to jméno nginx nemá vlastní blok a vzal první. Přidej druhý blok \`server\` se \`server_name ${CHAT};\`.` : chat['web-02'] ? null : `Pro \`${CHAT}\` už blok máš, ale web-02 z něj neodpověděl. Zkontroluj adresu \`${ip(2)}\` a port 8080.`;
+        return !knows(S, CHAT) ? `Pro \`${CHAT}\` nginx nemá vlastní blok, a tak použil první, který našel. Přidej druhý blok \`server\` se \`server_name ${CHAT};\`.` : chat['web-02'] ? null : `Pro \`${CHAT}\` už blok máš, ale web-02 z něj neodpověděl. Zkontroluj adresu \`${ip(2)}\` a port 8080, za ním už nic nepatří.`;
       },
     },
   ],
@@ -372,13 +387,13 @@ const l2 = {
       id: 'reload-s-chybou', title: 'Načti chybu schválně', on: 'lb-01', loose: true,
       why: 'Co se stane, když kontrolu vynecháš? Zkus nastavení načíst a hned potom se zeptej hry.',
       command: `sudo systemctl reload nginx\ncurl http://${PLAY}`, parts: [['reload', 'nginx si nastavení nejdřív sám zkontroluje'], ['curl', 'ověří, jestli hra pořád odpovídá']],
-      check: (S) => (S.facts[`job:${S.course.step}`] ?? '').includes('Job for nginx.service failed') && seen(S, 'lb-01', 'Tady web-0'), shows: ['Tady web-0'], done: 'načtení selhalo a hra jede dál',
+      check: (S) => refusedReload(S) && seen(S, 'lb-01', 'Tady web-0'), shows: ['Tady web-0'], done: 'načtení selhalo a hra jede dál',
       result: '`Job for nginx.service failed`: nové nastavení nginx odmítl a nechal běžet staré, takže hráči nic nepoznali. S `restart` by to dopadlo hůř: nginx by se vypnul a s chybou už nenaběhl.',
       link: RELOAD_LINK,
       advice(S) {
         if (!running(lb(S), 'nginx')) return `Nginx teď neběží a s chybou v souboru nenaběhne. Oprav ho v \`${FILE}\` a pusť \`sudo systemctl start nginx\`. Přesně proto se používá \`reload\` a ne \`restart\`. Potom chybu udělej znovu, nebo otevři lekci od začátku.`;
         if (!draft(lb(S)).error) return 'Soubor je teď bez chyby, takže se načetl. Smaž v něm znovu středník za druhým serverem a zkus to ještě jednou.';
-        return seen(S, 'lb-01', 'Tady web-0') ? 'Hra odpovídá. Ještě zkus nastavení načíst: `sudo systemctl reload nginx`.' : 'Načtení selhalo, jak mělo. Ještě se zeptej hry, jestli jede.';
+        return refusedReload(S) ? 'Načtení selhalo, jak mělo. Ještě se zeptej hry, jestli jede.' : 'Chyba v souboru je. Teď zkus nastavení načíst bez kontroly, jen `sudo systemctl reload nginx`.';
       },
     },
     {
@@ -590,7 +605,7 @@ const l4 = {
       link: ['nginx: backup', upstream('backup')],
       advice(S) {
         const up = [1, 2].find((n) => running(web(S, n), 'web'));
-        return up ? `web-0${up} ještě běží, takže záloha nemá důvod naskočit. Zastav ho: \`${service(up, 'stop')}\`.` : null;
+        return up ? `web-0${up} ještě běží, takže záloha nemá důvod naskočit. Zastav ho: \`${service(up, 'stop')}\`.` : `Oba hlavní weby stojí. Teď se zeptej hry: \`curl http://${PLAY}\`.`;
       },
     },
     {
@@ -609,12 +624,12 @@ const l4 = {
       link: ['nginx: volby serveru ve skupině', upstream('server')],
       advice(S) {
         const two = group(S).some((one) => one.ip === ip(2) && !one.down);
-        if (two) return running(web(S, 2), 'web') ? 'Na web-02 pořád chodí hráči. Odstav ho nejdřív na balanceru, teprve potom zastav jeho službu.' : 'Služba na web-02 stojí, ale balancer na něj pořád posílá hráče. Odstav ho ve skupině.';
+        if (two) return running(web(S, 2), 'web') ? 'Balancer pořád smí poslat hráče na web-02. Odstav ho nejdřív tam, teprve potom zastav jeho službu.' : 'Služba na web-02 stojí, ale balancer na něj pořád smí poslat hráče. Odstav ho ve skupině.';
         if (running(web(S, 2), 'web')) return `Na web-02 už nikdo nechodí. Teď na něm můžeš bezpečně zastavit web: \`${service(2, 'stop')}\`.`;
         const stopped = [1, 3, 4].find((n) => !running(web(S, n), 'web'));
         if (stopped) return `Na web-0${stopped} web neběží. Vypnutý má být jen web-02: \`${service(stopped, 'start')}\`.`;
-        const spare = member(S, 4);
-        if (!spare?.backup) return spare ? 'web-04 teď dostává hráče normálně. Zálohu z něj udělá volba `backup`.' : 'Ve skupině ještě není web-04.';
+        const spare = notSpare(S, 4);
+        if (spare) return spare;
         const found = tally(S, 9);
         return same(found, { 'web-01': 6, 'web-03': 3 }) ? null : `Z devíti požadavků dostane ${shares(found)}. Má to být web-01 šest a web-03 tři.`;
       },
@@ -635,7 +650,7 @@ const view = (S, from, headers = {}) => Object.fromEntries([...(probe(S, from, P
 const LIE = '192.0.2.99';
 /** Připisuje balancer adresu hráče za to, co v X-Forwarded-For přišlo? */
 const chained = (S) => view(S, 'notebook')['X-Forwarded-For'] === ME && view(S, 'notebook', { 'x-forwarded-for': LIE })['X-Forwarded-For'] === `${LIE}, ${ME}`;
-const real = (S) => [['notebook', ME], ['venku-01', OUTSIDE]].every(([from, address]) => view(S, from)['X-Real-IP'] === address && view(S, from).Host === PLAY);
+const real = (S) => [['notebook', ME], ['venku-01', OUTSIDE]].every(([from, address]) => [{}, { 'x-forwarded-for': LIE }].every((sent) => { const got = view(S, from, sent); return got['X-Real-IP'] === address && got.Host === PLAY; }));
 /** Rada ke kroku, který mění jen způsob výběru: chybí ten, nebo se cestou pokazilo něco jiného? */
 const method = (S, name, how) => (poolOf(loaded(lb(S)), PLAY)?.method !== name ? how : real(S) ? 'Způsob výběru je správně, ale ve skupině mají být web-01 a web-02 na portu 8080, bez dalších voleb. Porovnej soubor s ukázkou v kroku.' : 'Způsob výběru je správně, ale z bloku `location /` zmizely hlavičky, nebo je v nich překlep. Porovnej soubor s ukázkou v kroku.');
 const l5 = {
@@ -760,7 +775,8 @@ const l5 = {
         const wrong = [1, 2, 3].map((n) => member(S, n)).find((one) => one && one.port !== 8080);
         if (wrong) return `Server \`${wrong.ip}\` je ve skupině s portem ${wrong.port}, hra ale běží na 8080.`;
         if (poolOf(loaded(lb(S)), PLAY)?.method === 'ip_hash') return '`ip_hash` posílá stejného hráče pořád na stejný server, takže se weby nestřídají. A zálohu s ním nginx neumí.';
-        if (!member(S, 3)?.backup) return member(S, 3) ? 'web-03 teď dostává hráče normálně. Má to být jen záloha.' : 'Ve skupině chybí web-03 jako záloha.';
+        const spare = notSpare(S, 3);
+        if (spare) return spare;
         const found = tally(S, 6);
         if (!same(found, { 'web-01': 3, 'web-02': 3 })) return `Z šesti požadavků dostane ${shares(found)}. Má to být web-01 tři a web-02 tři.`;
         const now = view(S, 'notebook');

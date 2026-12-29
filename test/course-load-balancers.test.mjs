@@ -160,16 +160,22 @@ test('polovičaté řešení se nepočítá a rada řekne, co chybí', async () 
   for (const [id, act, advice] of [
     ['jedny-dvere', (S) => { write(S, `${S.hosts['lb-01'].fs[FILE].c}server { listen 80; server_name chat.krypta.example; location / { proxy_pass http://${B}; } }\n`); }, /Soubor je v pořádku, ale nginx pořád běží se starým nastavením.*reload/],
     ['jedny-dvere', (S) => { write(S, `server { listen 80; server_name chat.krypta.example; location / { proxy_pass http://${B}; } }\n`); type(S, LOAD); }, /Na `play\.krypta\.example` už neodpovídá web-01/],
+    ['jedny-dvere', (S) => { write(S, `${S.hosts['lb-01'].fs[FILE].c}server { listen 80; server_name chat.krypta.example; location / { proxy_pass http://${A}; } }\n`); type(S, LOAD); }, /už blok máš, ale web-02 z něj neodpověděl/],
+    ['jedny-dvere', (S) => { write(S, `${S.hosts['lb-01'].fs[FILE].c}server { listen 80; server_name chat.krypta.example; location / { proxy_pass http://${B}/chat; } }\n`); type(S, LOAD); }, /port 8080, za ním už nic nepatří/],
     ['skupina-serveru', (S) => { write(S, conf([A, B, C])); type(S, 'sudo rm /etc/nginx/conf.d/mapa.conf', LOAD); }, /nemá v žádném `server_name`/],
     ['skupina-serveru', (S) => { write(S, conf([A, B, C])); type(S, LOAD); }, /Slovo `proxy_pas` nginx nezná, nejspíš překlep\. Soubor `\/etc\/nginx\/conf\.d\/mapa\.conf`, řádek 6/],
     ['skupina-serveru', (S) => { write(S, conf([A, B, `${C} weight=2`])); type(S, "sudo sed -i 's/pas /pass /' /etc/nginx/conf.d/mapa.conf", LOAD); }, /bez dalších voleb/],
     ['kdyz-server-spadne', (S) => { write(S, conf([A, B])); type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl start krypta-web'); }, /není adresa `10\.0\.0\.13`, na které je web-03/],
     ['kdyz-server-spadne', (S) => { write(S, conf([A, B, C])); type(S, LOAD); }, /web-02 nastavený správně, ale ten spojení odmítá/],
-    ['udrzba-bez-vypadku', (S) => type(S, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'), /balancer na něj pořád posílá hráče/],
+    ['udrzba-bez-vypadku', (S) => type(S, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'), /balancer na něj pořád smí poslat hráče/],
     ['udrzba-bez-vypadku', (S) => { write(S, conf([`${A} weight=2`, `${B} down`, C, `${D} backup`])); type(S, LOAD); }, /Teď na něm můžeš bezpečně zastavit web/],
     ['udrzba-bez-vypadku', (S) => { write(S, conf([`${A} weight=2`, `${B} down`, C, D])); type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'); }, /Zálohu z něj udělá volba `backup`/],
+    ['udrzba-bez-vypadku', (S) => { write(S, conf([`${A} weight=2`, `${B} down`, C, `${D} down`])); type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'); }, /web-04 je odstavený přes `down`, takže nedostane nikoho/],
+    ['udrzba-bez-vypadku', (S) => { write(S, conf([`${A} weight=2`, `${B} down`, C, '10.0.0.14:8081 backup'])); type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'); }, /web-04 je ve skupině s portem 8081/],
     ['udrzba-bez-vypadku', (S) => { write(S, conf([A, `${B} down`, C, `${D} backup`])); type(S, LOAD, 'exit', 'ssh web-02 sudo systemctl stop krypta-web'); }, /Z devíti požadavků dostane/],
     ['skutecna-adresa', (S) => { write(S, conf([A, B, `${C} backup`], { first: 'ip_hash;\n', location: HEADERS })); type(S, LOAD); }, /S `ip_hash` nejde použít `backup`/],
+    ['skutecna-adresa', (S) => { write(S, conf([A, B, `${C} down`])); type(S, LOAD, 'exit', 'ssh web-01 sudo systemctl start krypta-web'); }, /web-03 je odstavený přes `down`/],
+    ['skutecna-adresa', (S) => { write(S, conf([A, B, `${C} backup`], { location: 'proxy_set_header Host $host;\nproxy_set_header X-Real-IP $proxy_add_x_forwarded_for;\n' })); type(S, LOAD, 'exit', 'ssh web-01 sudo systemctl start krypta-web'); }, /nezná skutečnou adresu hráče/],
     ['skutecna-adresa', (S) => { write(S, conf([A, B, `${C} backup`])); type(S, LOAD, 'exit', 'ssh web-01 sudo systemctl start krypta-web'); }, /Web dostává v `Host` hodnotu `krypta` místo jména hry/],
     ['skutecna-adresa', (S) => { write(S, conf([A, B, `${C} backup`], { location: 'proxy_set_header Host $host;\nproxy_set_header X-Real-IP 198.51.100.7;\n' })); type(S, LOAD, 'exit', 'ssh web-01 sudo systemctl start krypta-web'); }, /nezná skutečnou adresu hráče/],
   ]) {
@@ -232,6 +238,16 @@ test('rady mluví o tom, co se opravdu stalo, i při překlepu v adrese a před 
   const direct = await atStep('jedny-dvere', 'zevnitr');
   assert.match(output(direct, 'curl http://10.0.0.111:8080'), /after 3000 ms/);
   assert.match(direct.course.advice, /v síti takový stroj není a v adrese je překlep/);
+  // Překlep ve jméně souboru: nginx přečte oba a rada ten navíc pojmenuje.
+  const named = await atStep('jedny-dvere', 'predej');
+  write(named, course.view(named).step.file.text, '/etc/nginx/conf.d/krytpa.conf');
+  assert.match(named.course.advice, /navíc soubor `\/etc\/nginx\/conf\.d\/krytpa\.conf`.*patří jeho obsah do `\/etc\/nginx\/conf\.d\/krypta\.conf`/);
+  // Kontrola před reloadem se zastaví na `&&`, takže načtení ještě neproběhlo.
+  const refused = await atStep('skupina-serveru', 'reload-s-chybou');
+  type(refused, LOAD);
+  assert.match(refused.course.advice, /Teď zkus nastavení načíst bez kontroly/);
+  type(refused, 'sudo systemctl reload nginx');
+  assert.match(refused.course.advice, /Načtení selhalo, jak mělo/);
   // Hlavička, která adresu nepřipisuje, ale přepisuje, by další krok s podvrženou adresou zavřela.
   const headers = await atStep('skutecna-adresa', 'hlavicky');
   write(headers, course.view(headers).step.file.text.replace('$proxy_add_x_forwarded_for', '$remote_addr'));

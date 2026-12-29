@@ -291,12 +291,12 @@ test('výklad neplatí za popis výpisu, který hráč nemá před sebou', async
     const S = play(await atStep(lesson, id), lines);
     assert.equal(course.view(S).step.id === id, Boolean(advice), `${lesson}.${id}: ${lines.at(-1)}`);
     if (advice) assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}`);
-    else assert.match(course.view(S).just[0].result, /tvůj poslední výpis vypadá jinak/, `${lesson}.${id}`);
+    else assert.match(course.view(S).just[0].result, /tvůj výpis může vypadat jinak/, `${lesson}.${id}`);
   }
   // Jiný zápis se stejným výpisem poznámku nedostane.
   for (const [lesson, id, line] of [['stavy-spojeni', 'restart', 'sudo systemctl restart hra && sudo ss -tanp state CLOSE-WAIT'], ['stavy-spojeni', 'syn-sent', 'ssh vps-02 sudo ss -tanp state syn-sent'], ['port-a-program', 'smycka', 'curl http://localhost:9100'], ['stavy-spojeni', 'navazane', "ssh vps-01 'ss -tan'"]]) {
     const now = course.view(play(await atStep(lesson, id), [line]));
-    assert.ok(now.step.id !== id && !now.just[0].result.includes('vypadá jinak'), `${lesson}.${id}: ${line}`);
+    assert.ok(now.step.id !== id && !now.just[0].result.includes('může vypadat jinak'), `${lesson}.${id}: ${line}`);
   }
 });
 

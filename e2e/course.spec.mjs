@@ -5,6 +5,8 @@ import { SKILLS } from '../src/content/skills.js';
 import { startOf } from '../test/helpers.mjs';
 import { expect, openWith, state, test } from './helpers.mjs';
 
+const SSH = COURSES.find(({ id }) => id === 'ssh');
+
 const openCourse = (page) => page.getByRole('navigation', { name: 'Části hry' }).getByRole('button', { name: 'Kurz' }).click();
 const openTopic = (page, { title }) => page.getByRole('button', { name: `Otevřít téma ${title}` }).click();
 const panel = (page) => page.getByRole('region', { name: 'Kurz', exact: true });
@@ -15,6 +17,7 @@ const read = (page) => page.evaluate(() => {
   const text = (root, query) => root?.querySelector(query)?.innerText.trim() ?? '';
   const all = (root, query) => [...(root?.querySelectorAll(query) ?? [])];
   const step = box.querySelector('.lesson-step');
+  if (box.scrollWidth > box.clientWidth) throw new Error(`krok „${text(step, 'h3')}“ je širší než panel, text vpravo není vidět`);
   const finished = Boolean(step.querySelector('.summary'));
   const help = all(step, '.howto-steps li').map((item) => ({ code: text(item, 'code'), text: [text(item, 'p'), text(item, 'pre')].filter(Boolean).join('\n') }));
   const elsewhere = text(step, '.nudge');
@@ -114,7 +117,7 @@ test('strom dovedností vede rovnou na dané téma a rozdělaná lekce jiného t
     await expect(page.getByRole('button', { name: 'Zahodí se rozdělaná lekce 1 z tématu SSH do hloubky. Opravdu?' })).toBeVisible();
   }
   await page.getByRole('button', { name: 'Výběr témat' }).click();
-  await openTopic(page, COURSES[0]);
+  await openTopic(page, SSH);
   await page.getByRole('button', { name: 'Pokračovat' }).click();
   await expect(panel(page).getByText('Krok 2 z 9')).toBeVisible();
 });
@@ -156,14 +159,14 @@ test('heslo není vidět, chyba se vysvětlí sama a rozdělaná lekce přežije
 test('dokumentace je v kroku i v přehledu a otevírá se mimo hru', async ({ page }) => {
   await page.goto('/');
   await openCourse(page);
-  await openTopic(page, COURSES[0]);
+  await openTopic(page, SSH);
   const docs = page.locator('.all-docs a');
-  await expect(docs).toHaveCount(COURSES[0].sources.length);
+  await expect(docs).toHaveCount(SSH.sources.length);
   await page.getByRole('button', { name: 'Začít', exact: true }).click();
   for (const link of [panel(page).getByRole('link').first()]) {
     await expect(link).toHaveAttribute('target', '_blank');
     await expect(link).toHaveAttribute('rel', /noopener/);
-    await expect(link).toHaveAttribute('href', COURSES[0].lessons[0].steps[0].link[1]);
+    await expect(link).toHaveAttribute('href', SSH.lessons[0].steps[0].link[1]);
   }
 });
 
@@ -177,7 +180,7 @@ for (const [width, height] of [[390, 800], [1024, 768], [1440, 900], [2560, 1440
     await openTopic(page, COURSES.at(-1));
     expect(await fits(), 'přehled lekcí').toBe(true);
     await page.getByRole('button', { name: 'Výběr témat' }).click();
-    await openTopic(page, COURSES[0]);
+    await openTopic(page, SSH);
     await page.getByRole('button', { name: 'Začít', exact: true }).click();
     await screenOf(page).type('cat poznamky.txt');
     expect(await fits()).toBe(true);

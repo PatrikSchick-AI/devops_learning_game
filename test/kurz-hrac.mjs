@@ -82,6 +82,24 @@ export function createPlayer(screen) {
     if (open) await screen.save(edited(open.content, { file, near }));
   }
 
+  /** Postup má hráč pořád před sebou a kurz ho mění podle světa. Pokračuje se řádkem pod tím, který právě napsal; když z postupu zmizel, je na jeho místě další. Řádek `skip` přehlédne. */
+  async function follow(skip = -1) {
+    const bare = ({ code }) => code.split(' && ').at(-1);
+    let { step: { help: rows } } = await screen.view();
+    for (let at = 0, guard = 0; rows[at] && guard < 60; guard += 1) {
+      if (at === skip) {
+        [at, skip] = [at + 1, -1];
+        continue;
+      }
+      const row = rows[at];
+      const window = /V prvním okně/.test(row.text) ? 1 : /V druhém okně/.test(row.text) ? 2 : null;
+      if (window) await screen.window(window);
+      await command(row.code, [row.text]);
+      rows = (await screen.view()).step?.help ?? rows;
+      at = rows.slice(0, at + 1).findLastIndex((one) => bare(one) === bare(row)) + 1 || at;
+    }
+  }
+
   /** Projde otevřenou lekci do konce. `solo` jsou vlastní řešení závěrečného úkolu místo ukázaného postupu. */
   async function lesson(solo = null) {
     seen = [];
@@ -96,11 +114,7 @@ export function createPlayer(screen) {
         if (solo) await solo({ command, screen });
         else {
           await screen.help();
-          for (const { code, text } of (await screen.view()).step.help) {
-            const window = /V prvním okně/.test(text) ? 1 : /V druhém okně/.test(text) ? 2 : null;
-            if (window) await screen.window(window);
-            await command(code, [text]);
-          }
+          await follow();
         }
       } else {
         if (step.window) await screen.window(step.window);
@@ -112,5 +126,5 @@ export function createPlayer(screen) {
     }
     throw new Error('lekce nekončí');
   }
-  return { command, lesson };
+  return { command, follow, lesson };
 }

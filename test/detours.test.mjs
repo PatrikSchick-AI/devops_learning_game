@@ -182,6 +182,13 @@ test('přesunuté .git, a+rX, /dev/null, nohup.out a ping -c', () => {
   assert.match(output(S, 'ping -c 1 vps-01'), /1 packets transmitted, 1 received/);
 });
 
+test('cp -r vynechá, co nesmí číst, a historii cílového repozitáře nechá být', () => {
+  const S = at('m4');
+  run(S, 'cd; cp -r krypta-server cil; cd cil; echo poklad > moje; git add moje; git commit -m poklad; rm moje; cd ..; chmod 000 krypta-server/.git');
+  assert.match(output(S, 'cp -r krypta-server/. cil'), /^cp: cannot access 'krypta-server\/\.\/\.git': Permission denied\n$/);
+  assert.match(output(S, 'cd cil; git log --oneline -n 1; git restore moje; cat moje'), /poklad\npoklad\n$/);
+});
+
 test('výstup zahozený do /dev/null hráč neviděl', () => {
   const S = login(at('m2', 'look'), 'vps-01');
   output(S, 'ps aux > /dev/null');

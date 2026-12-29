@@ -5,6 +5,7 @@ import { INSTEAD, LATER, commandOf, notInCourse } from './commands.js';
 import { noteLog, startApp } from './services.js';
 import { noteSeen } from './world.js';
 import { syncZone } from './net.js';
+import { topicOf } from './topics.js';
 
 const STEP_LIMIT = 4000;
 const DEPTH_LIMIT = 50;
@@ -184,7 +185,7 @@ function glob(ctx, pattern) {
     found = found.flatMap((folder) => {
       if (!wild) return [folder + part.replace(/\\(.)/gs, '$1') + tail];
       const { node } = look(ctx, folder || '.');
-      if (node?.t !== 'd' || !vfs.can(node, ctx.user, 4)) return []; // jména v zavřené složce shell nezná
+      if (node?.t !== 'd' || !vfs.can(node, ctx.user, 4, ctx.fs)) return []; // jména v zavřené složce shell nezná
       return vfs.children(ctx.fs, ctx.path(folder || '.'))
         .filter((name) => vfs.matches(part, name) && (part.startsWith('.') || !name.startsWith('.')))
         .map((name) => folder + name + tail);
@@ -476,7 +477,7 @@ function openRedirect(ctx, run, files, op, target) {
     // Soubor vznikne nebo se vyprázdní hned, ještě než příkaz poběží.
     ctx.write(target, '', { append: op.includes('>>') });
   } catch (error) {
-    if (error instanceof vfs.FsError) error.target = path;
+    if (error instanceof vfs.FsError) error.target = target;
     throw error;
   }
   if (op.startsWith('&')) {
@@ -528,9 +529,11 @@ export function executeFile(ctx, name, args) {
   if (!node) return refuse(problem === 'Permission denied' ? 126 : 127, problem);
   if (node.t === 'd') return refuse(126, 'Is a directory');
   // Rootovi stačí, když smí soubor spustit aspoň někdo. Skript musí jít i přečíst, protože ho čte bash.
-  const runs = node.m & 0o111 && vfs.can(node, ctx.user === 'root' ? node.o : ctx.user, 1);
-  if (!runs || (!node.bin && !vfs.can(node, ctx.user, 4))) return refuse(126, 'Permission denied');
+  const runs = node.m & 0o111 && vfs.can(node, ctx.user === 'root' ? node.o : ctx.user, 1, ctx.fs);
+  if (!runs || (!node.bin && !vfs.can(node, ctx.user, 4, ctx.fs))) return refuse(126, 'Permission denied');
   if (node.bin === 'krypta') return startApp(ctx, args);
+  const { program } = topicOf(ctx.S) ?? {}; // programy, které si přineslo téma kurzu
+  if (node.bin && program) return program(ctx, node, ctx.path(name));
   return runFile(ctx, name, args);
 }
 
@@ -550,7 +553,7 @@ export function noEntry(ctx, text) {
   const { node, problem } = look(ctx, text);
   if (!node) return problem;
   if (node.t !== 'd') return 'Not a directory';
-  return vfs.can(node, ctx.user, 1) ? null : 'Permission denied';
+  return vfs.can(node, ctx.user, 1, ctx.fs) ? null : 'Permission denied';
 }
 
 /** Spustí skript a z notebooku si ho zapíše i se servery, na které sáhl, aby hra poznala ten nasazovací. `cmd` ho umí pustit znovu. */

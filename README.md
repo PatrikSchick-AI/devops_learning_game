@@ -33,9 +33,11 @@ Všechny ostatní vypíše `help`.
 
 Záložka „Kurz“ nabídne témata a každé učí do hloubky: vlevo terminál, vpravo výklad. Každý krok řekne, co a proč, ukáže příkaz s rozpisem částí, po splnění vysvětlí výpis a odkáže na přesné místo v dokumentaci. Na konci lekce je úkol bez příkazů, postup se dá ukázat.
 
-SSH má devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. DNS jich má šest: jméno a adresa, kdo odpovídá, druhy záznamů, TTL a cache, stěhování bez výpadku a co dělat, když jméno nefunguje. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče i jména jsou vymyšlené, na skutečný `~/.ssh` hra nesahá a žádný dotaz do DNS neposílá.
+Linux má sedm lekcí: kde jsem a co tu je, čtení a hledání, práce se soubory, práva, uživatelé a sudo, procesy a signály, služby v systemd. SSH má devět lekcí: první přihlášení, vlastní klíče, klíč na serveru, víc klíčů, ssh-agent, změněný klíč serveru, zabezpečení, kopírování a tunely, ztracený notebook. DNS jich má šest: jméno a adresa, kdo odpovídá, druhy záznamů, TTL a cache, stěhování bez výpadku a co dělat, když jméno nefunguje. Kurz má vlastní servery a vlastní uložený postup, takže rozehrané mise nechá být. Klíče i jména jsou vymyšlené, na skutečný `~/.ssh` hra nesahá a žádný dotaz do DNS neposílá.
 
 Git má sedm lekcí: první repozitář, co se změnilo, vracení, větve, konflikt, vzdálený repozitář a pull request. Server, kolega Kuba i pull requesty jsou vymyšlené, hra nic nikam neposílá a skutečné repozitáře na disku nevidí.
+
+Load balancery mají pět lekcí: jedny dveře pro všechny, skupina serverů, když server spadne, údržba bez výpadku a skutečná adresa hráče. Balancer je vlastní simulace nginx 1.24: střídá, váží a vyřazuje servery stejně jako skutečný a jeho výpisy jsou s ním porovnané v testu.
 
 Sítě mají čtyři lekce: adresa a síť, vnitřní a veřejné adresy, cesta ven a co ping nedokazuje. TCP/IP taky čtyři: port a program, podání ruky v `tcpdump`, odmítnutí proti tichu s firewallem a stavy spojení. Obě témata sdílejí jednu simulovanou síť s domácím routerem a dvěma servery. Skutečné sítě ani firewallu počítače se hra nedotkne a žádný paket neposílá.
 

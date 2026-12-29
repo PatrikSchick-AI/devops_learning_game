@@ -10,8 +10,7 @@ import { commitAt, isRepo, newRepo, textOf } from '../src/engine/vcs.js';
 import { atStep, atTask, output, screenOf, start, termText, type } from './kurz-lekce.mjs';
 import { createPlayer } from './kurz-hrac.mjs';
 
-const GIT = course.COURSES.find(({ id }) => id === 'git');
-const GITHUB = 'github.krypta.example';
+const [GIT, GITHUB] = [course.COURSES.find(({ id }) => id === 'git'), 'github.krypta.example'];
 const goals = (S) => course.view(S).step?.goals.map(({ met }) => met) ?? 'hotovo';
 /** Závěrečný úkol řešený po svém, z domovské složky. */
 const solve = async (lesson, ...lines) => type((await atTask(lesson)).box.S, 'cd ~', ...lines);
@@ -40,8 +39,7 @@ test('příkazy z lekcí vypíšou totéž co skutečný Git 2.43, i s čísly c
   let compared = 0;
   for (const { id } of GIT.lessons) {
     const box = start(id);
-    const screen = screenOf(box);
-    const said = [];
+    const [screen, said] = [screenOf(box), []];
     await createPlayer({ ...screen, type(text) {
       const from = box.S.term.length;
       screen.type(text);
@@ -68,8 +66,7 @@ test('větve, konflikty, reverty, resety a dva klony jednoho serveru dopadnou ja
       world.clock += 8;
       S.term = [];
       course.run(S, line);
-      const code = S.shell.at(-1).last;
-      const said = S.term.filter(({ k }) => !['cmd', 'note'].includes(k)).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('');
+      const [code, said] = [S.shell.at(-1).last, S.term.filter(({ k }) => !['cmd', 'note'].includes(k)).map(({ s }) => (s.endsWith('\n') ? s : `${s}\n`)).join('')];
       const mine = `${said}${code ? `[${code}]\n` : ''}`;
       const last = (text) => (/(^|\n)\[\d+\]\n$/.test(text) && !line.startsWith('git ') ? text.split('\n').at(-2) : text);
       assert.equal(last(mine), last(wanted), `${name}: ${line}`);
@@ -82,8 +79,7 @@ test('větve, konflikty, reverty, resety a dva klony jednoho serveru dopadnou ja
 // ---------------------------------------------------------------- závěrečné úkoly
 
 const CLONE = `git clone git@${GITHUB}:krypta/liga.git`;
-const PLAN = ['1. kolo: pondělí 18:00\n2. kolo: středa 18:00\n3. kolo: pátek 18:00\nFinále: neděle 20:00\n'];
-const PRICES = ['meč: 20\nštít: 15\nlektvar: 8\nluk: 30\n'];
+const [PLAN, PRICES] = [['1. kolo: pondělí 18:00\n2. kolo: středa 18:00\n3. kolo: pátek 18:00\nFinále: neděle 20:00\n'], ['meč: 20\nštít: 15\nlektvar: 8\nluk: 30\n']];
 const PULL = 'gh pr create --title Oprava --body "Startovné a finále"';
 
 /** Jiné postupy, než ukazuje nápověda. Zadání je nezakazuje, takže platí taky. */
@@ -112,11 +108,11 @@ const OTHER_WAYS = {
     ['cd obchod', 'git merge --abort', 'git switch sleva', 'git merge --no-edit main', 'nano cenik.txt', PRICES, 'git commit -am "Slouč ceník"', 'git switch main', 'git merge sleva'],
   ],
   'vzdaleny-repozitar': [
-    ['cd wiki', 'git commit -am "Hodiny"', 'printf "Kontakt\\n=======\\nDiscord: krypta\\n" > kontakty.md', 'git add kontakty.md', 'git commit -m "Kontakty"', 'git fetch', 'git merge --no-edit origin/main', 'printf "Hraje se každý den.\\nHráči hrají v týmech po 3.\\nHrajeme 18 až 22.\\n" >> pravidla.md', 'git commit -am "Doplň dny"', 'git push origin main'],
+    ['cd wiki', 'git commit -am "Hodiny"', 'printf "Kontakt\\n=======\\nDiscord: krypta\\n" > kontakty.md', 'git add kontakty.md', 'git commit -m "Kontakty"', 'git fetch', 'git merge --no-edit origin/main', 'nano pravidla.md', ['Kdo pomáhá, dostane mince.\n\nHraje se od 16 do  22 hodin.\nNadávky se trestají vyhozením.\nKdo podvádí, končí.\n'], 'git commit -am "Přerovnej"', 'git push origin main'],
     ['cd wiki', 'printf "Discord: krypta\\n=======\\n" > kontakty.md', 'git switch -c zmeny', 'git add -A', 'git commit -m "Hodiny a kontakty"', 'git switch main', 'git pull', 'git merge --no-edit zmeny', 'git switch zmeny', 'git push origin main'],
   ],
   'pull-request': [
-    [CLONE, 'cd liga', 'git switch finale', 'git switch -c oprava', 'git merge --no-edit main', 'nano rozpis.txt', [`Finále: neděle 20:00\nFinále se vysílá na webu.\nSraz na finále v 19:45\n3. kolo v sobotu ve 12 hodin\n${PLAN[0].split('Finále')[0]}`], 'git commit -am "Spoj rozpis"', 'git push -u origin oprava', PULL, 'sed -i s/200/100/ pravidla.txt', 'echo "Startovné se hradí do 2 dnů v mincích." >> pravidla.txt', 'echo "Startovné se platí předem." >> pravidla.txt', 'git commit -am "Vrať startovné"', 'git push'],
+    [CLONE, 'cd liga', 'git switch finale', 'git switch -c oprava', 'git merge --no-edit main', 'nano rozpis.txt', [`Finále: neděle 20:00\n\n${PLAN[0].split('Finále')[0]}`], 'git commit -am "Spoj rozpis"', 'git push -u origin oprava', PULL, 'sed -i s/200/100/ pravidla.txt', 'git commit -am "Vrať startovné"', 'git push'],
   ],
 };
 test('závěrečné úkoly uznají i jiný správný postup', async () => {
@@ -179,18 +175,20 @@ const CHEATS = {
     [0, 'cd obchod', 'git merge --abort', 'nano cenik.txt', PRICES, 'git commit -am "Ceník"'],
     [1, 'cd obchod', 'git add .', 'git commit --no-edit'],
     [2, 'cd obchod', 'nano cenik.txt', PRICES, 'printf "=======\\nSleva platí do pátku.\\n" >> sleva.txt', 'git add .', 'git commit --no-edit'],
+    [1, 'cd obchod', 'nano cenik.txt', [`${PRICES[0]}štít za 15\n`], 'git add .', 'git commit --no-edit'],
     [2, 'cd obchod', 'nano cenik.txt', PRICES, 'cp cenik.txt sleva.txt', 'git add .', 'git commit --no-edit'],
   ],
   'vzdaleny-repozitar': [
     [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git push'],
-    ...['Hraje se od 10 do 12 hodin.', 'Hraje se od  18 do 22 hodin.', '======='].map((line) => [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit', `echo "${line}" >> pravidla.md`, 'git commit -am x', 'git push']),
+    ...['Hraje se od 10 do 12 hodin.', 'Hraje se od osmi do deseti.', 'Hrací hodiny: 18 až 22', 'Hraje se od 16 do 22 hodin.', '======='].map((line) => [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit', `echo "${line}" >> pravidla.md`, 'git commit -am x', 'git push']),
     [1, 'cd wiki', 'git commit -am "Hodiny"', 'git pull --no-rebase --no-edit', 'git push'],
     [2, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit'],
   ],
   'pull-request': [
     [0, CLONE, 'cd liga', 'git switch -c oprava', 'git revert --no-edit HEAD~1', 'git push -u origin oprava'],
     [1, CLONE, 'cd liga', 'git switch -c oprava', 'git reset --hard HEAD~2', 'git push -u origin oprava'],
-    ...[['git status', ''], ['git merge --no-edit origin/finale', '3.  kolo: sobota 12:00\n'], ['git merge --no-edit origin/finale', '>>>>>>> origin/finale\n']].map(([first, rest]) => [2, CLONE, 'cd liga', 'git switch -c oprava', first, 'nano rozpis.txt', [PLAN[0] + rest], 'git commit -am "Rozpis"', 'git push -u origin oprava']),
+    [1, CLONE, 'cd liga', 'git switch -c oprava', 'git revert --no-edit HEAD~1', 'echo "Startovné je 200 mincí" >> pravidla.txt', 'git commit -am x', 'git push -u origin oprava'],
+    ...[['git status', ''], ['git merge --no-edit origin/finale', '3.  kolo: sobota 12:00\n'], ['git merge --no-edit origin/finale', '3. kolo v sobotu ve 12 hodin\n'], ['git merge --no-edit origin/finale', '>>>>>>> origin/finale\n']].map(([first, rest]) => [2, CLONE, 'cd liga', 'git switch -c oprava', first, 'nano rozpis.txt', [PLAN[0] + rest], 'git commit -am "Rozpis"', 'git push -u origin oprava']),
     [3, CLONE, 'cd liga', 'git revert --no-edit HEAD~1', 'git push', 'git push origin main:oprava', 'git switch -c oprava', 'git push -u origin oprava'],
   ],
 };
@@ -216,6 +214,8 @@ test('rada pojmenuje, co se stalo, a slepou uličku vrátí tlačítkem', async 
   assert.match(await hint('prvni-repozitar', 'commit', 'git add README.md', 'git reset', 'git commit -m x'), /git add/);
   assert.match(await hint('prvni-repozitar', 'zalozeni', 'git init'), /domovské složce.*cd ~\/hra/s);
   assert.match(await hint('vraceni', 'sam', 'cd ~/bot', 'git revert --no-edit HEAD~1'), /`git restore --staged`/);
+  assert.equal(await hint('vraceni', 'denik', 'echo MOJE >> README.md', 'git reflog', 'cp ~/hra/README.md ~/README.md.moje'), '', 'co už je stranou, kurz znovu kopírovat nechce');
+  for (const last of ['git status', 'git reflog']) assert.match(await hint('vraceni', 'denik', 'cp -r ~/hra ~/jina; cd ~/jina', last), /^Stojíš v `~\/jina`, krok je ale v `~\/hra`\. Přejdi tam přes `cd ~\/hra`\.$/);
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'git merge --no-edit pokus'), /Začít úkol znovu/);
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'sed -i s/bile/cerne/ styl.txt', 'git commit -am noc', 'git switch -c noc', 'git switch main', 'git revert --no-edit HEAD', 'git switch noc', 'git merge --no-edit main'), /zase bílé/);
   assert.doesNotMatch(await hint('vetve', 'sam', 'cd ~/web', 'git branch -d main'), /git switch main/);
@@ -250,7 +250,7 @@ test('ztracená práce, cizí složka i ztracený klíč mají radu, která vede
   await told('vetve', /není všechno, co v ní bylo/, 'cd web', 'git merge --no-edit kontakty', 'git rm kontakty.txt', 'git commit -m x');
   await told('prvni-repozitar', /git rm --cached/, 'cd wiki', 'git init', 'git add .', 'git restore --staged hesla.txt');
   await told('vzdaleny-repozitar', /Klíč.*Začít úkol znovu/, 'rm -r ~/.ssh', 'cd wiki', 'git fetch', 'yes');
-  await told('vzdaleny-repozitar', /nesedí `pravidla\.md`.*žádný jiný řádek „Hraje se od“/, 'cd wiki', 'git add .', 'git commit -m a', 'git pull --no-rebase --no-edit', 'echo "Hraje se od 10 do 12 hodin." >> pravidla.md', 'git commit -am x', 'git push');
+  await told('vzdaleny-repozitar', /nesedí `pravidla\.md`.*každý jednou a nic dalšího/, 'cd wiki', 'git add .', 'git commit -m a', 'git pull --no-rebase --no-edit', 'echo "Hraje se od 10 do 12 hodin." >> pravidla.md', 'git commit -am x', 'git push');
   await told('vzdaleny-repozitar', /nesedí `kontakty\.md`.*„Discord: krypta“/, 'cd wiki', 'git add .', 'git commit -m a', 'git pull --no-rebase --no-edit', 'cp navod.md kontakty.md', 'git commit -am x', 'git push');
   await told('pull-request', /obsah nesedí.*Finále: neděle 20:00/, CLONE, 'cd liga', 'git switch -c oprava', 'git revert --no-edit HEAD~1', 'git merge --no-edit origin/finale', 'nano rozpis.txt', [`${PLAN[0]}Finále: sobota 18:00\n`], 'git commit -am x', 'git push -u origin oprava', PULL);
   await told('pull-request', /na notebooku zatím nemáš/, 'cd ~/hra', 'git switch -c oprava');
@@ -281,25 +281,28 @@ test('rada, která jmenuje příkaz, doslova funguje', async () => {
 });
 
 test('rada nesmaže rozepsanou práci v jiném souboru a do správného postupu kurz nemluví', async () => {
-  const names = ['README.md prisery.txt', '*.md', "README.md' not uptodate. Cannot merge.\nx"].map((name) => `"${name}"`);
-  const MINE = 'echo MOJE >> README.md';
-  const wrong = [[MINE, 'git reset HEAD~1'], [MINE, 'git reset HEAD~2'], ['git reset --hard HEAD~2', MINE, 'git status'], ['git reset HEAD~2', MINE, 'git add README.md', 'echo NOVE > README.md'], ...names.map((name) => [MINE, 'git merge --no-edit mlha', `echo A > ${name}`, `git add ${name}`, `echo B >> ${name}`, 'git merge --abort'])];
-  for (const [lesson, id, ...own] of [['vraceni', 'tvrde', ['echo prisery.txt > .gitignore; echo MOJE >> prisery.txt', 'git reset HEAD~4'], ['git reset HEAD~2; cp -r ~/hra ~/jina; cd ~/jina', MINE]], ['vraceni', 'navrat'], ['konflikt', 'naraz', ['git reset --hard HEAD~3', 'echo prisery.txt > .gitignore; echo MOJE >> prisery.txt']], ['konflikt', 'reseni', ['git merge --abort', 'echo MOJE >> mapa.txt']]]) for (const lines of [...wrong, ...own]) {
+  const [MINE, names] = ['echo MOJE >> README.md', ['README.md prisery.txt', '*.md', "README.md' not uptodate. Cannot merge.\nx"].map((name) => `"${name}"`)];
+  const STAGED = [MINE, 'git add README.md', 'echo NOVE > README.md'];
+  const wrong = [[MINE, 'git reset HEAD~1'], [MINE, 'git reset HEAD~2'], ['git reset --hard HEAD~2', MINE, 'git status'], ['git reset HEAD~2', ...STAGED], ...names.map((name) => [MINE, 'git merge --no-edit mlha', `echo A > ${name}`, `git add ${name}`, `echo B >> ${name}`, 'git merge --abort'])];
+  const others = [['vraceni', 'tvrde', 'echo prisery.txt > .gitignore; echo MOJE >> prisery.txt', 'git reset HEAD~4'], ['vraceni', 'tvrde', 'git reset HEAD~2; cp -r ~/hra ~/jina; cd ~/jina', MINE], ['vraceni', 'denik', 'cp -r ~/hra ~/jina; cd ~/jina', MINE, 'git reflog'], ['vraceni', 'denik', MINE, 'echo NOVE > ~/README.md.moje', 'git reflog'], ['vraceni', 'omyl', 'cd ~', 'echo MOJE >> mapa.txt'],
+    ['vraceni', 'revert', 'git revert --no-edit HEAD', 'echo MOJE >> mapa.txt; git add mapa.txt; git restore --source HEAD mapa.txt', 'git log --oneline'], ['vraceni', 'zahozeni', 'echo MOJE >> mapa.txt'], ['vraceni', 'denik', 'okno 2', 'cd ~/hra; cp -r . ~/jina; cd ~/jina', MINE, 'okno 1', 'git reflog', 'okno 2'],
+    ['konflikt', 'naraz', 'git reset --hard HEAD~3', 'echo prisery.txt > .gitignore; echo MOJE >> prisery.txt'], ['konflikt', 'reseni', 'git merge --abort', 'echo MOJE >> mapa.txt'], ['konflikt', 'znacky', ...STAGED, 'cat mapa.txt'], ['konflikt', 'zruseni', MINE, 'git add README.md']];
+  for (const [lesson, id, ...lines] of [...[['vraceni', 'tvrde'], ['vraceni', 'navrat'], ['konflikt', 'naraz'], ['konflikt', 'reseni']].flatMap((step) => wrong.map((one) => [...step, ...one])), ...others]) {
     const S = type(await atStep(lesson, id), ...lines);
-    // Celá cesta, kterou kurz radí, i se zopakováním kroku. Když neradí nic, pustí hráč krok rovnou. Co hráč napsal, musí zůstat ve složce, mezi připravenými změnami nebo v některém commitu.
-    for (let turn = 0; turn < 4 && course.view(S).step.id === id; turn += 1) {
-      const said = course.view(S).advice ?? '';
-      for (const [, line] of said.matchAll(/`(git [^`]+)`/g)) type(S, line);
-      if (!said || /kroku znovu/.test(said)) type(S, ...course.view(S).step.command.split('\n'));
+    // Hráč doslova pouští, co mu kurz radí, a když neradí žádný příkaz, tak příkazy kroku. Co napsal, musí zůstat ve složce, mezi připravenými změnami, v commitu nebo v kopii stranou.
+    for (let turn = 0; turn < 8 && !course.isTask(S) && !S.mode; turn += 1) {
+      const { advice, step } = course.view(S);
+      const said = [...(advice ?? '').matchAll(/`((?:git|cp|cd) [^`]+)`/g)].map(([, line]) => line);
+      type(S, ...(said.length ? said : step.command.split('\n')));
     }
-    const repo = S.hosts.notebook.git['/home/dev/hra'];
-    const texts = [repo.index, ...Object.keys(repo.objects).map((one) => commitAt(repo, one)?.files ?? {})].flatMap((files) => Object.values(files)).map((entry) => textOf(repo, entry));
-    assert.match([...texts, output(S, 'cat README.md mapa.txt prisery.txt')].join('\n'), /MOJE/, `${lesson}/${id}: ${lines}`);
+    const { fs: disk, git } = S.hosts.notebook;
+    const texts = [...Object.values(disk).map(({ c }) => c), ...Object.values(git).flatMap((repo) => [repo.index, ...Object.keys(repo.objects).map((one) => commitAt(repo, one)?.files ?? {})].flatMap((files) => Object.values(files)).map((entry) => textOf(repo, entry)))].join('\n');
+    for (const word of ['MOJE', 'NOVE']) if (lines.join().includes(word)) assert.match(texts, new RegExp(word), `${lesson}/${id}: ${lines}`);
   }
-  for (const [lesson, id, said, ...lines] of [['vraceni', 'revert', /smazal, co máš rozepsané: `README\.md`/, 'git revert --no-edit HEAD', MINE, 'git log --oneline'], ['vraceni', 'denik', /smazal, co máš rozepsané: `README\.md`/, MINE, 'git reflog'], ['konflikt', 'znacky', /`git restore --staged README\.md`/, MINE, 'git add .', 'cat mapa.txt']]) assert.match(course.view(type(await atStep(lesson, id), ...lines)).advice, said, id);
   for (const { id: lesson, steps } of GIT.lessons) for (const { id, goals: sam, command, file } of steps) {
     if (sam) continue;
     const S = await atStep(lesson, id);
+    assert.equal(course.view(S).advice, null, `${lesson}/${id}: na začátku kroku`);
     for (const line of command.split('\n').slice(0, -1)) {
       type(S, line, ...(line.startsWith('nano') ? [[file[1]]] : []));
       assert.match(course.view(S).advice ?? '', /^(Obě strany změnily totéž místo.*)?$/, `${lesson}/${id}: ${line}`);

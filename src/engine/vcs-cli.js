@@ -373,12 +373,12 @@ const VERBS = {
   show(at, { flags, words, paths }) {
     const { ctx, repo } = at;
     if (!tip(repo) && !words.length) fail(`fatal: your current branch '${repo.head}' does not have any commits yet\n`);
-    const odd = words.find((word) => /^[:^]|\.\./.test(word));
+    const odd = words.find((word) => /^\^|^:.*:|\.\./s.test(word));
     if (odd) cannot(`ukázat ${odd}`);
     if (paths.length || words.some((word) => !word.includes(':') && !resolve(repo, word) && onDisk(at, word))) cannot('z commitu ukázat jen vybraný soubor (celý ukáže git show COMMIT:soubor), a tak git show s cestou');
     const asked = (words.length ? words : ['HEAD']).map((word) => {
       const [rev, name] = word.includes(':') ? word.split(/:(.*)/s) : [word];
-      return [revision(repo, rev), name, rev];
+      return [rev && revision(repo, rev), name, rev];
     });
     asked.forEach(([id, name, rev], n) => {
       if (name === undefined) {
@@ -388,7 +388,7 @@ const VERBS = {
         const both = b && !flags.has('--stat') && changed(repo, filesAt(repo, a), files).find((row) => row.now && !same(row.now, get(filesAt(repo, b), row.name)));
         return both && ctx.err(`simulátor: rozdíl proti oběma stranám sloučení neumí, soubor ${both.name} ti proti jedné ukáže git diff ${short(a)} ${short(id)}\n`);
       }
-      const entry = get(filesAt(repo, id), name.replace(/^\.\//, ''));
+      const entry = get(rev ? filesAt(repo, id) : repo.index, name.replace(/^\.\//, '')) ?? (rev ? null : cannot(`ukázat :${name}, který není mezi připravenými změnami`));
       if (!entry && (!name || Object.keys(filesAt(repo, id)).some((one) => one.startsWith(`${name.replace(/^\.\//, '').replace(/\/$/, '')}/`)))) cannot('vypsat složku z commitu');
       return entry ? ctx.out(textOf(repo, entry)) : fail(`fatal: path '${name}' does not exist in '${rev}'\n`);
     });

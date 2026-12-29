@@ -7,7 +7,7 @@ trap 'rm -rf "$data"' EXIT
 vysledek() { printf '%-34s %s\n' "$1" "$2"; }
 
 export XDG_DATA_HOME=$data  # žádná zkouška nesmí sáhnout na hráčův postup
-for z in hra/zkouska_hra pohyb/zkouska_pohybu most/zkouska_most postavy/zkouska_kostry nastroje/zkouska_potize; do
+for z in hra/zkouska_hra pohyb/zkouska_pohybu most/zkouska_most postavy/zkouska_kostry nastroje/zkouska_potize svet/zkouska_opotrebeni; do
 	# Godot skončí nulou i po chybě skriptu, proto se čte i výpis.
 	if ven=$(timeout 900 godot --headless --path "$p" -s "res://$z.gd" 2>&1 </dev/null) && ! grep -q "SCRIPT ERROR" <<<"$ven"; then vysledek "$z" OK
 	else vysledek "$z" CHYBA; tail -15 <<<"$ven"; spatne=1; fi

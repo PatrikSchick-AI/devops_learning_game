@@ -130,10 +130,23 @@ Pak v kořeni repozitáře jedno po druhém:
 ```
 blender -b -P smer/blender/scene.py -- .dilna/blend/byt.blend                          # scéna
 blender -b .dilna/blend/byt.blend -P smer/blender/bake.py -- 192 4096                  # světlo do atlasů a objemu (.dilna/svetlo)
+blender -b .dilna/blend/byt-lm.blend -P smer/blender/opotrebeni.py -- 48               # kde je byt ušpiněný, zaprášený a odřený (.dilna/opotrebeni)
 blender -b .dilna/blend/byt-lm.blend -P smer/blender/export.py -- godot/podklady       # byt pro Godot
 blender -b -P smer/blender/ziva.py -- godot/podklady/postavy                           # postavy s pohyby
 godot --headless --path godot --import
 godot --headless --path godot -s res://nastroje/prekazky.gd                            # kudy se dá chodit
+```
+
+### Opotřebení povrchů
+
+`opotrebeni.py` nic nestahuje, vše spočítá ze scény asi za deset minut. Pro atlasy světla a, b, c (a malý atlas d pro dveře) změří kouty, hrany a vodorovné plochy, přidá místa, kde se vaří, šlape a sahá, a uloží je do masek `opotrebeni_*.png`: R špína, G odřené hrany, B prach, A ohmat. K nim vyrobí `kresba.png`, opakovatelné skvrny, zrno, otisky a škrábance. Rozložení masek je stejné jako u světla, takže se kvůli nim světlo znovu nepeče. Když se změní scéna, spusť po `bake.py` i tohle; samotnou jednu masku přepočítá třeba `-- 48 c`, kresbu `-- 48 kresba`.
+
+Kolik toho který povrch snese, je v `godot/svet/opotrebeni.gd`, jak to vypadá, v `godot/svet/opotrebeni.gdshaderinc`. Vypíná se to globálním parametrem shaderů `opotrebeni` v `godot/project.godot`: `Vector2(0, 0)` je byt jako nový, první číslo řídí špínu, prach a odření, druhé nerovný lesk.
+
+Snímky ze stejných kamer večer i ve dne, třeba na srovnání před změnou a po ní:
+
+```
+XDG_DATA_HOME=$(mktemp -d) gamescope --backend headless -W 2560 -H 1440 -- godot --fixed-fps 60 --path godot --resolution 2560x1440 -s res://nastroje/zabery.gd -- /tmp/zabery 1,1
 ```
 
 Scénu jde vyfotit i bez hry: `blender -b .dilna/blend/byt.blend -P smer/blender/shot.py -- nahled.png`.

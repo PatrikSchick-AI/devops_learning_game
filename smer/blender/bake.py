@@ -68,10 +68,14 @@ def join(objs, name):
     return t
 
 
+def get(coll, attr, n, dt):
+    """Jedna vlastnost všech bodů, hran nebo ploch najednou jako pole."""
+    a = np.empty(n, dt); coll.foreach_get(attr, a); return a
+
+
 def islands(o):
     """Rozdělí plochy podle převládajícího směru na souvislé ostrovy a promítne je na rovinu."""
     me = o.data; nf, nl = len(me.polygons), len(me.loops)
-    get = lambda coll, attr, n, dt: (lambda a: (coll.foreach_get(attr, a), a)[1])(np.empty(n, dt))
     nrm = get(me.polygons, 'normal', nf * 3, np.float32).reshape(-1, 3); ctr = get(me.polygons, 'center', nf * 3, np.float32).reshape(-1, 3)
     tot = get(me.polygons, 'loop_total', nf, np.int32); lv = get(me.loops, 'vertex_index', nl, np.int32); le = get(me.loops, 'edge_index', nl, np.int32)
     co = get(me.vertices, 'co', len(me.vertices) * 3, np.float32).reshape(-1, 3)

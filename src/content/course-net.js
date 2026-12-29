@@ -197,8 +197,9 @@ function present(S, output) {
 }
 export function advice(S, step, output) {
   const here = S.shell.at(-1).host;
-  const name = /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
-  if (name && here !== 'notebook' && !warning(S)) return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. ${way(S, name)}`;
+  const name = /Could not resolve hostname (\S+?):/.exec(output)?.[1];
+  if (name && !IP[name] && !broken(S)) return `Jméno \`${name}\` SSH nezná, nejspíš je v něm překlep. Přihlásit se dá na \`vps-01\` a \`vps-02\`.`;
+  if (IP[name] && here !== 'notebook' && !warning(S)) return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. ${way(S, name)}`;
   if (/password: $/.test(S.mode?.prompt ?? '')) return 'Server chce heslo, protože pro tohle přihlášení nemáš klíč, a heslo tu žádné není. Zruš to Ctrl+C a přihlas se z notebooku zkratkou, `ssh vps-01` nebo `ssh vps-02`.';
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];

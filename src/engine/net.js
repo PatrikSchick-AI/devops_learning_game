@@ -138,7 +138,7 @@ export function leave(ctx) {
   const frame = S.shell.pop();
   for (const proc of S.hosts[frame.host].procs) if (proc.sid === frame.sid && proc.via === 'ssh') proc.via = 'nohup';
   if (S.course) S.facts[`left:${frame.host}`] = (S.course.count += 1);
-  ctx.out(`logout\nConnection to ${S.hosts[frame.host].ip} closed.\n`);
+  ctx.out(`logout\nConnection to ${frame.wire?.name ?? S.hosts[frame.host].ip} closed.\n`);
   ctx.mode = { type: 'session' };
   return 0;
 }

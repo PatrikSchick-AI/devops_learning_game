@@ -400,6 +400,51 @@ test('služba, která spadla při startu, je ve výpisu failed, a zastavená ina
   assert.match(output(S, 'systemctl status hra'), /^○ hra\.service[^]*Active: inactive \(dead\)/);
 });
 
+test('překlep ve jménu serveru nepošle hráče jinam a opravené jméno odtud projde', async () => {
+  const { S } = (await atTask('cesta-ven')).box;
+  const { host } = S.shell.at(-1);
+  type(S, 'ssh vps-03');
+  assert.match(S.course.advice, /`vps-03` SSH nezná.*`vps-02`/);
+  assert.doesNotMatch(S.course.advice, /exit|notebook/);
+  type(S, 'ssh vps-02');
+  assert.deepEqual([host, S.shell.at(-1).host], ['vps-01', 'vps-02']);
+});
+
+test('SSH píše všude adresu, na kterou se opravdu připojilo', async () => {
+  const S = await atStep('vnitrni-a-verejne', 'uvnitr');
+  assert.match(output(S, 'ssh -v vps-02'), /Connecting to 10\.0\.0\.12 \[10\.0\.0\.12\][^]*Authenticated to 10\.0\.0\.12 \(\[10\.0\.0\.12\]:22\)/);
+  assert.match(output(S, 'exit'), /^Connection to 10\.0\.0\.12 closed\.$/m);
+  type(S, 'rm .ssh/known_hosts');
+  assert.match(output(S, 'ssh vps-02'), /host '10\.0\.0\.12 \(10\.0\.0\.12\)'/);
+  const { S: notebook } = start('port-a-program');
+  type(notebook, 'ssh vps-02');
+  assert.match(output(notebook, 'exit'), /^Connection to 203\.0\.113\.12 closed\.$/m);
+});
+
+test('každé spojení jednoho programu má ve ss vlastní číslo souboru', async () => {
+  const S = await atStep('stavy-spojeni', 'close-wait');
+  play(S, ['exit', 'ssh vps-01']);
+  const files = (line) => [...output(S, line).matchAll(/"krypta-server",pid=(\d+),fd=(\d+)/g)].map(([, pid, fd]) => `${pid}:${fd}`);
+  const waiting = files('sudo ss -tanp state close-wait');
+  const all = files('sudo ss -tanp');
+  assert.equal(waiting.length, 3);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(waiting.every((one) => all.includes(one)), 'filtr stavů čísla nemění');
+});
+
+test('port, který není celé číslo, nástroj odmítne a krok se nepohne', () => {
+  const { S } = start('odmitnuti-a-ticho');
+  type(S, 'curl http://203.0.113.11:8099');
+  const { id } = course.stepOf(S);
+  for (const port of ['8.099', '8099.', '0x1fa3', '8099x']) {
+    assert.match(output(S, `nc -zv 203.0.113.11 ${port}`), /port number invalid/, port);
+    assert.match(output(S, `curl http://203.0.113.11:${port}`), /curl: \(3\)/, port);
+    assert.equal(course.stepOf(S).id, id, port);
+  }
+  type(S, 'nc -zv 203.0.113.11 8099');
+  assert.notEqual(course.stepOf(S).id, id);
+});
+
 test('co simulátor sítě neumí, to řekne a nic nezmění', () => {
   const { S } = start('port-a-program');
   type(S, 'ssh vps-01');

@@ -287,7 +287,7 @@ function identities(ctx, conf, { verbose, quiet = false }) {
 }
 
 /** Ověří klíč serveru proti known_hosts. Vrací, jestli se dá pokračovat, a když ho notebook do téhle chvíle neznal, tak 'added'. */
-function checkHost(ctx, host, user, address, conf, verbose) {
+function checkHost(ctx, host, user, address, conf, verbose, ip) {
   const { S } = ctx;
   const path = `${homeFor(ctx)}/.ssh/known_hosts`;
   const shown = path.replace(homeFor(ctx), '~');
@@ -327,7 +327,7 @@ Host key verification failed.\n`);
       return false;
     }
     const others = records.filter(({ blob }) => blob === host.hostKey).map(({ line, names }) => `    ${shown}:${line}: ${names.join(',')}\n`);
-    ctx.err(`The authenticity of host '${address} (${host.ip})' can't be established.\nED25519 key fingerprint is: ${print}\n${others.length ? `This host key is known by the following other names/addresses:\n${others.join('')}` : 'This key is not known by any other names.\n'}`);
+    ctx.err(`The authenticity of host '${address} (${ip})' can't be established.\nED25519 key fingerprint is: ${print}\n${others.length ? `This host key is known by the following other names/addresses:\n${others.join('')}` : 'This key is not known by any other names.\n'}`);
     let given = ctx.ask('Are you sure you want to continue connecting (yes/no/[fingerprint])? ', 'host', { host: host.name, user }).trim();
     while (!['', 'no', 'yes'].includes(given.toLowerCase()) && given !== print) given = ctx.ask("Please type 'yes', 'no' or the fingerprint: ", 'host', { host: host.name, user }).trim();
     if (['', 'no'].includes(given.toLowerCase())) {
@@ -408,13 +408,14 @@ export function connect(ctx, call) {
   if (reason) return refuse(ctx, reason, null);
   verbose('OpenSSH_10.2p1, OpenSSL 3.5.9');
   if (!host && !ip && !/^\d+\.\d+\.\d+\.\d+$/.test(address)) return refuse(ctx, `ssh: Could not resolve hostname ${address}: Name or service not known`, null);
-  verbose(`Connecting to ${address} [${host?.ip ?? ip ?? address}] port ${port}.`);
+  verbose(`Connecting to ${address} [${ip ?? host?.ip ?? address}] port ${port}.`);
   if (way?.fail || !host?.up) return refuse(ctx, `ssh: connect to host ${address} port ${port}: ${way?.fail ?? 'Connection timed out'}`, null);
   if (port !== '22' || (host.sshd && !host.sshd.active)) return refuse(ctx, `ssh: connect to host ${address} port ${port}: Connection refused`, null);
   verbose('Connection established.');
   const list = identities(ctx, conf, { verbose, quiet: call.quiet }).filter(({ blob }) => !call.only || blob === call.only);
   verbose(`Authenticating to ${address}:22 as '${user}'`);
-  const trust = checkHost(ctx, host, user, address, conf, verbose);
+  const peer = ip ?? host.ip;
+  const trust = checkHost(ctx, host, user, address, conf, verbose, peer);
   if (!trust) return null;
 
   const offered = methods(host);
@@ -445,7 +446,7 @@ export function connect(ctx, call) {
       }
       verbose(`Server accepts key: ${label}`);
       if (id.agent || unlock(ctx, id, conf)) {
-        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "publickey".\n`);
+        if (call.verbose) ctx.err(`Authenticated to ${address} ([${peer}]:22) using "publickey".\n`);
         logLogin(S, host, user, from, 'key', { blob: id.blob });
         return { ...link, how: id.agent ? 'agent' : 'key', blob: id.blob, typed: !id.agent && Boolean(privateKey(ctx, id.path).key?.lock) };
       }
@@ -462,7 +463,7 @@ export function connect(ctx, call) {
       const right = acceptsPassword(host, user, given, way);
       missed(S, right ? null : { kind: 'account', host: host.name, user });
       if (right) {
-        if (call.verbose) ctx.err(`Authenticated to ${address} ([${host.ip}]:22) using "${way}".\n`);
+        if (call.verbose) ctx.err(`Authenticated to ${address} ([${peer}]:22) using "${way}".\n`);
         // Důvod, proč klíč nevzal, server řekne až přihlášenému.
         if (skip?.remote) verbose(`Remote: ${skip.remote}`);
         logLogin(S, host, user, from, 'password', { way });

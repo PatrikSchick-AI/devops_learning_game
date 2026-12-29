@@ -240,7 +240,7 @@ export const callers = (S) => Object.values(S.hosts).flatMap((host) => Object.va
 
 const ip = (value) => typeof value === 'string' && isIp(value);
 const net = (value) => typeof value === 'string' && Boolean(parseNet(value));
-const WIRE = { src: ip, seen: ip, to: ip, port: 'number' };
+const WIRE = { src: ip, seen: ip, to: ip, port: 'number', name: 'string' };
 const HOST = {
   net: {
     cards: [{ name: 'string', lan: (value) => Object.hasOwn(NEAR, value), mac: 'string', addrs: [{ ip, len: 'number' }] }], seen: each({ dev: 'string', mac: nullable('string'), t: 'number' }),

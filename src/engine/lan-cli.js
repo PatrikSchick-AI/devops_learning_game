@@ -12,6 +12,8 @@ const unable = (ctx, tool, what) => fail(ctx, `simulátor: ${tool} tu neumí ${w
 const show = (ctx, key, text) => { ctx.out(text); noteSeen(ctx.S, `${key}:${ctx.host}`, text); return 0; };
 const PORTS = { 22: 'ssh', 53: 'domain', 80: 'http', 443: 'https', 5432: 'postgresql', 8080: 'http-alt', 8081: 'tproxy' };
 const portName = (port) => PORTS[port] ?? String(port);
+/** Port napsaný číslem nebo jménem služby. Co číslo není, vrátí tak, jak to je. */
+const portOf = (word) => Object.keys(PORTS).find((port) => PORTS[port] === word) ?? word;
 /** Volby `flags` bez hodnoty a `valued` s hodnotou: { flags, values, words }, nebo { strange }. */
 function read(args, flags, valued = '') {
   const got = { flags: new Set(), values: {}, words: [] };
@@ -298,7 +300,8 @@ function tcpdump(ctx, args) {
     if (['tcp', 'icmp'].includes(word) && !filter.proto) filter.proto = word;
     else if (['src', 'dst'].includes(word) && next) { side = word; continue; }
     else if (word === 'port' && next) {
-      const known = Object.keys(PORTS).find((port) => PORTS[port] === next) ?? next;
+      const known = portOf(next);
+      if (/^\d+(\.\d+)+$/.test(next)) return fail(ctx, "tcpdump: 'port' modifier applied to ip host");
       if (!/^\d+$/.test(known)) return fail(ctx, `tcpdump: unknown port '${next}'`);
       if (Number(known) > 65535) return fail(ctx, `tcpdump: illegal port number ${known} > 65535`);
       filter.port.push([side, known]);
@@ -339,9 +342,10 @@ function call(ctx, ip, port, { count = 6, talk = null } = {}) {
 }
 const curl = (ctx, args) => {
   const at = args.findIndex((arg, i) => /^(--connect-timeout|--max-time|-[a-zA-Z]*m)$/.test(arg) && !/^\d*\.?\d+$/.test(args[i + 1] ?? ''));
-  if (args.some((word) => /^(\w+:\/\/)?[\d.]+:(?!\/\/)/.test(word) && !(Number(/^(?:\w+:\/\/)?[\d.]+:([^/]*)/.exec(word)[1]) < 65536))) return fail(ctx, 'curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535', 3);
+  const ports = args.map((word) => /^(?:\w+:\/\/)?\d+(?:\.\d+){3}:([^/]*)/.exec(word)?.[1]);
+  if (ports.some((port) => port && !(/^\d+$/.test(port) && Number(port) < 65536))) return fail(ctx, 'curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535', 3);
   if (args.filter((word) => /^(\w+:\/\/)?\d+(\.\d+){3}/.test(word)).length > 1) return unable(ctx, 'curl', 'víc adres najednou');
-  if (at < 0) return net.curl(ctx, args, web(ctx));
+  if (at < 0) return net.curl(ctx, args.map((word, i) => (ports[i] === '' ? word.replace(/:(?=\/|$)(?!\/\/)/, '') : word)), web(ctx));
   return fail(ctx, `curl: option ${args[at]}: ${args.length === at + 1 ? 'requires parameter' : `expected a ${/^-\d/.test(args[at + 1]) ? 'positive' : 'proper'} numerical parameter`}\ncurl: try 'curl --help' or 'curl --manual' for more information`, 2);
 };
 /** Spojení pro curl. `ask` je první řádek otázky, null znamená https, a na to web bez šifrování odpoví chybou 400. */
@@ -370,8 +374,9 @@ function nc(ctx, args) {
   if (values.w !== undefined && !/^\d+$/.test(values.w)) return fail(ctx, `nc: timeout ${/^-\d+$/.test(values.w) ? 'too small' : 'invalid'}: ${values.w}`);
   if (words.length !== 2) return fail(ctx, 'usage: nc [-46CDdFhklNnrStUuvZz] [destination] [port]');
   if (!flags.has('z')) return fail(ctx, 'simulátor: nc tu jen zkouší, jestli je port otevřený: nc -zv adresa port');
-  const [name, port] = [words[0], Number(words[1])];
-  if (!(port > 0 && port < 65536)) return fail(ctx, `nc: port number ${/^0+$/.test(words[1]) ? 'too small' : /^\d+$/.test(words[1]) ? 'too large' : 'invalid'}: ${words[1]}`);
+  if (/^\d+-\d+$/.test(words[1])) return unable(ctx, 'nc', 'rozsah portů');
+  const [name, port] = [words[0], /^\+?\d+$/.test(portOf(words[1])) ? Number(portOf(words[1])) : NaN];
+  if (!(port > 0 && port < 65536)) return fail(ctx, `nc: port number ${port === 0 ? 'too small' : port ? 'too large' : 'invalid'}: ${words[1]}`);
   const ip = addressIn(ctx.H, name);
   if (!ip) return fail(ctx, `nc: getaddrinfo for host "${name}" port ${port}: Name or service not known`);
   const { state } = call(ctx, ip, port, { count: Math.min(Math.max(1, Number(values.w ?? 6)), 6), talk: () => [] });
@@ -385,7 +390,7 @@ function reach(ctx, name, port) {
   const ip = addressIn(ctx.H, name);
   if (!ip) return { ip: null, host: null };
   const { state, at, src, seen } = call(ctx, ip, port);
-  const wire = { src, seen, to: ip, port: nextPort(ctx.S) };
+  const wire = { src, seen, to: ip, port: nextPort(ctx.S), name };
   if (state === 'open') ctx.S.lan.open.push({ ...wire, client: ctx.host, server: at.name });
   return { ip, host: at?.net ? at : null, fail: REASON[state] ?? null, wire };
 }
@@ -398,20 +403,25 @@ const STATES = { listening: 'LISTEN', established: 'ESTAB', 'syn-sent': 'SYN-SEN
 export function sockets(S, host) {
   const row = (state, local, peer, more = {}) => ({ state, recv: 0, send: 0, local, peer, ...more });
   const root = { owner: 'root' };
-  return [
+  const all = [
     ...listeners(S, host).map(({ bind, port, name, pid, queue = 4096 }) => row('LISTEN', `${bind}:${port}`, '0.0.0.0:*', { send: queue, name, pid, owner: name === 'ssh' ? 'dev' : 'root' })),
-    ...sessions(S).flatMap(({ src, seen, to, port, client, server }) => [...(client === host.name ? [row('ESTAB', `${src}:${port}`, `${to}:22`, { name: 'ssh', pid: 4100, owner: S.hosts[client].user ?? 'dev' })] : []), ...(server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2210, ...root })] : [])]),
+    ...sessions(S).flatMap(({ src, seen, to, port, client, server }) => [...(client === host.name ? [row('ESTAB', `${src}:${port}`, `${to}:22`, { name: 'ssh', pid: 4100 + (port % 700), owner: S.hosts[client].user ?? 'dev' })] : []), ...(server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2200 + (port % 700), ...root })] : [])]),
     ...callers(S).flatMap(({ host: from, at, state, src, seen, target: { ip, port }, socket, name, pid }) => {
       const mine = 40000 + (pid % 9000);
       const kind = state === 'open' ? 'ESTAB' : state === 'timeout' ? 'SYN-SENT' : null;
       return [...(from === host && kind ? [row(kind, `${src}:${mine}`, `${ip}:${port}`, { send: kind === 'ESTAB' ? 0 : 1, name, pid, ...root })] : []), ...(at === host && state === 'open' ? [row('ESTAB', `${ip}:${port}`, `${seen}:${mine}`, { name: socket.name, pid: socket.pid, ...root })] : [])];
     }),
     // Přihlášení jen kvůli jednomu příkazu: ten na druhém stroji ho ještě vidí, na tomhle už skončilo.
-    ...passing(S).flatMap(({ src, seen, to, port, client, server }) => (client === host.name ? [row('TIME-WAIT', `${src}:${port}`, `${to}:22`)] : server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2210, ...root })] : [])),
+    ...passing(S).flatMap(({ src, seen, to, port, client, server }) => (client === host.name ? [row('TIME-WAIT', `${src}:${port}`, `${to}:22`)] : server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2200 + (port % 700), ...root })] : [])),
     ...S.lan.past.filter((one) => one.host === host.name && one.until > S.clock).map(({ local: mine, peer }) => row('TIME-WAIT', mine, peer)),
     ...Object.values(host.daemons).flatMap(({ stuck, port, name, pid }) => stuck.map((peer) => row('CLOSE-WAIT', `${host.ip}:${port}`, peer, { recv: 1, name, pid, ...root }))),
     ...(host.sshd?.active ? [row('LISTEN', '[::]:22', '[::]:*', { send: 128, name: 'sshd', pid: 903, ...root })] : []),
   ];
+  // Každý soket téhož programu má vlastní číslo souboru, první dostane ten, na kterém program poslouchá.
+  const last = {};
+  const rank = ({ state }) => ['LISTEN', 'CLOSE-WAIT'].indexOf(state) >>> 0;
+  for (const one of [...all].sort((a, b) => rank(a) - rank(b))) if (one.pid) one.fd = last[one.pid] = (last[one.pid] ?? 2) + 1;
+  return all;
 }
 
 function ss(ctx, args) {
@@ -426,7 +436,7 @@ function ss(ctx, args) {
   if (words.length > 2) return unable(ctx, 'ss', `za jménem stavu „${words.slice(2).join(' ')}“`);
   const rows = sockets(ctx.S, ctx.H).filter(({ state, local: at }) => (only ? state === only : flags.has('l') ? state === 'LISTEN' : flags.has('a') || state !== 'LISTEN') && !(flags.has('4') && at.startsWith('[')));
   const cut = (end) => { const at = end.lastIndexOf(':'); const port = end.slice(at + 1); return [end.slice(0, at + 1), flags.has('n') || port === '*' ? port : portName(Number(port))]; };
-  const table = rows.map((one) => [only ? '' : one.state, String(one.recv), String(one.send), ...cut(one.local), ...cut(one.peer), flags.has('p') && one.name && (ctx.user === 'root' || ctx.user === one.owner) ? `users:(("${one.name}",pid=${one.pid},fd=3))` : '']);
+  const table = rows.map((one) => [only ? '' : one.state, String(one.recv), String(one.send), ...cut(one.local), ...cut(one.peer), flags.has('p') && one.name && (ctx.user === 'root' || ctx.user === one.owner) ? `users:(("${one.name}",pid=${one.pid},fd=${one.fd}))` : '']);
   const head = [only ? '' : 'State', 'Recv-Q', 'Send-Q', 'Local Address:', 'Port', 'Peer Address:', 'Port', 'Process'];
   const wide = head.map((word, at) => Math.max(word.length, ...table.map((line) => line[at].length)));
   const print = (line, gap) => `${only ? '' : `${line[0].padEnd(wide[0])} `}${line[1].padEnd(wide[1])} ${line[2].padEnd(wide[2])} ${line[3].padStart(wide[3])}${line[4].padEnd(wide[4])} ${line[5].padStart(wide[5])}${line[6].padEnd(wide[6])}${gap}${line[7]}`.trimEnd();
@@ -458,21 +468,21 @@ function parseRule([...words]) {
     if (words[0] === 'on' && words[1]) rule.dev = words.splice(0, 2)[1];
     if (!words.length) return rule.dev ? rule : { error: 'ERROR: Invalid interface clause' };
   }
-  const port = (word) => { const known = Object.keys(PORTS).find((one) => PORTS[one] === word) ?? word; return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? String(Number(known)) : null; };
+  const port = (word) => { const known = portOf(word); return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? String(Number(known)) : null; };
   /** Víc portů najednou, „80,8080“. Chtějí protokol, smí jich být 15 a ufw si je srovná podle velikosti. */
   const many = (word, proto, bad = 'ERROR: Bad port') => {
     const all = word.split(',');
+    if (!word.split(/[,:]/).every((one) => /^\d+$/.test(one))) return { error: 'ERROR: Port ranges must be numeric' };
     if (word.includes(':')) return { error: 'simulátor: ufw tu neumí rozsah portů, nic se nezměnilo' };
-    if (!all.every((one) => /^\d+$/.test(one))) return { error: 'ERROR: Port ranges must be numeric' };
     if (all.length > 15 || !all.every(port)) return { error: bad };
     return proto ? { ...rule, proto, port: all.sort((a, b) => a - b).join() } : { error: "ERROR: Must specify 'tcp' or 'udp' with multiple ports" };
   };
   if (words.length === 1 && words[0] !== 'from' && !rule.dev) {
     const [word, proto = null, more] = words[0].split('/');
     if (Object.hasOwn(PROFILE, words[0])) return { ...rule, port: PROFILE[words[0]], proto: 'tcp', name: words[0] };
-    const odd = more !== undefined || (proto && !['tcp', 'udp'].includes(proto));
+    const odd = more !== undefined || (proto !== null && !['tcp', 'udp'].includes(proto));
     if (/[:,]/.test(word)) return odd ? { error: 'ERROR: Bad port' } : many(word, proto);
-    if (port(word) === null) return { error: /^\d+$/.test(word) ? 'ERROR: Bad port' : `ERROR: Could not find a profile matching '${words[0]}'` };
+    if (port(word) === null) return { error: /^\d+$/.test(word) || proto !== null ? 'ERROR: Bad port' : `ERROR: Could not find a profile matching '${words[0]}'` };
     if (odd) return { error: 'ERROR: Bad port' };
     return { ...rule, port: port(word), proto: proto ?? (/^\d+$/.test(word) ? null : 'tcp') };
   }

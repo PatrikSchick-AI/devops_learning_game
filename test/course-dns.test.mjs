@@ -677,4 +677,13 @@ test('úkol pozná i mezistav, který už pominul, a rozlišuje typy záznamů',
     type(S, `echo '${note}' > arena.txt`);
     assert.equal(course.view(S).step.goals[1].met, right, note);
   }
+  // Totéž s popiskem bez mezery. Popisků může být víc a na konci IPv6 může stát i stará adresa.
+  for (const [note, right] of [
+    ['IPv6:2001:db8::192.0.2.80', false], ['IPv6:::ffff:192.0.2.80', false], ['www.arena.example:IPv6:2001:db8:0:0:0:0:192.0.2.80/', false], ['http://IPv6:2001:db8::192.0.2.80', false], ['IPv6:2001:db8::192.0.2.80/96', false],
+    ['www.arena.example:A:192.0.2.80', true], ['web::192.0.2.80', true], ['web:192.0.2.80:80:nginx', true], ['web:192.0.2.80 IPv6:2001:db8::192.0.2.79', true], ['web:192.0.2.80 stara:192.0.2.79', false],
+  ]) {
+    const { screen } = await atTask('kdo-odpovida');
+    screen.type(`echo dns.arena.example ${note} > arena.txt`);
+    assert.equal(screen.view().finished, right, note);
+  }
 });

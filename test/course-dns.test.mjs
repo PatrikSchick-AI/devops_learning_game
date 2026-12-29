@@ -7,35 +7,15 @@ import * as course from '../src/engine/course.js';
 import * as game from '../src/engine/game.js';
 import { CONF } from '../src/engine/dns.js';
 import { parseZone } from '../src/engine/zone.js';
-import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
-import { createPlayer } from './kurz-hrac.mjs';
+import { atStep, atTask, output, start, termText, type } from './kurz-lekce.mjs';
 import { finish, output as said, step } from './helpers.mjs';
 
 const FILE = '/etc/bind/db.krypta.example';
 const RELOAD = 'sudo rndc reload krypta.example';
 const zone = (S, name = 'krypta') => S.hosts.ns1.fs[`/etc/bind/db.${name}.example`].c;
-/** Napíše řádky za sebou. Pole je obsah souboru otevřeného v editoru. */
-const type = (S, ...lines) => {
-  for (const line of lines) {
-    if (Array.isArray(line)) { assert.equal(course.saveFile(S, line[0]), null); course.closeEditor(S); } else if (S.mode?.type === 'ask') course.answer(S, line); else course.run(S, line);
-    assert.doesNotMatch(S.course.advice ?? '', /undefined|null|NaN|\[object/, 'rada nesmí ukázat díru v programu');
-  }
-  return S;
-};
-const output = (S, line) => { const before = termText(S).length; type(S, line); return termText(S).slice(before).replace(/^.*\$ .*\n/m, ''); };
 /** Úprava zóny přímo z notebooku: výrazy pro sed a potom načtení. */
 const sed = (changes, file = FILE) => `sudo sed -i ${changes.map((one) => `-e '${one}'`).join(' ')} ${file}`;
 const remote = (...changes) => `ssh ns1 "${sed(changes)} && ${RELOAD}"`;
-/** Lekce dovedená podle kroků až ke kroku `id`. */
-async function atStep(lesson, id) {
-  const box = start(lesson);
-  const screen = screenOf(box);
-  const halted = new Error('dost');
-  const guard = (act) => (...given) => { if (course.view(box.S).step?.id === id && !box.S.mode) throw halted; return act(...given); };
-  await createPlayer({ ...screen, type: guard(screen.type) }).lesson().catch((error) => { if (error !== halted) throw error; });
-  assert.equal(course.view(box.S).step.id, id);
-  return box.S;
-}
 
 test('dig, getent, rndc a named-checkzone vypíšou nad zónami z lekcí totéž co skutečný BIND 9.18', () => {
   const plain = (text) => text.replace(/^Kurz .*\n/, '').replace(/id: \d+|COOKIE: \w+|Query time: \d+|WHEN: .*/g, (found) => found.split(':')[0]);

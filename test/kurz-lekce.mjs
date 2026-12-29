@@ -29,3 +29,25 @@ export async function atTask(id) {
   assert.ok(course.isTask(box.S));
   return { box, screen, player, met: () => course.view(box.S).step.goals.map(({ met }) => met) };
 }
+
+/** Napíše řádky za sebou rovnou do terminálu. Pole je obsah souboru otevřeného v editoru. */
+export function type(S, ...lines) {
+  for (const line of lines) {
+    if (Array.isArray(line)) { assert.equal(course.saveFile(S, line[0]), null); course.closeEditor(S); } else if (S.mode?.type === 'ask') course.answer(S, line); else course.run(S, line);
+    assert.doesNotMatch(S.course.advice ?? '', /undefined|null|NaN|\[object/, 'rada nesmí ukázat díru v programu');
+  }
+  return S;
+}
+/** Co terminál na jeden řádek vypsal. */
+export const output = (S, line) => { const before = termText(S).length; type(S, line); return termText(S).slice(before).replace(/^.*\$ .*\n/m, ''); };
+
+/** Lekce dovedená podle kroků až ke kroku `id`. */
+export async function atStep(lesson, id) {
+  const box = start(lesson);
+  const screen = screenOf(box);
+  const halted = new Error('dost');
+  const guard = (act) => (...given) => { if (course.view(box.S).step?.id === id && !box.S.mode) throw halted; return act(...given); };
+  await createPlayer({ ...screen, type: guard(screen.type) }).lesson().catch((error) => { if (error !== halted) throw error; });
+  assert.equal(course.view(box.S).step.id, id);
+  return box.S;
+}

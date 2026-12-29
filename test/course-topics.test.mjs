@@ -90,7 +90,7 @@ const link = ['RFC 2606', 'https://www.rfc-editor.org/rfc/rfc2606'];
 const world = (seed) => { const S = emptyWorld(seed); addServer(S, 'vps-01', 11).zvonek = { active: true }; know(S, 'vps-01'); allow(S, 'vps-01', giveKey(S, 'id_ed25519')); return S; };
 const greeted = (S, who) => S.facts.greeted === who;
 export const SAMPLE_COURSE = {
-  id: 'ukazka', name: 'Ukázka', title: 'Ukázkové téma', skill: 'git', about: 'Zdravení.', overview: 'Nic skutečného.', pretend: 'Jen jako.', sources: [link],
+  id: 'ukazka', name: 'Ukázka', title: 'Ukázkové téma', skill: 'monitoring-tools', about: 'Zdravení.', overview: 'Nic skutečného.', pretend: 'Jen jako.', sources: [link],
   commands: { pozdrav: { help: 'pozdraví', run(ctx, [who]) { if (!who) { ctx.err('pozdrav: koho?\\n'); return 1; } ctx.S.facts.greeted = who; ctx.out(\`Ahoj, \${who}\\n\`); return 0; } } },
   allow: ['git'], missing: { mavani: 'stačí pozdrav' }, errors: [[/pozdrav: koho\\?/, 'Za příkaz patří jméno.']],
   services: (host) => (host.zvonek ? [{ names: ['zvonek.service'], active: host.zvonek.active, run(ctx, verb) { ctx.out(\`zvonek \${verb}\\n\`); return 0; } }] : []), whole: (S) => typeof S.hosts['vps-01'].zvonek?.active === 'boolean',
@@ -137,7 +137,7 @@ test('další téma přidá vlastní soubor a jeden řádek v registru', { skip:
 
   const pohled = pohledKurzu(box.S);
   assert.deepEqual(pohled.temata.at(-1), { id: 'ukazka', nazev: 'Ukázkové téma', popis: 'Zdravení.', hotovo: 1, celkem: 1, rozdelana: null });
-  assert.equal(zalozky.strom({ skills: {} }).dovednosti.find(({ id }) => id === 'git').kurz, 'ukazka');
+  assert.equal(zalozky.strom({ skills: {} }).dovednosti.find(({ id }) => id === 'monitoring-tools').kurz, 'ukazka');
 
   // Obecné zkoušky všech témat s ním projdou beze změny.
   const files = ['course-topics', 'course', 'most-kurz'].map((name) => join(root, `test/${name}.test.mjs`));

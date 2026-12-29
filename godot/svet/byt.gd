@@ -70,7 +70,9 @@ func _pevna(p: Dictionary, cast: String, atlas: String) -> ShaderMaterial:
 	if p.has("t_svit"): return _obrazovka(p)
 	if cast == "dveře":
 		var d := Ziva.povrch(p, TEXTURY)
+		d.shader = load("res://svet/dvere.gdshader")
 		d.set_shader_parameter("tloustka", 0.12)
+		Opotrebeni.nastav(d, d.resource_name, "d")
 		return d
 	var m := ShaderMaterial.new()
 	var shader := "podlaha" if cast == "podlaha" else "povrch_vyrez" if p.get("vyrez", false) else "povrch_dvojity" if p.get("dvojite", false) else "povrch"
@@ -84,6 +86,7 @@ func _pevna(p: Dictionary, cast: String, atlas: String) -> ShaderMaterial:
 		m.set_shader_parameter("svit", Vector3(0.22, 1.0, 0.55) * 1.6)
 	if atlas != "":
 		for v: String in ["okno", "lampy", "chodba"]: m.set_shader_parameter("lm_" + v, load("%s%s_%s.exr" % [PODKLADY, v, atlas]))
+		Opotrebeni.nastav(m, m.resource_name, atlas)
 	if cast == "podlaha": podlaha = m
 	return m
 
@@ -92,18 +95,18 @@ func _obrazovka(p: Dictionary) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://zivot/monitor.gdshader")
 	m.set_shader_parameter("obraz", load(TEXTURY + String(p.t_svit)))
+	Opotrebeni.nastav(m, p.nazev)
 	return m
 
 
-func _sklenena(p: Dictionary) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
+func _sklenena(p: Dictionary) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://svet/sklenice.gdshader")
 	var b := Ziva.vektor(p.get("barva", [1, 1, 1]))
-	m.albedo_color = Color(b.x, b.y, b.z).linear_to_srgb()
-	m.albedo_color.a = 0.28 if maxf(b.x, maxf(b.y, b.z)) > 0.5 else 0.72
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.roughness = 0.08
-	m.metallic_specular = 0.7
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var c := Color(b.x, b.y, b.z).linear_to_srgb()
+	c.a = 0.28 if maxf(b.x, maxf(b.y, b.z)) > 0.5 else 0.72
+	m.set_shader_parameter("barva", c)
+	Opotrebeni.nastav(m, p.get("nazev", ""))
 	return m
 
 

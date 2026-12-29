@@ -2,3 +2,4 @@
 export { LINUX_COURSE } from './course-linux.js';
 export { SSH_COURSE } from './course-ssh.js';
 export { DNS_COURSE } from './course-dns.js';
+export { GIT_COURSE } from './course-git.js';

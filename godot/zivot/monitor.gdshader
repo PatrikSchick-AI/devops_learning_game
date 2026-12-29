@@ -9,6 +9,11 @@ uniform float radkovani : hint_range(0.0, 0.2) = 0.035;
 uniform float zivost : hint_range(0.0, 1.0) = 1.0; // 0 = nehybný obrázek
 uniform float lesk : hint_range(0.0, 1.0) = 0.12; // drsnost skla
 
+global uniform vec2 opotrebeni;
+uniform sampler2D kresba : hint_default_black, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float spina = 0.0;
+uniform float otisky = 0.0;
+
 const vec2 ROZMER = vec2(1920.0, 1080.0);
 const float VLEVO = 1284.0;      // levý okraj terminálu
 const float VPRAVO = 1918.0;
@@ -149,4 +154,13 @@ void fragment() {
 	ROUGHNESS = lesk;
 	SPECULAR = 0.3;
 	EMISSION = barva * svit;
+	// Zaprášené sklo s otisky. Na svítícím textu skoro není znát, ukáže se v odlesku lampy a na tmavých místech. Měřítko je v metrech jako u ostatních povrchů.
+	if (opotrebeni.x + opotrebeni.y > 0.0) {
+		vec4 k = texture(kresba, UV * vec2(1.28, 0.72));
+		float mastne = otisky * k.b * smoothstep(0.35, 0.8, texture(kresba, UV * vec2(0.31, 0.17) + 0.4).r);
+		float zaprasene = spina * (0.4 + 0.6 * k.r) * (0.35 + 0.65 * smoothstep(0.75, 1.0, max(abs(UV.x * 2.0 - 1.0), UV.y)));
+		ALBEDO += vec3(0.05, 0.047, 0.042) * (0.5 * zaprasene + mastne) * opotrebeni.x;
+		EMISSION *= 1.0 - 0.10 * mastne * opotrebeni.x;
+		ROUGHNESS += (0.30 * mastne + 0.14 * zaprasene) * opotrebeni.y;
+	}
 }

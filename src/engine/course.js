@@ -165,8 +165,8 @@ function asTold(S, text) {
   return command?.split('\n').at(-1).trim() === text.trim() && (!on || on === S.shell.at(-1).host) && (!window || window - 1 === S.course.window);
 }
 
-/** Doběhl příkaz až do konce? Otevřený editor, špatné heslo a nepotvrzený otisk jsou na hráči, ne na světě kolem. */
-const finished = (S) => !S.mode && !S.course.missed && !lastOutput(S).includes('Host key verification failed');
+/** Doběhl příkaz až do konce? Otevřený editor, špatné heslo, nepotvrzený otisk a odpověď „ne“ jsou na hráči, ne na světě kolem. */
+const finished = (S) => !S.mode && !S.course.missed && !/Host key verification failed|^Aborted$/m.test(lastOutput(S));
 
 /**
  * Spustí řádek. Když se příkaz na něco zeptá, zastaví se a s odpovědí se celý řádek přehraje od začátku na schovaném světě.

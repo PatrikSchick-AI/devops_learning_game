@@ -38,16 +38,15 @@ const isPrivate = (ip) => inNet(ip, '10.0.0.0', 8) || inNet(ip, '172.16.0.0', 12
 
 const card = (name, lan, ip) => ({ name, lan, mac: `${NEAR[lan]}:${Number(ip.split('.')[3]).toString(16).padStart(2, '0')}`, addrs: [{ ip, len: 24 }] });
 
-/** Zapojí notebook za domácí router a servery do serverovny: jednou kartou do internetu, druhou do vnitřní sítě. */
+/** Správně zapojená síť stroje: notebook za domácím routerem, servery jednou kartou do internetu a druhou do vnitřní sítě. */
+export const wired = ({ ip, priv }) => ({
+  cards: priv ? [card('eth0', 'pub', ip), card('eth1', 'priv', priv)] : [card('eth0', 'home', ip)], seen: {},
+  routes: [{ to: 'default', via: priv ? GATE.pub : GATE.home, dev: 'eth0', proto: 'static' }],
+});
 export function startLan(S) {
   S.lan = { n: 0, past: [] };
   for (const host of Object.values(S.hosts)) {
-    const far = Boolean(host.priv);
-    host.net = {
-      cards: far ? [card('eth0', 'pub', host.ip), card('eth1', 'priv', host.priv)] : [card('eth0', 'home', host.ip)], seen: {},
-      routes: [{ to: 'default', via: far ? GATE.pub : GATE.home, dev: 'eth0', proto: 'static' }],
-    };
-    Object.assign(host, { fire: { on: false, rules: [] }, daemons: {} });
+    Object.assign(host, { net: wired(host), fire: { on: false, rules: [] }, daemons: {} });
     host.fs['/etc/hosts'] = vfs.file(`127.0.0.1 localhost\n127.0.1.1 ${host.name}\n`);
   }
 }
@@ -75,8 +74,8 @@ export function sourceOf(host, route, ip) {
 /** Kdo na síti `lan` drží adresu: { at, mac }. `at` je stroj, nebo jen zařízení, které odpovídá. */
 function holder(S, lan, ip) {
   for (const host of Object.values(S.hosts)) {
-    const wired = host.net.cards.find((one) => one.lan === lan);
-    if (wired && !ip.startsWith('127.') && owns(host, ip)) return { at: host, mac: wired.mac };
+    const plug = host.net.cards.find((one) => one.lan === lan);
+    if (plug && !ip.startsWith('127.') && owns(host, ip)) return { at: host, mac: plug.mac };
   }
   const at = DEVICES.find((one) => one.lan === lan && one.ip === ip);
   return at ? { at, mac: at.mac } : null;

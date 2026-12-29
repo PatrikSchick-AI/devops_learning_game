@@ -4,7 +4,7 @@ import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
 import { newBlob, saveKey } from '../engine/sshkeys.js';
 import { remember, windowsOf } from '../engine/openssh.js';
-import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, isIp, lookup, opens, startLan, stopDaemon, trip } from '../engine/lan.js';
+import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, isIp, lookup, opens, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
 import { LAN } from '../engine/lan-cli.js';
 
 // ---------------------------------------------------------------- odkazy
@@ -72,9 +72,13 @@ export function setting(S, host, path, key) {
 
 const RETRY = (S, wrong) => (S.course.backup && !wrong(S.course.backup) ? '„Začít úkol znovu“' : '„Od začátku“');
 const broken = (S) => { const text = vfs.textAt(S.hosts.notebook.fs, `${HOME}/.ssh/config`) ?? ''; return !Object.values(IP).every((ip) => text.includes(ip)) || !S.hosts.notebook.fs[`${HOME}/.ssh/id_ed25519`]; };
+/** Pustí server někoho přes SSH, když mají ostatní stroje síť v pořádku? Tu si hráč na nich umí spravit, na tenhle by se nedostal. */
+function lets(S, name) {
+  const T = { ...S, hosts: Object.fromEntries(Object.entries(S.hosts).map(([one, host]) => [one, one === name ? host : { ...host, net: wired(host) }])) };
+  return opens(T, 'notebook', IP[name], 22) || (name === 'vps-02' && opens(T, 'vps-01', INNER[name], 22));
+}
 /** Server, na který se hráč už odnikud nepřihlásí. */
-const lost = (S) => Object.keys(IP).find((name) => !windowsOf(S).some(({ shell }) => shell.some(({ host }) => host === name)) && !opens(S, 'notebook', IP[name], 22)
-  && !(opens(S, 'notebook', IP['vps-01'], 22) && opens(S, 'vps-01', INNER[name], 22))) ?? null;
+const lost = (S) => Object.keys(IP).find((name) => !windowsOf(S).some(({ shell }) => shell.some(({ host }) => host === name)) && !lets(S, name)) ?? null;
 /** Server, na kterém hráč ještě je, ale firewall už by nové přihlášení nepustil. */
 const shut = (S) => Object.keys(IP).find((name) => S.hosts[name].fire.on && !trip(S, S.hosts.notebook, IP[name]).fail && !opens(S, 'notebook', IP[name], 22)) ?? null;
 /** Čím si hráč právě zavírá cestu zpátky. Platí i ve chvíli, kdy krok zrovna splnil. */
@@ -86,6 +90,8 @@ export function warning(S) {
 }
 export function advice(S, step, output) {
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
+  const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
+  if (away === IP['vps-02'] && lets(S, 'vps-02')) return opens(S, 'vps-01', INNER['vps-02'], 22) ? 'Zvenku se na vps-02 teď nedostaneš, vnitřní sítí ano. Přihlas se na vps-01 a tam napiš `ssh vps-02`.' : 'Na vps-02 teď nevede cesta zvenku ani z vps-01. Začni na vps-01 a podívej se, jakou má na `eth1` adresu.';
   return warning(S);
 }
 /** Co znamenají hlášky síťových nástrojů. První shoda platí. */
@@ -94,7 +100,7 @@ export const ERRORS = [
   [/RTNETLINK answers: Operation not permitted|need to be root to run|don't have permission to perform/, 'Tohle smí jen správce. Dej na začátek příkazu `sudo`.'],
   [/RTNETLINK answers: File exists/, 'Cesta do téhle sítě už v tabulce je. Přepíše ji `replace` místo `add`.'],
   [/RTNETLINK answers: No such process/, 'Takový řádek v tabulce cest není, takže není co smazat. Podívej se do `ip route`.'],
-  [/RTNETLINK answers: Network is unreachable|connect: Network is unreachable/, 'V tabulce cest není pro tuhle adresu žádný řádek a chybí i výchozí brána. Podívej se do `ip route`.'],
+  [/RTNETLINK answers: Network is unreachable|(?:connect|port \d+)(?: \(tcp\) failed)?: Network is unreachable/, 'V tabulce cest není pro tuhle adresu žádný řádek a chybí i výchozí brána. Podívej se do `ip route`.'],
   [/RTNETLINK answers: No such device/, 'Chybí, kudy: za síť napiš `via` a adresu směrovače.'],
   [/Nexthop has invalid gateway/, 'Směrovač za `via` musí být ve stejné síti jako některá z karet stroje. Tenhle není, zkontroluj adresu.'],
   [/Address already assigned/, 'Tuhle adresu už karta má.'],
@@ -116,7 +122,7 @@ export const ERRORS = [
   [/(\S+): Name or service not known|Could not resolve host: (\S+)/, 'Tohle jméno tu nikdo nezná. Lekce o sítích používají adresy, zkratky z ~/.ssh/config zná jen SSH.'],
 ];
 /** Soubor s nastavením, který program nevzal. */
-export const refusedConf = (S, name, unit) => { const last = S.hosts[name].journal.filter((one) => one.unit === `${unit}.service`).at(-1)?.text ?? ''; return !S.hosts[name].daemons[unit].active && /:|bind|cil/.test(last) && last !== 'končím' ? `Služba \`${unit}\` na ${name} neběží: \`${last}\`.` : null; };
+export const refusedConf = (S, name, unit) => { const last = S.hosts[name].journal.filter((one) => one.unit === `${unit}.service`).at(-1)?.text ?? ''; return !S.hosts[name].daemons[unit].active && /:|bind|cil/.test(last) && last !== 'končím' ? `Služba \`${unit}\` na ${name} neběží: \`${last}\`.${/in use$/.test(last) ? ' Ten port už drží jiný program, ukáže ho `sudo ss -tlnp`.' : /Cannot assign/.test(last) ? ' Takovou adresu tenhle stroj nemá, jeho adresy vypíše `ip -br addr`.' : ''}` : null; };
 
 // ---------------------------------------------------------------- lekce
 
@@ -387,7 +393,7 @@ const l3 = {
       ],
       result: 'Dotaz na server celou dobu docházel. Nedocházela odpověď, protože server ji předával bráně, která neexistuje. Cesta musí fungovat oběma směry.',
       link: ['ip-route(8)', ubuntu('ip-route', 8, 'examples')],
-      advice: (S, output) => (/ssh: connect to host 203\.0\.113\.12 .*timed out/.test(output) ? 'Zvenku to nejde, odpověď se neumí vrátit. Přihlas se na vps-01 a z něj `ssh vps-02`, to vede vnitřní sítí.' : JSON.stringify(S.hosts['vps-02'].net.routes) === JSON.stringify(S.course.backup?.hosts['vps-02'].net.routes) ? null : pathTrouble(S, 'vps-02')),
+      advice: (S) => (JSON.stringify(S.hosts['vps-02'].net.routes) === JSON.stringify(S.course.backup?.hosts['vps-02'].net.routes) ? null : pathTrouble(S, 'vps-02')),
     },
   ],
   summary: ['`ip route` je tabulka cest: do vlastní sítě přímo, do ostatních přes výchozí bránu.', '`ip route get adresa` řekne, kudy půjde jeden konkrétní paket, a `tracepath -n` vypíše směrovače po cestě.', 'Cesta musí vést tam i zpátky. Server bez správné brány dotaz dostane, ale odpověď nedoručí.'],
@@ -471,7 +477,6 @@ const l4 = {
       result: 'Služba, adresa, cesta a brána: čtyři různé chyby a každá vypadala zvenku podobně. Šel jsi od toho, kam dosáhneš, k tomu, kam ne. Tak se síť opravuje i doopravdy.',
       link: ['Ubuntu Server: nastavení sítě', NETWORKS],
       advice(S, output) {
-        if (/ssh: connect to host 203\.0\.113\.12 .*timed out/.test(output)) return 'vps-02 zvenku neodpovídá ani na SSH. Zkus to přes vps-01 vnitřní sítí. Nejdřív ale musí být v pořádku vnitřní adresa na vps-01.';
         if (/ssh: connect to host 10\.0\.0\.12 .*(timed out|No route)/.test(output)) return 'Vnitřní sítí se na vps-02 nedostaneš. Podívej se tady na vps-01, jakou má na `eth1` adresu.';
         const mine = addrs(S, 'vps-01', 'eth1');
         if (mine.some(({ ip, len }) => ip === INNER['vps-01'] && len !== 24)) return 'Adresa 10.0.0.11 na vps-01 má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.';

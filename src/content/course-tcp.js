@@ -27,6 +27,11 @@ const stale = (S, host, unit) => {
   return one.active && wanted && !wanted.includes('null') && wanted !== (one.calls ? `${one.target.ip}:${one.target.port}` : `${one.bind}:${one.port}`) ? `Soubor \`${one.conf}\` je změněný, ale \`${unit}\` běží s původním nastavením. Restartuj ho: \`sudo systemctl restart ${unit}\`.` : null;
 };
 const service = (S, host, unit) => refusedConf(S, host, unit) ?? stale(S, host, unit);
+/** Zákaz, který je v seznamu dřív než povolení, takže platí on. */
+const blocked = (S, host, ...ports) => {
+  const one = S.hosts[host].fire.rules.find(({ v6, action, port }) => !v6 && action !== 'allow' && ports.includes(port));
+  return one ? `Pravidlo \`${one.action} ${one.port}${one.proto ? `/${one.proto}` : ''}\` na ${host} je v seznamu dřív než povolení a platí první, které sedí. Smaž ho, co není povolené, zahodí firewall i bez něj.` : null;
+};
 const allows = (S, host, port, from = null) => S.hosts[host].fire.rules.some((one) => !one.v6 && one.action === 'allow' && one.port === port && one.from === from);
 
 const l1 = {
@@ -304,8 +309,8 @@ const l3 = {
         const trouble = ['hra', 'databaze'].map((unit) => service(S, 'vps-01', unit)).find(Boolean);
         if (trouble) return trouble;
         if (!fire.on) return 'Firewall na vps-01 je vypnutý, takže pouští všechno a všem. Zapni ho.';
-        const blocks = fire.rules.find(({ v6, action, port }) => !v6 && action !== 'allow' && [22, 80, 8080].includes(port));
-        if (blocks) return `Pravidlo \`${blocks.action} ${blocks.port}${blocks.proto ? `/${blocks.proto}` : ''}\` zavírá port, který má být otevřený. Smaž ho.`;
+        const wrong = blocked(S, 'vps-01', 22, 80, 8080, ...(opens(S, 'vps-02', INNER['vps-01'], 5432) ? [] : [5432]));
+        if (wrong) return wrong;
         if (opens(S, 'notebook', IP['vps-01'], 5432) && fire.rules.some(({ v6, from, port }) => !v6 && from && port === 5432)) return 'Pravidlo pro vnitřní síť máš, ale to původní pro všechny platí pořád taky. Smaž ho tak, jak ho vypisuje `sudo ufw status`.';
         if (!opens(S, 'vps-02', INNER['vps-01'], 5432) && !allows(S, 'vps-01', 5432)) return 'K databázi se teď nedostane ani vps-02. Povol ji pro vnitřní síť, zápis znáš z předchozího kroku.';
         return null;
@@ -399,13 +404,18 @@ const l4 = {
       link: ['RFC 9293: stavy spojení', rfc(9293, '3.3.2')],
       advice(S) {
         for (const [host, unit] of [['vps-01', 'hra'], ['vps-01', 'stav'], ['vps-01', 'statistiky'], ['vps-02', 'hra'], ['vps-02', 'databaze'], ['vps-02', 'hlidac']]) { const trouble = service(S, host, unit); if (trouble) return trouble; }
+        const off = Object.keys(IP).find((name) => !S.hosts[name].fire.on);
+        if (off) return `Firewall na ${off} je vypnutý, takže pouští všechno a všem. Zapni ho.`;
+        const wrong = blocked(S, 'vps-01', 22, 80, 8080, ...(caller(S, 'vps-02', 'hlidac')?.state === 'open' ? [] : [9100])) ?? blocked(S, 'vps-02', 22, 8080, ...(opens(S, 'vps-01', INNER['vps-02'], 5432) ? [] : [5432]));
+        if (wrong) return wrong;
         const game = S.hosts['vps-02'].daemons.hra;
         if (game.bind === '0.0.0.0' && !opens(S, 'notebook', IP['vps-02'], 8080)) return 'Hra na vps-02 už poslouchá na všech adresách, ale zvenku pořád nic. Co ještě stojí v cestě?';
         if (game.bind !== '0.0.0.0' && allows(S, 'vps-02', 8080)) return 'Port 8080 na vps-02 je ve firewallu otevřený, ale hra poslouchá jen na 127.0.0.1.';
         const db = S.hosts['vps-02'].fire.rules.some(({ v6, from, port }) => !v6 && from && port === 5432);
         if (db && opens(S, 'notebook', IP['vps-02'], 5432)) return 'Pravidlo pro vnitřní síť máš, ale to původní pro všechny platí pořád taky. Smaž ho tak, jak ho vypisuje `sudo ufw status`.';
         if (opens(S, 'notebook', IP['vps-01'], 9100)) return 'Stav na vps-01 je teď vidět z internetu. Povol ho jen pro vnitřní síť.';
-        return caller(S, 'vps-01', 'statistiky')?.state === 'timeout' ? 'Statistikám teď nikdo neodpovídá, vypadá to na firewall na vps-02.' : null;
+        const stats = caller(S, 'vps-01', 'statistiky');
+        return !stats || stats.state === 'open' ? null : stats.target.port !== 5432 ? `Statistiky volají na port ${stats.target.port}. Poslouchá na něm na vps-02 vůbec někdo?` : stats.state === 'timeout' ? 'Statistikám teď nikdo neodpovídá, vypadá to na firewall na vps-02.' : null;
       },
     },
   ],

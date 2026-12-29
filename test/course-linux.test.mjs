@@ -5,7 +5,7 @@ import * as course from '../src/engine/course.js';
 import * as vfs from '../src/engine/fs.js';
 import { LINUX_COURSE } from '../src/content/course-linux.js';
 import { createPlayer } from './kurz-hrac.mjs';
-import { atTask, screenOf, start, termText } from './kurz-lekce.mjs';
+import { atStep, atTask, screenOf, start, termText } from './kurz-lekce.mjs';
 
 const vps = (S) => S.hosts['vps-01'];
 /** Napíše řádky do terminálu a vrátí, co na ně server vypsal. */
@@ -646,7 +646,7 @@ test('ukázaný příkaz ani program nesmaže, co si hráč uložil na místo z�
   says(early.S, "stat -c '%a %n' preklad-map.lock*", '400 preklad-map.lock.zaloha\n');
 });
 
-test('správný příkaz ve špatné složce není rozbitý svět', () => {
+test('správný příkaz ve špatné složce není rozbitý svět', async () => {
   const { S } = at('kde-jsem', 'pwd');
   type(S, 'cd /srv', 'pwd', 'pwd', 'pwd');
   assert.match(S.course.advice, /stojíš ve složce `\/srv` a krok vychází z `\/home\/deploy`/);
@@ -655,6 +655,12 @@ test('správný příkaz ve špatné složce není rozbitý svět', () => {
   const half = start('kde-jsem');
   type(half.S, 'hostname', 'hostname', 'hostname');
   assert.doesNotMatch(half.S.course.advice ?? '', /„Od začátku“/);
+  // Ani překlep v upraveném souboru, když hráč druhý řádek kroku pouští znovu a znovu. Stačí ho opravit.
+  const typo = await atStep('kdyz-jmeno-nefunguje', 'oprava');
+  save(typo, '/etc/bind/db.krypta.example', '$TTL 60\nchyba\n');
+  const check = course.stepOf(typo).command.split('\n').at(-1);
+  type(typo, check, check, check);
+  assert.match(typo.course.advice, /db\.krypta\.example:2: .*Číslo za jménem souboru je řádek\.$/);
 });
 
 test('dvouřádkový krok čeká, až si hráč výsledek ověří, a řekne to', () => {

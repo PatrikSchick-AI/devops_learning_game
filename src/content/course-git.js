@@ -1011,9 +1011,9 @@ const l6 = {
       result: 'Pull udělal commit se dvěma předky a push už prošel. Kdybyste oba změnili stejné místo, skončil by pull konfliktem a vyřešil bys ho jako v minulé lekci.',
       link: ['git pull: --no-rebase', option('git-pull', '--no-rebase')],
       tip(S) {
-        const [map, beasts] = ['mapa.txt', 'prisery.txt'].map((name) => saved(at(S), name, 'main'));
+        const map = saved(at(S), 'mapa.txt', 'main');
         if (!has(map, TOWER_6)) return `Věž ještě není v commitu. ${has(disk(S, `${HRA}/mapa.txt`), TOWER_6) ? 'Ulož ji' : `Připiš ji do mapy: \`echo "${TOWER_6}" >> mapa.txt\` a ulož`}: \`git commit -am "Přidej věž"\`. Potom pusť příkazy kroku znovu.`;
-        return shrunk(S, 'mapa.txt', map, ...linesOf(MAP_2), BRIDGE) ?? (S.course.tries >= 2 && has(beasts, 'Golem') ? 'Sloučené to u sebe máš, na serveru ještě ne. Chybí jen `git push`, tlačítko „Od začátku“ nepotřebuješ.' : null);
+        return shrunk(S, 'mapa.txt', map, ...linesOf(MAP_2), BRIDGE);
       },
     }),
     {

@@ -330,6 +330,18 @@ test('úkol nepřepíše zálohu, kterou si hráč udělal pod stejným jménem'
   assert.match(termText(S), /zůstalo vedle: \/etc\/nginx\/conf\.d\/krypta\.conf\.moje2\./);
 });
 
+test('úkol nechá i složku s koncovkou .conf, jen ji přejmenuje a řekne o ní', async () => {
+  const S = await atStep('jedny-dvere', 'pres-dvere');
+  const fs = S.hosts['lb-01'].fs;
+  const mine = FILE.replace('krypta', 'zaloha');
+  type(S, `sudo mkdir ${mine}`, `sudo chmod 700 ${mine}`);
+  write(S, 'data', `${mine}/poznamky.conf`);
+  type(S, 'exit', 'curl http://play.krypta.example');
+  assert.ok(course.isTask(S));
+  assert.deepEqual([fs[mine], fs[`${mine}.moje`].t, fs[`${mine}.moje`].m, fs[`${mine}.moje/poznamky.conf`].c.trim()], [undefined, 'd', 0o700, 'data']);
+  assert.match(termText(S), /zůstalo vedle: \/etc\/nginx\/conf\.d\/zaloha\.conf\.moje\./);
+});
+
 test('záloha se stejným obsahem si nechá svoje oprávnění', async () => {
   const S = await atStep('jedny-dvere', 'pres-dvere');
   const fs = S.hosts['lb-01'].fs;
@@ -382,7 +394,7 @@ test('zastavený web není odstavený server: krok chce změnu na balanceru', as
   assert.match(back.course.advice, /Balancer s web-01 zase počítá/);
 });
 
-test('Date i access.log mají čas odpovědi, takže sedí s error.log a pomalý požadavek je v logu poslední', async () => {
+test('Date i access.log mají čas odpovědi, takže sedí s error.log', async () => {
   const times = (text) => [...text.matchAll(/\d\d:\d\d:\d\d(?= GMT| \[error\]| \+0000)/g)].map(([time]) => time);
   const S = await onBalancer('kdyz-server-spadne');
   write(S, conf(['100.0.0.13:8080']));
@@ -390,10 +402,32 @@ test('Date i access.log mají čas odpovědi, takže sedí s error.log a pomalý
   const shown = times(output(S, 'curl -i http://play.krypta.example; sudo tail -n 1 /var/log/nginx/error.log; sudo tail -n 1 /var/log/nginx/access.log'));
   assert.equal(shown.length, 3);
   assert.equal(new Set(shown).size, 1, `${shown}`);
+});
+
+test('pomalý požadavek je v logu, až když doběhne, a to za rychlými, které ho předběhly', async () => {
+  const last = (S, command) => output(S, command).trim().split('\n').map((line) => /GET (\S+)/.exec(line)?.[1]);
   const slow = await atStep('skutecna-adresa', 'pomaly');
   type(slow, ...course.view(slow).step.command.split('\n'));
-  const log = output(slow, 'ssh lb-01 sudo tail -n 5 /var/log/nginx/access.log').trim().split('\n');
-  assert.deepEqual(log.map((line) => /GET (\S+)/.exec(line)[1]), ['/', '/', '/', '/', '/zebricek']);
+  assert.deepEqual(last(slow, 'ssh lb-01 sudo tail -n 5 /var/log/nginx/access.log').slice(-4), ['/', '/', '/', '/']);
+  assert.deepEqual(last(slow, 'sleep 40; ssh lb-01 sudo tail -n 5 /var/log/nginx/access.log'), ['/', '/', '/', '/', '/zebricek']);
+  // Stejně tak chyba: na server, který mlčí, čeká nginx minutu a do té doby o ní v logu nic není.
+  const S = await onBalancer('kdyz-server-spadne');
+  write(S, conf(['100.0.0.13:8080']));
+  type(S, LOAD, 'curl -s http://play.krypta.example > /dev/null &');
+  const errors = 'sudo grep -c "timed out" /var/log/nginx/error.log';
+  assert.deepEqual([output(S, errors), output(S, `sleep 60; ${errors}`)], ['0\n', '1\n']);
+});
+
+test('bez proxy_pass rada řekne, že odpovídá sám nginx, a nemluví o chybě 200', async () => {
+  for (const [lesson, id] of [['kdyz-server-spadne', 'sam'], ['udrzba-bez-vypadku', 'vahy'], ['udrzba-bez-vypadku', 'sam'], ['skutecna-adresa', 'sam']]) {
+    const S = id === 'sam' ? await onBalancer(lesson) : await atStep(lesson, id);
+    if (S.shell.at(-1).host !== 'lb-01') type(S, 'ssh lb-01');
+    for (const one of ['web-01', 'web-02', 'web-03']) type(S, `exit`, `ssh ${one} sudo systemctl start krypta-web`, 'ssh lb-01');
+    write(S, conf(['10.0.0.11:8080', '10.0.0.12:8080 weight=2', '10.0.0.13:8080 backup']).replace('proxy_pass http://krypta;', ''));
+    type(S, LOAD);
+    assert.match(S.course.advice, /odpovídá sám nginx.*chybí v `location \/` řádek s `proxy_pass`/, `${lesson}.${id}`);
+    assert.doesNotMatch(S.course.advice, /chybu 200/);
+  }
 });
 
 test('velikost písmen ve jménu skupiny, v http:// a v proměnné nevadí, stejně jako skutečnému nginx', async () => {

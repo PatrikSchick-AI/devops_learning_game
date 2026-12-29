@@ -1,5 +1,6 @@
 // Balancer v kurzu: nginx, weby za ním a curl, který se jich ptá. Výpisy, logy i pořadí serverů odpovídají nginx 1.24 a curl 8.5 z Ubuntu 24.04.
 // Mise mají vlastní jednodušší nginx v services.js. Téhle části se netýká: stroj s balancerem se pozná podle `host.lb`, web za ním podle `host.site`.
+import { commandOf } from './commands.js';
 import * as vfs from './fs.js';
 import { each, fits } from './course-save.js';
 import { restartServer, ss as sockets } from './net.js';
@@ -68,7 +69,7 @@ export function addBalancer(S, host, text, names = []) {
     '/etc/nginx': vfs.dir(), [CONF]: vfs.dir(), [MAIN]: vfs.file(MAIN_TEXT), [`${CONF}/krypta.conf`]: vfs.file(text), '/var/log/nginx': vfs.dir(), [WELCOME]: vfs.file(WELCOME_TEXT),
     '/etc/hosts': vfs.file(`127.0.0.1 localhost\n127.0.1.1 ${host.name}\n${names.map((name) => `${S.hosts[name].priv} ${name}\n`).join('')}`),
   });
-  host.lb = { files: {}, pid: 0, serial: 0, failed: false, peers: {}, given: [] };
+  host.lb = { files: {}, pid: 0, serial: 0, failed: false, peers: {}, given: [], late: [] };
   launch(S, host);
 }
 /** Udělá ze serveru web hry. Poslouchá jen na vnitřní adrese, zvenku se na něj nikdo nedostane. */
@@ -122,17 +123,17 @@ function append(host, path, line) {
   if (node?.t !== 'f') return; // smazaný log drží nginx otevřený, dokud se nenačte znovu
   node.c = `${node.c}${line}\n`.split('\n').slice(-600).join('\n');
 }
-const moment = (line) => Date.parse(`${(/\[(\d+)\/(\w+)\/(\d+):([\d:]+)/.exec(line) ?? []).slice(1).join(' ')} GMT`) / 1000 || 0;
-/** Požadavek zapíše nginx až ve chvíli `at`, kdy ho vyřídil. Pomalý proto patří až za ty, které ho mezitím předběhly. */
-function noteRequest(host, at, line) {
-  append(host, LOGS.access, line);
-  const node = host.fs[LOGS.access];
-  if (node?.t !== 'f') return;
-  const rows = node.c.split('\n').slice(0, -2);
-  let place = rows.length;
-  while (place && moment(rows[place - 1]) > at) place -= 1;
-  if (place < rows.length) node.c = `${rows.toSpliced(place, 0, line).join('\n')}\n`;
+/** Zapíše do logů, co se do téhle chvíle stalo. Požadavek na pozadí končí později, takže do té doby v logu není. */
+function flush(S) {
+  for (const host of Object.values(S.hosts)) {
+    if (!host.lb) continue;
+    const due = host.lb.late.filter(({ at }) => at <= S.clock).sort((a, b) => a.at - b.at);
+    host.lb.late = host.lb.late.filter(({ at }) => at > S.clock);
+    for (const { path, line } of due) append(host, path, line);
+  }
 }
+/** Logy smí číst jen root, takže stačí dopsat je před každým `sudo`. */
+export const sudo = (ctx, args) => { flush(ctx.S); return commandOf({}, 'sudo').run(ctx, args); };
 
 // ---------------------------------------------------------------- vybírání serveru
 
@@ -251,7 +252,7 @@ function nginxAnswer(S, host, request, depth) {
   const name = (headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
   const site = siteFor(conf, request.address, port, name);
   const place = placeFor(site, path);
-  const log = (text, upstream) => append(host, LOGS.error, `${errorTime(S.clock)} [error] ${worker}#${worker}: *${client} ${text}, client: ${from}, server: ${site.names[0] ?? ''}, request: "${method} ${path}${query} HTTP/1.1", upstream: "${upstream}", host: "${headers.host}"`);
+  const log = (text, upstream) => lb.late.push({ at: S.clock, path: LOGS.error, line: `${errorTime(S.clock)} [error] ${worker}#${worker}: *${client} ${text}, client: ${from}, server: ${site.names[0] ?? ''}, request: "${method} ${path}${query} HTTP/1.1", upstream: "${upstream}", host: "${headers.host}"` });
   const values = (proxied) => (key) => ({
     host: name || site.names[0], http_host: headers.host, remote_addr: from, scheme: 'http', server_name: site.names[0], server_port: String(port), request_uri: path + query, uri: path, request_method: method, hostname: host.name,
     proxy_host: proxied, proxy_add_x_forwarded_for: [headers['x-forwarded-for'], from].filter(Boolean).join(', '),
@@ -270,7 +271,7 @@ function nginxAnswer(S, host, request, depth) {
   }
   if (answer.by) lb.given = [...lb.given, { from: request.asker, by: answer.by, dodged: Boolean(answer.dodged) }].slice(-60);
   const at = S.clock + (answer.took ?? 0);
-  noteRequest(host, at, `${from} - - [${accessTime(at)}] "${method} ${path}${query} HTTP/1.1" ${answer.code} ${method === 'HEAD' ? 0 : answer.size} "-" "${headers['user-agent']}"`);
+  lb.late.push({ at, path: LOGS.access, line: `${from} - - [${accessTime(at)}] "${method} ${path}${query} HTTP/1.1" ${answer.code} ${method === 'HEAD' ? 0 : answer.size} "-" "${headers['user-agent']}"` });
   return { ...answer, server: VERSION };
 }
 
@@ -452,7 +453,9 @@ export function curl(ctx, args) {
   const trouble = asked.trouble ?? (strange ? `simulátor: curl -w umí jen %{http_code}, ${strange} ne` : asked.given.method && !/^(get|head)$/i.test(asked.given.method) ? `simulátor: web hry odpovídá jen na GET a HEAD, ${asked.given.method} ne` : null);
   if (trouble) { ctx.err(`${trouble}\n`); return 2; }
   if (!asked.urls.length) { ctx.err("curl: try 'curl --help' or 'curl --manual' for more information\n"); return 2; }
-  return asked.urls.reduce((code, url) => fetchOne(ctx, url, asked), 0);
+  const last = asked.urls.reduce((code, url) => fetchOne(ctx, url, asked), 0);
+  flush(ctx.S);
+  return last;
 }
 
 // ---------------------------------------------------------------- příkaz nginx
@@ -605,6 +608,6 @@ export const whole = ({ hosts }, model) => Object.entries(model.hosts).every(([n
   const { [name]: host } = hosts;
   if (site && host?.site?.port !== site.port) return false;
   if (!lb) return true;
-  return fits({ files: each('string'), pid: 'number', serial: 'number', failed: 'boolean', peers: each([PEER]), given: [{ from: 'string', by: 'string', dodged: 'boolean' }] }, host?.lb) && typeof host.nextPid === 'number'
+  return fits({ files: each('string'), pid: 'number', serial: 'number', failed: 'boolean', peers: each([PEER]), given: [{ from: 'string', by: 'string', dodged: 'boolean' }], late: [{ at: 'number', path: 'string', line: 'string' }] }, host?.lb) && typeof host.nextPid === 'number'
     && (!running(host, 'nginx') || (!parse(host.lb.files, own(host)).error && host.procs.some(({ part, pid }) => part === 'nginx:worker' && typeof pid === 'number')));
 });

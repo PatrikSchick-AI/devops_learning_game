@@ -3,7 +3,7 @@
 import { explain } from './course-errors.js';
 import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
-import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, answersTo, curl, draft, given, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, testKey, webKey, whole } from '../engine/nginx.js';
+import { CONF, LOGS, MAIN, MAIN_TEXT, addBalancer, addSite, answersTo, curl, draft, given, launch, loaded, nginx, poolOf, probe, reboot, running, services, ss, startSite, stopSite, sudo, testKey, webKey, whole } from '../engine/nginx.js';
 
 // ---------------------------------------------------------------- odkazy
 
@@ -79,11 +79,18 @@ const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 const same = (found, wanted) => Object.keys(found).length === Object.keys(wanted).length && Object.entries(wanted).every(([who, count]) => found[who] === count);
 const shares = (found) => Object.entries(found).map(([who, count]) => `${/^\d/.test(who) ? `chybu ${who}` : who} ${count}`).join(', ');
 const pooled = (conf, name) => poolOf(conf, name, LB);
+/** Věta o tom, že na jméno odpovídá sám nginx a k webům se požadavek nedostane, jinak null. */
+function unserved(S, name = PLAY) {
+  const [{ by, code }] = probe(S, 'notebook', name);
+  return code < 400 && !by ? `Na \`${name}\` teď odpovídá sám nginx a k webům se požadavek vůbec nedostane. V jeho bloku \`server\` chybí v \`location /\` řádek s \`proxy_pass\`, nebo ho přebíjí \`return\`.` : null;
+}
 /**
  * Null, když se weby o hráče dělí přesně v poměru `wanted`, jinak věta o tom, jak to teď dopadá.
  * Zkouší celá kola vah: v kratší zkoušce by váhy 5 a 2 vypadaly jako 2 a 1. Kola delší než 40 jen dopočítá z vah.
  */
 function skewed(S, wanted, name = PLAY) {
+  const alone = unserved(S, name);
+  if (alone) return alone;
   const parts = {};
   for (const one of pooled(loaded(lb(S)), name)?.servers ?? []) {
     const who = websOf(S).find(({ priv }) => priv === one.ip)?.name ?? one.ip;
@@ -199,7 +206,7 @@ function advice(S, step, output) {
   // Příkaz se ani nedostal k nginxu: chybí sudo, je v něm překlep, nebo je na špatném stroji.
   if (/sudo|command not found|syntax error near|unexpected EOF|No such file|curl: \((1|3|6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
   // V kroku se `loose` se má soubor lišit od běžícího nastavení, s `loose: 'off'` má nginx dokonce stát.
-  const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
+  const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? (S.course.lesson === l1.id ? null : unserved(S)) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
   const stray = step.file && Object.keys(lb(S).fs).find((path) => path.startsWith(`${CONF}/`) && path.endsWith('.conf') && path !== FILE);
   return told && stray ? `${told} Ve složce je navíc soubor \`${stray}\` a nginx ho čte taky. Jestli vznikl překlepem ve jméně, patří jeho obsah do \`${FILE}\`.` : told;
 }
@@ -229,9 +236,9 @@ function plant(S, before, text, others = {}) {
   const host = lb(S);
   const kept = [];
   const wanted = { [MAIN]: MAIN_TEXT, [FILE]: text, ...others };
-  for (const path of Object.keys(host.fs).filter((one) => one === MAIN || (one.startsWith(`${CONF}/`) && one.endsWith('.conf')))) {
-    if (![wanted[path], path === FILE ? before : null].includes(host.fs[path].c)) { const name = aside(host.fs, path); host.fs[name] = host.fs[path]; kept.push(name); }
-    delete host.fs[path];
+  for (const path of Object.keys(host.fs).filter((one) => one === MAIN || (vfs.parent(one) === CONF && one.endsWith('.conf')))) {
+    if (host.fs[path].t === 'f' && [wanted[path], path === FILE ? before : null].includes(host.fs[path].c)) delete host.fs[path];
+    else { kept.push(aside(host.fs, path)); vfs.move(host.fs, path, kept.at(-1), 'root'); } // složku i s tím, co v ní je
   }
   Object.assign(host.fs, { [MAIN]: vfs.file(MAIN_TEXT), [FILE]: vfs.file(text) });
   for (const one of websOf(S)) startSite(S, one);
@@ -344,7 +351,7 @@ const l1 = {
       advice(S) {
         const [chat, play] = [tally(S, 1, CHAT), tally(S, 1)];
         if (!play['web-01']) return `Na \`${PLAY}\` už neodpovídá web-01. Původní blok \`server\` má zůstat, jak byl, nový patří až pod něj.`;
-        return !knows(S, CHAT) ? `Pro \`${CHAT}\` nginx nemá vlastní blok, a tak použil první, který našel. Přidej druhý blok \`server\` se \`server_name ${CHAT};\`.` : chat['web-02'] ? null : `Pro \`${CHAT}\` už blok máš, ale web-02 z něj neodpověděl. Zkontroluj adresu \`${ip(2)}\` a port 8080, za ním už nic nepatří.`;
+        return !knows(S, CHAT) ? `Pro \`${CHAT}\` nginx nemá vlastní blok, a tak použil první, který našel. Přidej druhý blok \`server\` se \`server_name ${CHAT};\`.` : chat['web-02'] ? null : unserved(S, CHAT) ?? `Pro \`${CHAT}\` už blok máš, ale web-02 z něj neodpověděl. Zkontroluj adresu \`${ip(2)}\` a port 8080, za ním už nic nepatří.`;
       },
     },
   ],
@@ -850,6 +857,7 @@ export const LOAD_BALANCER_COURSE = {
     curl: { help: 'pošle požadavek a vypíše odpověď; -i i hlavičky, -s potichu', run: curl },
     nginx: { help: 'sudo nginx -t zkontroluje nastavení, -T ho vypíše celé', on: (host) => host === 'lb-01', run: nginx },
     ss: { help: 'kdo na jakém portu poslouchá: ss -tln', run: ss },
+    sudo: { help: 'spustí příkaz jako správce', run: sudo },
     reboot: { help: 'restartuje celý server: sudo reboot', on: (host) => host !== 'notebook', run: reboot },
   },
   missing: { haproxy: OTHER, traefik: OTHER, caddy: OTHER, apache2ctl: OTHER, a2ensite: OTHER, wget: 'stránky tu stahuje `curl`', ab: 'na zkoušku stačí smyčka s `curl`', wrk: 'na zkoušku stačí smyčka s `curl`', certbot: 'https v tomhle tématu není', openssl: 'https v tomhle tématu není', keepalived: 'druhý balancer v téhle lekci není' },

@@ -58,7 +58,7 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
     'podani-ruky': ['-+', [okno(1), "ssh vps-02 \"sudo sed -i 's/9000/80/' /etc/krypta/hlidac.conf; sudo systemctl restart hlidac\""], '-+', [sed('stav', '10.0.0.11', '0.0.0.0'), restart('stav')], '--', ['sudo systemctl stop stav'], '--'],
     // Pro všechny znamená pro všechny: ani pravidlo jen pro notebook, ani databáze schovaná jen před ním.
     'odmitnuti-a-ticho': ['--+', ['sudo ufw allow 80,8080/tcp', 'sudo ufw allow from 10.0.0.0/2 to any port 5432 proto tcp', 'sudo ufw delete allow 5432'], '+-+', ['sudo ufw delete allow 80,8080/tcp', 'sudo ufw allow from 192.0.0.0/3 to any port 80,8080 proto tcp'], '--+', ['sudo ufw delete allow from 192.0.0.0/3 to any port 80,8080 proto tcp', 'sudo ufw delete allow from 10.0.0.0/2 to any port 5432 proto tcp', 'sudo ufw allow 5432'], '--+', ['sudo ufw disable'], '+--', ['sudo ufw enable', 'y', 'sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], '--+', ['sudo ufw delete allow 5432', 'sudo ufw deny from 198.51.100.7 to any port 5432', 'sudo ufw allow 5432'], '--+', ['sudo ufw delete allow 22/tcp'], '---', ['sudo ufw allow 22', 'sudo ufw delete allow 5432', 'sudo ufw allow 5432/tcp'], '--+'],
-    'stavy-spojeni': ['----', ['sudo ufw disable'], '----', ['sudo ufw enable', 'y', 'sudo systemctl stop hra'], '----', ['sudo systemctl start hra'], '---+'],
+    'stavy-spojeni': ['----', ['sudo ufw disable'], '----', ['sudo ufw enable', 'y', 'sudo systemctl stop hra'], '----', ['sudo systemctl start hra'], '---+', ['sudo ufw delete allow 8080/tcp'], '---+'],
   };
   assert.deepEqual(Object.keys(cases), LESSONS.map(({ id }) => id));
   for (const [id, [first, ...rest]] of Object.entries(cases)) {
@@ -85,6 +85,10 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['stavy-spojeni', null, ['exit', 'ssh vps-02', 'sudo systemctl stop hra', conf('hra', 'bind = 0.0.0.0', 'port = 8080'), 'sudo ufw allow 8080/tcp'], /`hra` na vps-02 neběží\. Spusť ji/],
     ['stavy-spojeni', null, [conf('statistiky', 'cil = 10.0.1.12:5432'), restart('statistiky')], /`statistiky` volá na 10\.0\.1\.12\. Takovou adresu/],
     ['odmitnuti-a-ticho', 'povolit', ['sudo ufw disable', 'exit', 'curl http://203.0.113.12:8080'], /Firewall na vps-02 je vypnutý.*`sudo ufw enable`/],
+    // Řádek napsaný na jiném stroji se nepočítá a kurz nesmí tvrdit, že se něco rozbilo.
+    ['stavy-spojeni', 'time-wait', ['curl http://203.0.113.11', 'ss -tan', 'exit', 'ss -tan', 'ss -tan'], /^Krok má víc.*`curl http:\/\/203\.0\.113\.11`\.$/], ['co-ping-nedokazuje', 'spustit', ['systemctl status hra', 'sudo systemctl start hra', 'ssh vps-02', 'sudo systemctl start hra', 'sudo systemctl start hra'], /^Krok má víc.*`systemctl status hra`\.$/],
+    ['cesta-ven', 'kudy', ['ip route get 192.168.1.30', 'ip route get 203.0.113.12'], /chybí ještě cesta k serveru: `ip route get 203\.0\.113\.11`/], ['vnitrni-a-verejne', 'verejna', ['ip -br addr', 'curl http://203.0.113.11:8080'], /tvoji adresu neobsahuje/], ['port-a-program', 'dva-porty', ['curl 203.0.113.11:80 203.0.113.11:8080'], /víc adres najednou/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw delete 1', 'y', 'exit', 'ssh vps-02', 'ssh vps-01'], /odnikud nepřihlásíš/], ['podani-ruky', 'tri-pakety', [(S) => { course.switchWindow(S, 0); course.interrupt(S); }], /nezachytil\. Pusť ho znovu/],
     // Přepsat výchozí cestu by hráče odřízlo, spletl si jen síť.
     ['cesta-ven', 'pridat-cestu', ['sudo ip route add default via 10.0.0.1'], /^Řádek pro `default` už v tabulce je a patří tam, vede přes 203\.0\.113\.1/], ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.0/24 via 10.0.0.1 dev eth0'], /jméno karty/],
     ['cesta-ven', null, ['ssh vps-02', 'ssh vps-01'], /`exit` se vrať na vps-01\.$/], ['co-ping-nedokazuje', null, ['ping 203.0.113.11'], null], ['co-ping-nedokazuje', null, ['ping -c 2 192.168.130'], /zkrácenou adresu/],
@@ -155,7 +159,7 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['stavy-spojeni', 'restart', [restart('hra')], /Restart se povedl\. Teď se podívej/],
     // Cíl mimo vlastní síť: mlčí brána, ne cíl. A `curl` chybou 7 hlásí odmítnutí i chybějící cestu.
     ['cesta-ven', null, ['ssh vps-02', 'sudo ip route replace default dev eth0'], /nemá bránu.*`sudo ip route replace default via 203\.0\.113\.1`/],
-    ['cesta-ven', null, ['ssh vps-02', 'ping -c 1 10.0.50.10'], /Když je mimo ni, neodpovídá směrovač/],
+    ['cesta-ven', null, ['ssh vps-02', 'ping -c 1 10.0.50.10'], /Když je mimo ni a hlásí to stroj, na kterém jsi, neodpovídá směrovač/],
     ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.11/24 dev eth1', 'ssh vps-02', 'sudo ip route del default', 'curl http://10.0.50.10'], /nebo k němu nevede cesta.*`nc -zv`/],
   ];
   for (const [lesson, id, lines, advice] of cases) {
@@ -251,10 +255,28 @@ test('kdo udělá přesně to, co mu radí rada, dojde k cíli a nechodí dokola
   }
 });
 
+test('po odhlášení zbyde SSH v TIME-WAIT tomu, kdo se přihlásil, a za minutu zmizí', () => {
+  const { S } = start('stavy-spojeni');
+  type(S, 'ssh vps-01', 'exit', "ssh vps-01 'true'");
+  assert.equal(output(S, 'ss -tan').match(/TIME-WAIT .*192\.168\.1\.20:\d+ +203\.0\.113\.11:22/g)?.length, 2);
+  type(S, 'ssh vps-01');
+  assert.doesNotMatch(output(S, 'ss -tan'), /TIME-WAIT/);
+  type(S, 'exit', 'sleep 61');
+  assert.doesNotMatch(output(S, 'ss -tan'), /TIME-WAIT/);
+  // Příkaz pro jednou vidí vlastní přihlášení, a hláška systemctl radí `journalctl -xeu`.
+  assert.doesNotMatch(output(S, "ssh vps-01 'sudo journalctl -xeu hra.service'"), /nginx|sshd/);
+  assert.match(output(S, "ssh vps-01 'ss -tan'"), /ESTAB +0 +0 +203\.0\.113\.11:22 +198\.51\.100\.7:/);
+  type(S, 'sleep 61');
+  // Spojení, kterému změna sítě vzala cestu, nikdo nezavřel.
+  type(S, 'ssh vps-01', 'sudo ip route del default');
+  assert.doesNotMatch(output(S, 'ss -tan'), /TIME-WAIT/);
+});
+
 test('výklad neplatí za popis výpisu, který hráč nemá před sebou', async () => {
   const DUMP = 'sudo tcpdump -n -i eth0';
   // [lekce, krok, řádky, rada, se kterou krok trvá, nebo null, když skončí s poznámkou, že výpis vypadá jinak]
   const cases = [
+    ['adresa-a-sit', 'karty', ['ip -4 -br addr'], null], ['adresa-a-sit', 'soused', ['ping -c 2 192.168.1.30 | tail -2'], null], ['port-a-program', 'kdo-posloucha', ['ssh vps-01', 'sudo ss -tlnp4'], null],
     ['adresa-a-sit', 'soused', ['ping -c 12 192.168.1.30'], null], ['stavy-spojeni', 'navazane', ['ssh vps-01', 'ss -ta'], null], ['stavy-spojeni', 'syn-sent', ['ssh vps-02', 'sudo ss -tanp'], null], ['stavy-spojeni', 'restart', ['sudo systemctl restart hra', 'sudo ss -tanp'], null],
     ['stavy-spojeni', 'time-wait', ['exit', 'curl https://203.0.113.11:80', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/], ['stavy-spojeni', 'time-wait', ['exit', 'curl http://203.0.113.11:8080', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/],
     ['podani-ruky', 'odposlech', ['ssh vps-01', `${DUMP} -c 4 tcp port 80`], /`-c 4`, ale další krok počítá s tím, že paketů bude 3.*s `-c 3`/], ['podani-ruky', 'cely-hovor', [`${DUMP} tcp port 80`], /Bez `-c` `tcpdump` sám neskončí.*s `-c 10`/], ['podani-ruky', 'zavreny-port', [`${DUMP} -c 20 tcp port 8099`], /paketů bude 2/],
@@ -270,6 +292,11 @@ test('výklad neplatí za popis výpisu, který hráč nemá před sebou', async
     assert.equal(course.view(S).step.id === id, Boolean(advice), `${lesson}.${id}: ${lines.at(-1)}`);
     if (advice) assert.match(S.course.advice ?? '', advice, `${lesson}.${id}: ${lines.at(-1)}`);
     else assert.match(course.view(S).just[0].result, /tvůj poslední výpis vypadá jinak/, `${lesson}.${id}`);
+  }
+  // Jiný zápis se stejným výpisem poznámku nedostane.
+  for (const [lesson, id, line] of [['stavy-spojeni', 'restart', 'sudo systemctl restart hra && sudo ss -tanp state CLOSE-WAIT'], ['stavy-spojeni', 'syn-sent', 'ssh vps-02 sudo ss -tanp state syn-sent'], ['port-a-program', 'smycka', 'curl http://localhost:9100'], ['stavy-spojeni', 'navazane', "ssh vps-01 'ss -tan'"]]) {
+    const now = course.view(play(await atStep(lesson, id), [line]));
+    assert.ok(now.step.id !== id && !now.just[0].result.includes('vypadá jinak'), `${lesson}.${id}: ${line}`);
   }
 });
 

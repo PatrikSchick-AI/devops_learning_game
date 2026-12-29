@@ -3,7 +3,7 @@
 import * as net from './net.js';
 import { clockText, noteSeen, stamp } from './world.js';
 import { tunnels, windowsOf } from './openssh.js';
-import { GATE, addressIn, callers, cardOf, cardWith, dial, hangUp, inNet, listeners, lookup, networkOf, nextPort, parseNet, routesOf, ruleOf, sessions, sourceOf, startDaemon, stopDaemon, trip, whole as wholeLan } from './lan.js';
+import { GATE, addressIn, callers, cardOf, cardWith, dial, hangUp, inNet, listeners, lookup, networkOf, nextPort, parseNet, passing, routesOf, ruleOf, sessions, signOff, sourceOf, startDaemon, stopDaemon, trip, whole as wholeLan } from './lan.js';
 import { fits, nullable } from './course-save.js';
 
 const fail = (ctx, text, code = 1) => { ctx.err(`${text}\n`); return code; };
@@ -175,6 +175,7 @@ function ping(ctx, args) {
   if (count > 20) return fail(ctx, 'simulátor: ping tu pošle nejvýš 20 dotazů, takže se neposlal žádný. Dej za -c menší číslo');
   const path = trip(S, host, ip);
   if (path.fail === 'network') return fail(ctx, 'ping: connect: Network is unreachable', 2);
+  if (host.net.cards.some(({ addrs }) => addrs.some((own) => own.len < 31 && broadcast(own) === ip))) return fail(ctx, 'ping: Do you want to ping broadcast? Then -b. If not, check your local firewall rules', 2);
   S.lan.n += 1;
   meet(S, host, path);
   const good = !path.fail && (path.local || path.at.net || path.at.ping);
@@ -339,6 +340,7 @@ function call(ctx, ip, port, { count = 6, talk = null } = {}) {
 const curl = (ctx, args) => {
   const at = args.findIndex((arg, i) => /^(--connect-timeout|--max-time|-[a-zA-Z]*m)$/.test(arg) && !/^\d*\.?\d+$/.test(args[i + 1] ?? ''));
   if (args.some((word) => /^(\w+:\/\/)?[\d.]+:(?!\/\/)/.test(word) && !(Number(/^(?:\w+:\/\/)?[\d.]+:([^/]*)/.exec(word)[1]) < 65536))) return fail(ctx, 'curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535', 3);
+  if (args.filter((word) => /^(\w+:\/\/)?\d+(\.\d+){3}/.test(word)).length > 1) return unable(ctx, 'curl', 'víc adres najednou');
   if (at < 0) return net.curl(ctx, args, web(ctx));
   return fail(ctx, `curl: option ${args[at]}: ${args.length === at + 1 ? 'requires parameter' : `expected a ${/^-\d/.test(args[at + 1]) ? 'positive' : 'proper'} numerical parameter`}\ncurl: try 'curl --help' or 'curl --manual' for more information`, 2);
 };
@@ -383,7 +385,9 @@ function reach(ctx, name, port) {
   const ip = addressIn(ctx.H, name);
   if (!ip) return { ip: null, host: null };
   const { state, at, src, seen } = call(ctx, ip, port);
-  return { ip, host: at?.net ? at : null, fail: REASON[state] ?? null, wire: { src, seen, to: ip, port: nextPort(ctx.S) } };
+  const wire = { src, seen, to: ip, port: nextPort(ctx.S) };
+  if (state === 'open') ctx.S.lan.open.push({ ...wire, client: ctx.host, server: at.name });
+  return { ip, host: at?.net ? at : null, fail: REASON[state] ?? null, wire };
 }
 
 // ---------------------------------------------------------------- ss
@@ -402,6 +406,8 @@ export function sockets(S, host) {
       const kind = state === 'open' ? 'ESTAB' : state === 'timeout' ? 'SYN-SENT' : null;
       return [...(from === host && kind ? [row(kind, `${src}:${mine}`, `${ip}:${port}`, { send: kind === 'ESTAB' ? 0 : 1, name, pid, ...root })] : []), ...(at === host && state === 'open' ? [row('ESTAB', `${ip}:${port}`, `${seen}:${mine}`, { name: socket.name, pid: socket.pid, ...root })] : [])];
     }),
+    // Přihlášení jen kvůli jednomu příkazu: ten na druhém stroji ho ještě vidí, na tomhle už skončilo.
+    ...passing(S).flatMap(({ src, seen, to, port, client, server }) => (client === host.name ? [row('TIME-WAIT', `${src}:${port}`, `${to}:22`)] : server === host.name ? [row('ESTAB', `${to}:22`, `${seen}:${port}`, { name: 'sshd', pid: 2210, ...root })] : [])),
     ...S.lan.past.filter((one) => one.host === host.name && one.until > S.clock).map(({ local: mine, peer }) => row('TIME-WAIT', mine, peer)),
     ...Object.values(host.daemons).flatMap(({ stuck, port, name, pid }) => stuck.map((peer) => row('CLOSE-WAIT', `${host.ip}:${port}`, peer, { recv: 1, name, pid, ...root }))),
     ...(host.sshd?.active ? [row('LISTEN', '[::]:22', '[::]:*', { send: 128, name: 'sshd', pid: 903, ...root })] : []),
@@ -592,6 +598,7 @@ const services = ({ daemons = {} }) => Object.entries(daemons).map(([unit, { act
 function after(S, held) {
   if (held?.capture) S.term.push({ k: 'out', s: `\n${closing(held.capture)}` });
   hangUp(S);
+  signOff(S);
   for (const one of callers(S)) if (one.state !== 'open' && one.at) record(S, one.host, one, { ip: one.target.ip, port: one.target.port, state: one.state, count: 2 });
 }
 const whole = (S, model) => wholeLan(S, model) && windowsOf(S).every(({ mode }) => !mode?.capture || (DUMP(mode) && Object.hasOwn(S.hosts[mode.host] ?? {}, 'net')));

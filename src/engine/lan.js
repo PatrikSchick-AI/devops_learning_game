@@ -44,7 +44,7 @@ export const wired = ({ ip, priv }) => ({
   routes: [{ to: 'default', via: priv ? GATE.pub : GATE.home, dev: 'eth0', proto: 'static' }],
 });
 export function startLan(S) {
-  S.lan = { n: 0, past: [] };
+  S.lan = { n: 0, past: [], open: [], typed: { step: '', rows: [] } };
   for (const host of Object.values(S.hosts)) {
     Object.assign(host, { net: wired(host), fire: { on: false, rules: [] }, daemons: {} });
     host.fs['/etc/hosts'] = vfs.file(`127.0.0.1 localhost\n127.0.1.1 ${host.name}\n`);
@@ -157,6 +157,14 @@ export const nextPort = (S) => 32768 + ((S.lan.n += 1) * 7919) % 28000;
 /** Všechna spojení ssh, která drží některé z oken. */
 export const sessions = (S) => windowsOf(S).flatMap(({ shell }) => shell.slice(1).map((frame, at) => ({ ...frame.wire, client: shell[at].host, server: frame.host })));
 const alive = (S, client, { wire }) => !wire || (owns(S.hosts[client], wire.src) && !trip(S, S.hosts[client], wire.to).fail);
+/** Přihlášení z tohohle řádku, která nedrží žádné okno: `ssh stroj příkaz` nebo právě ukončená. */
+export const passing = (S) => { const live = new Set(sessions(S).map(({ src, port }) => `${src}:${port}`)); return S.lan.open.filter(({ src, port }) => !live.has(`${src}:${port}`)); };
+/** Po řádku je uklidí. Zavírá je ten, kdo se přihlásil, a tomu po nich ještě minutu zbyde TIME-WAIT. */
+export function signOff(S) {
+  const over = passing(S);
+  S.lan.open = S.lan.open.filter((one) => !over.includes(one));
+  S.lan.past = [...S.lan.past, ...over.filter(({ client, to }) => !trip(S, S.hosts[client], to).fail).map(({ client, src, port, to }) => ({ host: client, local: `${src}:${port}`, peer: `${to}:22`, until: S.clock + 60 }))].slice(-30);
+}
 /** Zavře přihlášení, kterým změna sítě vzala cestu. */
 export function hangUp(S) {
   for (const one of windowsOf(S)) {
@@ -242,6 +250,6 @@ const HOST = {
   daemons: each({ name: 'string', about: 'string', body: 'string', conf: nullable('string'), calls: 'boolean', active: 'boolean', failed: 'boolean', pid: 'number', bind: ip, port: nullable('number'), target: nullable({ ip, port: 'number' }), stuck: ['string'] }),
 };
 /** Je v uloženém světě celá síť? */
-export const whole = (S, model) => fits({ n: 'number', past: [{ host: 'string', local: 'string', peer: 'string', until: 'number' }] }, S.lan)
+export const whole = (S, model) => fits({ n: 'number', past: [{ host: 'string', local: 'string', peer: 'string', until: 'number' }], open: [{ ...WIRE, client: 'string', server: 'string' }], typed: { step: 'string', rows: ['string'] } }, S.lan)
   && Object.entries(model.hosts).every(([name, { net, daemons }]) => fits(HOST, S.hosts[name]) && Object.keys(daemons).every((unit) => S.hosts[name].daemons[unit]) && Object.values(S.hosts[name].daemons).every((one) => !one.active || (one.calls ? one.target : one.port)) && net.cards.map((one) => one.name).join() === S.hosts[name].net.cards.map((one) => one.name).join() && S.hosts[name].net.routes.every(({ dev }) => cardOf(S.hosts[name], dev)))
   && windowsOf(S).every(({ shell }) => shell.slice(1).every(({ wire }) => fits(WIRE, wire)));

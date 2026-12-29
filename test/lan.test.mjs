@@ -25,6 +25,7 @@ test('ip, ping, tracepath, curl, nc, ss, tcpdump a ufw vypíšou totéž co skut
     const line = `${head.startsWith('#') ? 'sudo ' : ''}${head.slice(2)}`;
     if (head.startsWith('@')) {
       while (S.shell.length > 1) type(S, 'exit');
+      S.lan.past = S.lan.past.filter(({ peer }) => !peer.endsWith(':22')); // v záznamu se mezi stroji přepínalo bez SSH
       for (const host of head.slice(2).split(' z ').reverse()) if (host !== 'notebook') type(S, `ssh ${host}`);
       continue;
     }
@@ -42,5 +43,5 @@ test('ip, ping, tracepath, curl, nc, ss, tcpdump a ufw vypíšou totéž co skut
     assert.equal(plain(got), plain(rest.join('\n')), `${head} (${S.shell.at(-1).host})`);
     compared += 1;
   }
-  assert.equal(compared, 296);
+  assert.equal(compared, 299);
 });

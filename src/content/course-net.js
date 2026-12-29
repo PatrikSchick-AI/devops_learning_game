@@ -166,8 +166,8 @@ function slip(S, step) {
     return `Tohle proběhlo na ${place(here)}, patří to na ${host}. ${way(S, host)}`;
   }
   if (rows[at].row !== typed) return `Chybí \`sudo\`. Bez něj příkaz nesmí nic měnit a nevidí cizí programy. Celý je \`${rows[at].row}\`.`;
-  const skipped = rows.slice(0, at).find(({ row, moves }) => !moves && !S.history.some((line) => line.trim() === row));
-  if (skipped) return `Krok má víc příkazů a tenhle jsi ještě nepustil: \`${skipped.row}\`.`;
+  const skipped = rows.slice(0, at).find((one) => !one.moves && !S.lan.typed.rows.includes(`${one.host ?? here} ${one.row}`));
+  if (skipped) return `Krok má víc příkazů a tenhle jsi ještě nepustil: \`${skipped.row}\`.${(skipped.host ?? here) === here ? '' : ` Patří na ${skipped.host}, teď jsi na ${place(here)}. ${way(S, skipped.host)}`}`;
   const [path, text] = step.file ?? [];
   const wrong = path && text.split('\n').find((row) => { const [, key, value] = /^(\w+) = (\S+)$/.exec(row) ?? []; return key && setting(S, host ?? here, path, key) !== value; });
   return wrong ? `V souboru \`${path}\` ještě není řádek \`${wrong}\`. Otevři ho a uprav.` : null;
@@ -176,6 +176,9 @@ function slip(S, step) {
 export const after = (lessons) => (S, held) => {
   LAN.after(S, held);
   const step = lessons.find(({ id }) => id === S.course.lesson)?.steps[S.course.step];
+  // Co hráč v tomhle kroku napsal a na kterém stroji. Řádek napsaný jinde za splněný neplatí.
+  if (S.lan.typed.step !== step?.id) S.lan.typed = { step: step?.id ?? '', rows: [] };
+  S.lan.typed.rows = [...S.lan.typed.rows, `${S.shell.at(-1).host} ${S.history.at(-1)?.trim()}`].slice(-50);
   if (step?.command && (doubled(S) ?? slip(S, step) ?? step.advice?.(S, ''))) S.course.missed ??= {};
 };
 /** Výpis `ss` bez volby, na které krok stojí: jména služeb místo čísel portů, nebo chybějící programy. */
@@ -195,7 +198,7 @@ function present(S, output) {
 export function advice(S, step, output) {
   const here = S.shell.at(-1).host;
   const name = /Could not resolve hostname (vps-\d+)/.exec(output)?.[1];
-  if (name && here !== 'notebook') return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. ${way(S, name)}`;
+  if (name && here !== 'notebook' && !warning(S)) return name === here ? `Na ${name} už jsi, píše se to na začátku řádku.` : `Teď jsi na ${here} a odtud se \`ssh ${name}\` nepřihlásíš. ${way(S, name)}`;
   if (/password: $/.test(S.mode?.prompt ?? '')) return 'Server chce heslo, protože pro tohle přihlášení nemáš klíč, a heslo tu žádné není. Zruš to Ctrl+C a přihlas se z notebooku zkratkou, `ssh vps-01` nebo `ssh vps-02`.';
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
@@ -227,7 +230,7 @@ export const ERRORS = [
   [/ERROR: (?:Invalid syntax|Bad port|Port ranges|Bad source address|Wrong number|Need 'to'|Unsupported protocol)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Pro všechny má tvar `allow 80/tcp`, jen pro jednu síť `allow from 10.0.0.0/24 to any port 80 proto tcp`.'],
   [/Could not delete non-existent rule$/m, 'Takové pravidlo tu není. Musí být napsané stejně jako v `sudo ufw status`.'],
   [/ssh: connect to host \S+ port \d+: Connection timed out/, 'Nikdo neodpověděl. Buď je v adrese překlep, nebo na server vede jiná cesta, nebo spojení zahazuje firewall.'],
-  [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
+  [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni a hlásí to stroj, na kterém jsi, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
   [/curl: \(28\)/, 'Nikdo neodpověděl. Buď tam nevede cesta, nebo spojení cestou někdo zahazuje.'],
   [/curl: \((?:1|52)\)/, 'Spojení se navázalo, ale na tomhle portu není web, takže si s ním `curl` nerozumí. Jestli je port otevřený, zjistíš přes `nc -zv`.'],
   [/curl: \(3\) .*Port number|nc: port number/, 'Port je číslo od 1 do 65535. V adrese stojí za dvojtečkou, u `nc` za mezerou.'],
@@ -249,7 +252,7 @@ const l1 = {
       id: 'karty', title: 'Jaké mám adresy', on: 'notebook',
       why: 'Do sítě je stroj připojený síťovou kartou a na kartě má IP adresu. Podle ní ho ostatní najdou. Když něco nejde, začni tím, co máš u sebe.',
       command: 'ip -br addr', parts: [['ip', 'nástroj na síť v Linuxu'], ['-br', 'stručně, jedna karta na řádek (brief)'], ['addr', 'vypiš adresy']],
-      check: (S) => saw(S, 'addr:notebook', '192.168.1.20/24'), shows: ['lo ', '192.168.1.20/24'], done: 'znáš svoji adresu',
+      check: (S) => saw(S, 'addr:notebook', '192.168.1.20/24'), shows: ['lo ', '192.168.1.20/24', 'fe80:'], done: 'znáš svoji adresu',
       result: '`eth0` je tvoje karta a má adresu 192.168.1.20. Na skutečném počítači se může jmenovat jinak, třeba `enp3s0` nebo `wlan0`. `lo` je smyčka: přes 127.0.0.1 mluví stroj sám se sebou. Adresy s dvojtečkami jsou IPv6, ty teď nech být.',
       link: ADDR_LINK,
     },
@@ -265,7 +268,7 @@ const l1 = {
       id: 'soused', title: 'Zeptej se souseda', on: 'notebook',
       why: `Tiskárna má adresu ${PRINTER}. První tři čísla má stejná jako ty, takže jste ve stejné síti a mluvíte spolu přímo. Zkus, jestli odpoví.`,
       command: `ping -c 2 ${PRINTER}`, parts: [['ping', 'pošle dotaz „jsi tam?“ a čeká na odpověď'], ['-c 2', 'dva dotazy a dost (count)'], [PRINTER, 'koho se ptáš']],
-      check: (S) => saw(S, `ping:${PRINTER}:notebook`, ' 0% packet loss'), shows: [/\b2 received/, ' 0% packet loss'], done: 'tiskárna odpovídá',
+      check: (S) => saw(S, `ping:${PRINTER}:notebook`, ' 0% packet loss'), shows: [/\b2 received/, ' 0% packet loss', ' time='], done: 'tiskárna odpovídá',
       result: 'Dva dotazy odešly, dvě odpovědi přišly, ztráta 0 %. `time` je doba tam a zpátky, v domácí síti zlomek milisekundy.',
       link: PING_LINK,
     },
@@ -352,13 +355,13 @@ const l2 = {
       command: `ip -br addr\ncurl http://${IP['vps-01']}`, parts: [['curl', 'stáhne stránku a vypíše ji'], [IP['vps-01'], 'veřejná adresa vps-01']],
       check: (S) => saw(S, 'addr:notebook', '192.168.1.20') && got(S, 'notebook', IP['vps-01']).includes(PUBLIC_HOME), shows: [PUBLIC_HOME], done: 'znáš obě svoje adresy',
       result: `Karta má 192.168.1.20, ale server vidí ${PUBLIC_HOME}. To je adresa tvého domácího routeru. Router v odchozích paketech přepíše tvoji adresu na svoji, zapamatuje si, kdo se ptal, a odpověď ti předá. Říká se tomu překlad adres, NAT. Celá domácnost tak vystačí s jednou veřejnou adresou.`,
-      link: ['RFC 3022: jak překlad adres funguje', rfc(3022, '2.2')], advice: (S) => (got(S, 'notebook', IP['vps-01']) ? 'Stránku máš, ještě si vypiš svoji adresu: `ip -br addr`.' : null),
+      link: ['RFC 3022: jak překlad adres funguje', rfc(3022, '2.2')], advice: (S) => { const page = got(S, 'notebook', IP['vps-01']); return !page ? null : page.includes(PUBLIC_HOME) ? 'Stránku máš, ještě si vypiš svoji adresu: `ip -br addr`.' : `Tahle odpověď tvoji adresu neobsahuje. Vypíše ji stránka webu: \`curl http://${IP['vps-01']}\`.`; },
     },
     {
       id: 'vyhrazene', title: 'Adresy, které v internetu nejsou', on: null,
       why: `Doma jsi mluvil s tiskárnou na ${PRINTER}. Zkus totéž z vps-01.`,
       command: `ssh vps-01\ncurl --connect-timeout 3 http://${PRINTER}`, parts: [['--connect-timeout 3', 'když se spojení do tří vteřin nenaváže, vzdej to'], [PRINTER, 'tvoje tiskárna doma']],
-      check: (S) => saw(S, `curl:vps-01:${PRINTER}:80`, '(28)'), shows: ['curl: (28)', 'Timeout was reached'], done: 'víš, že k tobě domů z internetu nikdo nedosáhne',
+      check: (S) => saw(S, `curl:vps-01:${PRINTER}:80`, '(28)'), shows: ['curl: (28)', 'Timeout was reached'], done: 'víš, že na vnitřní adresu se z internetu nikdo nedostane',
       result: 'Nikdo neodpověděl. Adresy 10.0.0.0/8, 172.16.0.0/12 a 192.168.0.0/16 jsou vyhrazené pro vnitřní sítě. Stejnou adresu jako tvoje tiskárna mají zařízení v tisících jiných domácností, takže v internetu k nim cesta nevede a být nemůže.',
       link: ['RFC 1918: vyhrazené rozsahy', rfc(1918, '3')], advice: (S) => (S.facts[`curl:notebook:${PRINTER}:80`] || got(S, 'notebook', PRINTER) ? 'Z notebooku se na tiskárnu dostaneš. Zkus to z vps-01.' : null),
     },
@@ -460,7 +463,7 @@ const l3 = {
       command: `ip route get ${PRINTER}\nip route get ${IP['vps-01']}`, parts: [['get', 'kterou cestu bys použil?'], [PRINTER, 'tiskárna ve stejné síti'], [IP['vps-01'], 'server v internetu']],
       check: (S) => saw(S, `get:${PRINTER}:notebook`, 'dev eth0') && saw(S, `get:${IP['vps-01']}:notebook`, `via ${GATE.home}`), shows: [`${IP['vps-01']} via ${GATE.home}`], done: 'umíš zjistit cestu k jedné adrese',
       result: 'K tiskárně jde paket rovnou, u serveru je `via`, tedy přes bránu. Když na adresu sedí řádků víc, vyhraje ten nejpřesnější, s největším číslem za lomítkem. `default` je vlastně /0, takže přijde na řadu, až když nesedí nic jiného.',
-      link: ['ip-route(8): ip route get', ubuntu('ip-route', 8, 'ip~7')], advice: (S) => (S.facts[`get:${PRINTER}:notebook`] && !S.facts[`get:${IP['vps-01']}:notebook`] ? 'To byl soused. Teď se zeptej na server.' : null),
+      link: ['ip-route(8): ip route get', ubuntu('ip-route', 8, 'ip~7')], advice: (S) => (S.facts[`get:${PRINTER}:notebook`] && !S.facts[`get:${IP['vps-01']}:notebook`] ? `Cestu k sousedovi máš, chybí ještě cesta k serveru: \`ip route get ${IP['vps-01']}\`.` : null),
     },
     {
       id: 'skoky', title: 'Všechny směrovače po cestě', on: 'notebook',
@@ -588,7 +591,7 @@ const l4 = {
         { text: `vps-01 má vnitřní adresu ${INNER['vps-01']} a dosáhne vnitřní sítí na vps-02 i na zálohy ${BACKUP}.`, check: (S) => placed(S, 'vps-01', 'eth1', INNER['vps-01']) && inside(S, 'vps-01', INNER['vps-02']) && viaInner(S, 'vps-01') },
       ],
       help: [
-        ['ssh vps-01', 'Z notebooku. Na ping odpovídá, takže se tam dostaneš.'], ['sudo systemctl start web', 'Web jen neběžel.'], ['ip -br addr', 'Na eth1 je 10.0.10.11/24, má tam být 10.0.0.11/24.'], ['sudo ip addr add 10.0.0.11/24 dev eth1', 'Správná adresa.'], ['sudo ip addr del 10.0.10.11/24 dev eth1', 'Chybná pryč.'],
+        ['ssh vps-01', 'Z notebooku. Na ping odpovídá, takže stroj žije. Jestli pustí i přes SSH, uvidíš hned.'], ['sudo systemctl start web', 'Web jen neběžel.'], ['ip -br addr', 'Na eth1 je 10.0.10.11/24, má tam být 10.0.0.11/24.'], ['sudo ip addr add 10.0.0.11/24 dev eth1', 'Správná adresa.'], ['sudo ip addr del 10.0.10.11/24 dev eth1', 'Chybná pryč.'],
         [`sudo ip route add ${BACKUPS} via ${GATE.priv}`, 'Cesta k zálohám. Bez správné adresy na eth1 by nešla přidat.'], ['ssh vps-02', 'Z vps-01, vnitřní sítí. Zvenku vps-02 neodpovídá.'], ['ip route', 'Chybí výchozí brána.'], [`sudo ip route add default via ${GATE.pub}`, 'Teď umí odpovědět i ven.'],
         ['exit', 'Na vps-01.'], ['exit', 'Na notebook.'], [`curl http://${IP['vps-02']}:8080`, 'Hra odpovídá.'],
       ],

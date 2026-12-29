@@ -4,8 +4,9 @@ import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
 import { newBlob, saveKey } from '../engine/sshkeys.js';
 import { remember, windowsOf } from '../engine/openssh.js';
-import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, isIp, lookup, opens, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
+import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, lookup, opens, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
 import { LAN } from '../engine/lan-cli.js';
+import { isIPv4 as isIp } from '../engine/net.js';
 
 // ---------------------------------------------------------------- odkazy
 
@@ -25,6 +26,8 @@ export const INNER = { 'vps-01': '10.0.0.11', 'vps-02': '10.0.0.12' };
 const SHOP = '203.0.113.80';
 const PRINTER = '192.168.1.30';
 export const DB = { name: 'postgres', about: 'Databáze' };
+export const GAME = { name: 'krypta-server', about: 'Server hry', body: 'Krypta Online, server běží.' };
+const PLAYED = { ...GAME, set: { bind: '0.0.0.0', port: 8080 } };
 
 /** Notebook doma za routerem a dva servery se dvěma kartami. Klíč i zkratky pro ssh jsou hotové, ty jsou z kurzu SSH. `fill` doplní, co na serverech běží. */
 export function netWorld(seed, fill = () => {}) {
@@ -56,6 +59,8 @@ export const webs = (add) => { for (const name of Object.keys(IP)) add(name, 'we
 export const saw = (S, key, ...pieces) => pieces.every((piece) => (S.facts[key] ?? '').includes(piece));
 export const got = (S, host, address) => S.facts[`web:${host}:${address}`] ?? '';
 export const caller = (S, host, unit) => callers(S).find((one) => one.host.name === host && one.name === S.hosts[host].daemons[unit].name) ?? null;
+/** Je služba, která sama někam volá, spojená s programem `name`? */
+export const joined = (S, host, unit, name) => { const one = caller(S, host, unit); return one?.state === 'open' && one.socket?.name === name; };
 /** Dojde paket z `from` na adresu a odpověď zpátky, a to vnitřní sítí? */
 const inside = (S, from, ip) => { const path = trip(S, S.hosts[from], ip); return !path.fail && path.dev === 'eth1'; };
 const addrs = (S, host, name) => cardOf(S.hosts[host], name).addrs;
@@ -174,15 +179,16 @@ export const ERRORS = [
   [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
   [/curl: \(28\)/, 'Nikdo neodpověděl. Buď tam nevede cesta, nebo spojení cestou někdo zahazuje.'],
   [/curl: \((?:1|52)\)/, 'Spojení se navázalo, ale na tomhle portu není web, takže si s ním `curl` nerozumí. Jestli je port otevřený, zjistíš přes `nc -zv`.'],
-  [/curl: \(7\)/, 'Spojení se nenavázalo. Buď stroj port odmítl, protože na něm nikdo neposlouchá, nebo k němu nevede cesta. Přesný důvod řekne `nc -zv`, adresa a port za mezeru.'],
+  [/curl: \(35\)/, 'Na tomhle portu se mluví http, ne https. Napiš adresu s `http://`.'],
+  [/curl: option (\S+): (?:expected|requires)/, (match) => `Za \`${match[1]}\` patří počet vteřin, třeba 3.`],
+  [/nc: timeout (?:invalid|too small)/, 'Za `-w` patří počet vteřin, celé číslo, třeba 3.'],
+  [/curl: \(7\)/, 'Spojení se nenavázalo. Buď stroj port odmítl, nejspíš protože na něm nikdo neposlouchá, nebo k němu nevede cesta. Přesný důvod řekne `nc -zv`, adresa a port za mezeru.'],
   [/(\S+): Name or service not known|Could not resolve host: (\S+)/, 'Tohle jméno tu nikdo nezná. Lekce o sítích používají adresy, zkratky z ~/.ssh/config zná jen SSH.'],
 ];
 /** Soubor s nastavením, který program nevzal. */
 export const refusedConf = (S, name, unit) => { const last = S.hosts[name].journal.filter((one) => one.unit === `${unit}.service`).at(-1)?.text ?? ''; return !S.hosts[name].daemons[unit].active && /:|bind|cil/.test(last) && last !== 'končím' ? `Služba \`${unit}\` na ${name} neběží: \`${last}\`.${/in use$/.test(last) ? ' Ten port už drží jiný program, ukáže ho `sudo ss -tlnp`.' : /Cannot assign/.test(last) ? ' Takovou adresu tenhle stroj nemá, jeho adresy vypíše `ip -br addr`.' : ''}` : null; };
 
 // ---------------------------------------------------------------- lekce
-
-const LOGIN = (name, why, result) => ({ id: `na-${name}`, title: `Přihlas se na ${name}`, on: 'notebook', why, command: `ssh ${name}`, parts: [[name, 'zkratka z ~/.ssh/config']], check: (S) => S.shell.at(-1).host === name, done: `jsi na ${name}`, result, link: ['ssh(1)', ubuntu('ssh', 1)] });
 
 const l1 = {
   id: 'adresa-a-sit', title: 'Adresa a síť', about: 'Karty, adresy, co znamená /24 a jak stroj najde souseda.',
@@ -234,7 +240,7 @@ const l1 = {
       why: 'Karta může mít adres víc. Zkus jednu přidat, za chvíli ji zase smažeš.',
       command: 'sudo ip addr add 10.0.0.77/24 dev eth1\nip -br addr', parts: [['sudo', 'měnit síť smí jen správce'], ['add 10.0.0.77/24', 'nová adresa i s velikostí sítě'], ['dev eth1', 'na kterou kartu (device)']],
       check: (S) => saw(S, 'addr:vps-01', '10.0.0.77/24') && placed(S, 'vps-01', 'eth1', '10.0.0.77') && !placed(S, 'vps-01', 'eth0', '10.0.0.77'), shows: ['10.0.0.11/24 10.0.0.77/24'], done: 'karta má dvě adresy',
-      result: 'Změna platí hned, žádný restart. Bez `/24` by si karta myslela, že je v síti úplně sama. A pozor: co nastavíš přes `ip`, zmizí s restartem stroje. Natrvalo to na Ubuntu patří do souborů v `/etc/netplan`.',
+      result: 'Změna platí hned, žádný restart. Bez `/24` by nová adresa dostala `/32`, tedy síť, ve které je úplně sama. Kdyby na kartě nebyla ještě ta první, stroj by neznal cestu ani k sousedům. A pozor: co nastavíš přes `ip`, zmizí s restartem stroje. Natrvalo to na Ubuntu patří do souborů v `/etc/netplan`.',
       link: ['Ubuntu Server: dočasná adresa', `${NETWORKS}#temporary-ip-address-assignment`],
       advice: (S) => (addrs(S, 'vps-01', 'eth1').some(({ ip, len }) => ip === '10.0.0.77' && len !== 24) ? 'Adresa má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.' : placed(S, 'vps-01', 'eth0', '10.0.0.77') ? 'Přidal jsi ji na `eth0`, patří na `eth1`. Smaž ji, `sudo ip addr del 10.0.0.77/24 dev eth0`, a přidej znovu.' : spare(S, 'vps-01', '10.0.0.77') ?? (placed(S, 'vps-01', 'eth1', '10.0.0.77') ? 'Adresa je přidaná. Podívej se na ni: `ip -br addr`.' : null)),
     },
@@ -284,7 +290,7 @@ const l2 = {
   setup: 'Oba servery mají dvě adresy a tvůj notebook jednu, která začíná 192.168. Dneska zjistíš, proč nejsou všechny adresy stejně dobré a proč se na některou z internetu nikdo nedostane.',
   world: (seed) => netWorld(seed, (_, add) => {
     webs(add);
-    add('vps-01', 'hra', { name: 'krypta-server', about: 'Server hry', body: 'Krypta Online, server běží.', set: { bind: '0.0.0.0', port: 8080 } });
+    add('vps-01', 'hra', PLAYED);
     add('vps-02', 'databaze', { ...DB, set: { bind: INNER['vps-02'], port: 5432 } });
     add('vps-01', 'statistiky', { about: 'Statistiky hráčů', conf: STATS, calls: true, set: { cil: `${IP['vps-02']}:5432` } });
   }),
@@ -340,7 +346,7 @@ const l2 = {
       },
       why: `Na vps-01 běží nová služba \`zebricek\`, která má číst databázi na vps-02. Programátor nechal v \`${RANK}\` adresu, která mu fungovala u něj na počítači. A kamarád Kuba si chce doma zahrát na vps-01, hra běží na portu 8080. Soubor \`~/kuba.conf\` pro něj máš na notebooku připravený, jen s adresou, která u něj fungovat nebude.`,
       goals: [
-        { text: 'Služba zebricek na vps-01 je připojená k databázi na vps-02.', check: (S) => { const one = callers(S).find(({ host, name }) => host.name === 'vps-01' && name === 'zebricek'); return one?.state === 'open' && one.at.name === 'vps-02'; } },
+        { text: 'Služba zebricek na vps-01 je připojená k databázi na vps-02.', check: (S) => joined(S, 'vps-01', 'zebricek', DB.name) },
         { text: 'V souboru kuba.conf na notebooku je adresa, na které se ke hře připojí kdokoli z internetu.', check: (S) => setting(S, 'notebook', KUBA, 'server') === `${IP['vps-01']}:8080` },
       ],
       help: [
@@ -355,6 +361,7 @@ const l2 = {
         const cil = setting(S, 'vps-01', RANK, 'cil');
         const { target: used } = S.hosts['vps-01'].daemons.zebricek;
         if (cil?.startsWith(IP['vps-02'])) return 'Databáze na veřejné adrese neposlouchá. Servery spolu mluví vnitřní sítí.';
+        if (cil?.startsWith(`${INNER['vps-02']}:`) && !cil.endsWith(':5432')) return 'Adresa databáze je správně, ale za dvojtečkou má být její port 5432.';
         if (cil && used && cil !== `${used.ip}:${used.port}`) return 'Soubor je změněný, ale program běží s původní adresou. Nastavení si čte jen při startu.';
         const server = setting(S, 'notebook', KUBA, 'server') ?? '';
         const [ip] = server.split(':');
@@ -455,11 +462,10 @@ const l3 = {
   summary: ['`ip route` je tabulka cest: do vlastní sítě přímo, do ostatních přes výchozí bránu.', '`ip route get adresa` řekne, kudy půjde jeden konkrétní paket, a `tracepath -n` vypíše směrovače po cestě.', 'Cesta musí vést tam i zpátky. Server bez správné brány dotaz dostane, ale odpověď nedoručí.'],
 };
 
-const GAME = { name: 'krypta-server', about: 'Server hry', body: 'Krypta Online, server běží.', set: { bind: '0.0.0.0', port: 8080 } };
 const l4 = {
   id: 'co-ping-nedokazuje', title: 'Ping a co nedokazuje', about: 'Čtyři různé konce jednoho dotazu a závěrečná oprava celé sítě.',
   setup: '„Pingni to“ je první rada, kterou dostaneš, když něco nejde. Dobrá rada, jen musíš vědět, co odpověď znamená a co ne.',
-  world: (seed) => netWorld(seed, (_, add) => { webs(add); add('vps-02', 'hra', { ...GAME, run: false }); }),
+  world: (seed) => netWorld(seed, (_, add) => { webs(add); add('vps-02', 'hra', { ...PLAYED, run: false }); }),
   steps: [
     {
       id: 'odpovida', title: 'Přečti si celou odpověď', on: 'notebook',
@@ -497,8 +503,8 @@ const l4 = {
       id: 'spustit', title: 'Pusť ji', on: null,
       why: 'Stroj žije, cesta vede, takže hledej na serveru samotném. Podívej se na službu a spusť ji.',
       command: 'ssh vps-02\nsystemctl status hra\nsudo systemctl start hra', parts: [['status hra', 'běží služba hra?'], ['start hra', 'spusť ji']],
-      check: (S) => opens(S, 'notebook', IP['vps-02'], 8080), done: 'hra běží a zvenku se k ní dá připojit',
-      result: 'Ve výpisu stálo `inactive (dead)`, služba prostě neběžela. Teď už by jí i `curl` zvenku odpověděl.',
+      check: (S) => opens(S, 'notebook', IP['vps-02'], 8080) && saw(S, 'unit:vps-02', 'hra.service'), done: 'hra běží a zvenku se k ní dá připojit',
+      result: 'U `systemctl status` se dívej na řádek `Active`: `inactive (dead)` je služba, která neběží, `active (running)` ta, která běží. Hra neběžela, proto stroj port 8080 odmítal. Teď už by i `curl` zvenku dostal odpověď.',
       link: ['systemctl(1)', ubuntu('systemctl', 1, 'commands')],
     },
     {
@@ -523,7 +529,7 @@ const l4 = {
       goals: [
         { text: `Web http://${IP['vps-01']} odpovídá z notebooku.`, check: (S) => opens(S, 'notebook', IP['vps-01'], 80) },
         { text: `Hra http://${IP['vps-02']}:8080 odpovídá z notebooku.`, check: (S) => opens(S, 'notebook', IP['vps-02'], 8080) },
-        { text: `vps-01 dosáhne vnitřní sítí na vps-02 i na zálohy ${BACKUP}.`, check: (S) => inside(S, 'vps-01', INNER['vps-02']) && viaInner(S, 'vps-01') },
+        { text: `vps-01 má vnitřní adresu ${INNER['vps-01']} a dosáhne vnitřní sítí na vps-02 i na zálohy ${BACKUP}.`, check: (S) => placed(S, 'vps-01', 'eth1', INNER['vps-01']) && inside(S, 'vps-01', INNER['vps-02']) && viaInner(S, 'vps-01') },
       ],
       help: [
         ['ssh vps-01', 'Z notebooku. Na ping odpovídá, takže se tam dostaneš.'], ['sudo systemctl start web', 'Web jen neběžel.'], ['ip -br addr', 'Na eth1 je 10.0.10.11/24, má tam být 10.0.0.11/24.'], ['sudo ip addr add 10.0.0.11/24 dev eth1', 'Správná adresa.'], ['sudo ip addr del 10.0.10.11/24 dev eth1', 'Chybná pryč.'],
@@ -537,6 +543,7 @@ const l4 = {
         const mine = addrs(S, 'vps-01', 'eth1');
         if (mine.some(({ ip, len }) => ip === INNER['vps-01'] && len !== 24)) return 'Adresa 10.0.0.11 na vps-01 má u sebe špatnou velikost sítě. Smaž ji tak, jak ji vypisuje `ip -br addr`, a přidej ji s `/24`.';
         if (!placed(S, 'vps-02', 'eth1', INNER['vps-02'])) return 'vps-02 přišel o vnitřní adresu 10.0.0.12/24 na `eth1`. Tu měl správně, vrať ji.';
+        if (inside(S, 'vps-01', INNER['vps-02']) && !placed(S, 'vps-01', 'eth1', INNER['vps-01'])) return `Vnitřní síť už vps-01 vidí, ale pod jinou adresou, než má mít. Na \`eth1\` mu patří ${INNER['vps-01']}/24.`;
         const touched = (name) => S.hosts[name].net.routes.length && pathTrouble(S, name);
         return touched('vps-01') || touched('vps-02') || null;
       },

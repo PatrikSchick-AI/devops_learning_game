@@ -289,7 +289,7 @@ export function curl(ctx, args, dial = null) {
     ctx.err('simulátor: curl -w umí jen %{http_code}\n');
     return 2;
   }
-  const far = dial?.(name, port, given.time, args.some((arg) => arg === '--max-time' || /^-[a-zA-Z]*m$/.test(arg)));
+  const far = dial?.(name, port, { limit: given.time, whole: args.some((arg) => arg === '--max-time' || /^-[a-zA-Z]*m$/.test(arg)), ask: scheme === 'https' ? null : `${flags.has('I') ? 'HEAD' : 'GET'} ${path} HTTP/1.1` });
   if (far?.error) return complain(...far.error);
   const target = far ? { host: ctx.H } : reach(ctx, name);
   if (target.fail === 'dns') return complain(6, `Could not resolve host: ${name}`);
@@ -433,7 +433,7 @@ export function ss(ctx, args) {
 
 // ---------------------------------------------------------------- DNS zóna
 
-const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
+export const isIPv4 = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) <= 255);
 const RECORDS = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CNAME', 'SOA', 'SRV', 'CAA'];
 
 export function parseZone(text) {

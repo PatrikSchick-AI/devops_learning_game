@@ -3,6 +3,7 @@
 import * as vfs from './fs.js';
 import { each, fits, nullable, optional } from './course-save.js';
 import { hostsRows } from './dns.js';
+import { isIPv4 as isIp } from './net.js';
 import { tunnels, windowsOf } from './openssh.js';
 
 export const PUBLIC_HOME = '198.51.100.7'; // adresa domácího routeru do internetu
@@ -24,7 +25,6 @@ const device = (ip) => DEVICES.find((one) => one.ip === ip);
 
 // ---------------------------------------------------------------- adresy
 
-export const isIp = (text) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every((part) => Number(part) < 256);
 const num = (ip) => ip.split('.').reduce((sum, part) => sum * 256 + Number(part), 0);
 const text = (n) => [24, 16, 8, 0].map((bits) => Math.floor(n / 2 ** bits) % 256).join('.');
 const size = (len) => 2 ** (32 - len);
@@ -54,6 +54,8 @@ export function startLan(S) {
 // ---------------------------------------------------------------- cesta
 
 export const cardOf = (host, name) => host.net.cards.find((one) => one.name === name);
+/** Jméno karty, na které má stroj adresu `ip`. */
+export const cardWith = (host, ip) => host.net.cards.find(({ addrs }) => addrs.some((one) => one.ip === ip))?.name;
 const owns = (host, ip) => ip.startsWith('127.') || host.net.cards.some(({ addrs }) => addrs.some((one) => one.ip === ip));
 /** Tabulka cest: sítě přímo na kartách a k nim zapsané trasy. */
 export function routesOf({ net }) {
@@ -122,8 +124,11 @@ export const listeners = (S, host) => [
   ...Object.values(host.daemons).filter(({ active, port }) => active && port).map(({ bind, port, name, pid, body }) => ({ bind, port, name, pid, body, queue: 511 })),
   ...tunnels(S).filter(({ client }) => client === host.name).map(({ port }) => ({ bind: '127.0.0.1', port, name: 'ssh', pid: 4100, queue: 128 })),
 ];
-/** Co s novým spojením udělá ufw. Platí první pravidlo, které sedí, a když nesedí žádné, spojení zahodí. */
-const judge = ({ fire }, src, port) => (fire.on ? fire.rules.find((one) => !one.v6 && one.proto !== 'udp' && (one.port === null || one.port === port) && (!one.from || inNet(src, parseNet(one.from).ip, parseNet(one.from).len)))?.action ?? 'deny' : 'allow');
+/** Pravidlo firewallu: `from` odkud, `to` na kterou adresu stroje a `dev` kterou kartou. Null znamená, že na tom nezáleží. */
+export const ruleOf = (port, more = {}) => ({ action: 'allow', port, proto: null, from: null, to: null, dev: null, name: null, v6: false, ...more });
+const within = (ip, net) => !net || inNet(ip, parseNet(net).ip, parseNet(net).len);
+/** Co s novým spojením na adresu `ip` udělá ufw. Platí první pravidlo, které sedí, a když nesedí žádné, spojení zahodí. */
+const judge = (host, src, ip, port) => (host.fire.on ? host.fire.rules.find((one) => !one.v6 && one.proto !== 'udp' && [null, port].includes(one.port) && within(src, one.from) && within(ip, one.to) && [null, cardWith(host, ip)].includes(one.dev))?.action ?? 'deny' : 'allow');
 
 /** Jak dopadne spojení TCP: cesta a k ní `state`: open, refused, timeout, noroute nebo unreachable. Svět se přitom nemění. */
 export function dial(S, from, ip, port) {
@@ -131,7 +136,7 @@ export function dial(S, from, ip, port) {
   if (path.fail) return { ...path, state: { network: 'unreachable', host: 'noroute', silence: 'timeout' }[path.fail] };
   const { at, local, seen } = path;
   if (!at.net) return { ...path, state: at.web?.[port] ? 'open' : 'refused', body: at.web?.[port] };
-  const verdict = local ? 'allow' : judge(at, seen, port);
+  const verdict = local ? 'allow' : judge(at, seen, ip, port);
   const socket = listeners(S, at).find((one) => one.port === port && ['0.0.0.0', ip].includes(one.bind));
   const state = verdict === 'deny' ? 'timeout' : verdict === 'reject' || !socket ? 'refused' : 'open';
   return { ...path, state, socket, ...(state === 'open' ? { body: socket.body?.replace('{ip}', seen) } : {}) };
@@ -211,16 +216,17 @@ export const callers = (S) => Object.values(S.hosts).flatMap((host) => Object.va
 // ---------------------------------------------------------------- uložený kurz
 
 const ip = (value) => typeof value === 'string' && isIp(value);
+const net = (value) => typeof value === 'string' && Boolean(parseNet(value));
 const WIRE = { src: ip, seen: ip, to: ip, port: 'number' };
 const HOST = {
   net: {
     cards: [{ name: 'string', lan: (value) => Object.hasOwn(NEAR, value), mac: 'string', addrs: [{ ip, len: 'number' }] }], seen: each({ dev: 'string', mac: nullable('string'), t: 'number' }),
-    routes: [{ to: (value) => value === 'default' || Boolean(parseNet(String(value))), via: optional(ip), dev: 'string' }],
+    routes: [{ to: (value) => value === 'default' || net(value), via: optional(ip), dev: 'string' }],
   },
-  fire: { on: 'boolean', rules: [{ action: 'string', port: nullable('number'), proto: nullable('string'), v6: 'boolean', from: nullable((value) => Boolean(parseNet(String(value)))) }] },
+  fire: { on: 'boolean', rules: [{ action: 'string', port: nullable('number'), proto: nullable('string'), v6: 'boolean', from: nullable(net), to: nullable(net), dev: nullable('string') }] },
   daemons: each({ name: 'string', about: 'string', body: 'string', conf: nullable('string'), calls: 'boolean', active: 'boolean', failed: 'boolean', pid: 'number', bind: ip, port: nullable('number'), target: nullable({ ip, port: 'number' }), stuck: ['string'] }),
 };
 /** Je v uloženém světě celá síť? */
 export const whole = (S, model) => fits({ n: 'number', past: [{ host: 'string', local: 'string', peer: 'string', until: 'number' }] }, S.lan)
-  && Object.entries(model.hosts).every(([name, { net, daemons }]) => fits(HOST, S.hosts[name]) && Object.keys(daemons).every((unit) => S.hosts[name].daemons[unit]) && net.cards.map((one) => one.name).join() === S.hosts[name].net.cards.map((one) => one.name).join() && S.hosts[name].net.routes.every(({ dev }) => cardOf(S.hosts[name], dev)))
+  && Object.entries(model.hosts).every(([name, { net, daemons }]) => fits(HOST, S.hosts[name]) && Object.keys(daemons).every((unit) => S.hosts[name].daemons[unit]) && Object.values(S.hosts[name].daemons).every((one) => !one.active || (one.calls ? one.target : one.port)) && net.cards.map((one) => one.name).join() === S.hosts[name].net.cards.map((one) => one.name).join() && S.hosts[name].net.routes.every(({ dev }) => cardOf(S.hosts[name], dev)))
   && windowsOf(S).every(({ shell }) => shell.slice(1).every(({ wire }) => fits(WIRE, wire)));

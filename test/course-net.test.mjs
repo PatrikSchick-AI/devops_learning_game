@@ -29,7 +29,12 @@ test('každý úkol jde splnit i jinak než podle ukázaného postupu', async ()
     'stavy-spojeni': [restart('hra'), 'sudo ufw allow from 10.0.0.12 to any port 9100', sed('statistiky', '5433', '5432'), restart('statistiky'), 'ssh vps-02', sed('hra', '127.0.0.1', '203.0.113.12'), restart('hra'), sed('databaze', '0.0.0.0', '10.0.0.12'), restart('databaze'), 'sudo ufw allow 8080'],
   };
   assert.deepEqual(Object.keys(ways), LESSONS.map(({ id }) => id));
-  for (const [id, lines] of Object.entries(ways)) {
+  const more = [
+    ['odmitnuti-a-ticho', ['sudo ufw allow in http', 'sudo ufw allow in on eth0 to any port 8080', 'sudo ufw delete allow 5432', 'sudo ufw allow from 10.0.0.12 to 10.0.0.11 port 5432 proto tcp']],
+    // Dva porty v jednom pravidle simulátor odmítne a poradí psát je zvlášť.
+    ['odmitnuti-a-ticho', ['sudo ufw allow 80,8080/tcp', 'sudo ufw allow 80/tcp', 'sudo ufw allow to 203.0.113.11 port 8080', 'sudo ufw allow in on eth1 to any port 5432', 'sudo ufw delete allow 5432']],
+  ];
+  for (const [id, lines] of [...Object.entries(ways), ...more]) {
     const { S } = (await atTask(id)).box;
     play(S, lines);
     assert.ok(S.course.finished, `${id}: ${met(S)}\n${termText(S).slice(-1500)}`);
@@ -42,9 +47,10 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
   const cases = {
     'adresa-a-sit': ['--', ['exit', 'ssh vps-02', 'sudo ip addr add 10.0.0.12 dev eth1'], '--', ['sudo ip addr del 10.0.0.12/32 dev eth1', 'sudo ip addr add 10.0.0.12/24 dev eth0'], '--', ['sudo ip addr del 10.0.0.12/24 dev eth0', 'sudo ip addr add 10.0.0.12/24 dev eth1'], '+-'],
     // Komentář a dva řádky se stejným klíčem nic neříkají, jiná adresa taky ne.
-    'vnitrni-a-verejne': ['--', [sed('zebricek', '127.0.0.1', '10.0.0.12')], '--', [restart('zebricek'), 'exit', "echo '# server = 203.0.113.11:8080' >> kuba.conf"], '+-', ["echo 'server = 203.0.113.11:8080' >> kuba.conf"], '+-', ["echo 'server = 203.0.113.11:80801' > kuba.conf"], '+-'],
+    // Na portu 80 odpovídá web, ne databáze.
+    'vnitrni-a-verejne': ['--', [sed('zebricek', '127.0.0.1:5432', '10.0.0.12:80'), restart('zebricek')], '--', [sed('zebricek', '10.0.0.12:80', '10.0.0.12:5432')], '--', [restart('zebricek'), 'exit', "echo '# server = 203.0.113.11:8080' >> kuba.conf"], '+-', ["echo 'server = 203.0.113.11:8080' >> kuba.conf"], '+-', ["echo 'server = 203.0.113.11:80801' > kuba.conf"], '+-'],
     'cesta-ven': ['--', ["ssh vps-02 'sudo ip route replace default via 10.0.0.1'"], '-+', ["ssh vps-02 'sudo ip route replace default via 203.0.113.1'"], '+-'],
-    'co-ping-nedokazuje': ['---', ['ssh vps-01', 'sudo ip addr add 10.0.0.11 dev eth1'], '---', ['sudo ip addr del 10.0.0.11/32 dev eth1', 'sudo ip addr add 10.0.0.11/24 dev eth1'], '---'],
+    'co-ping-nedokazuje': ['---', ['ssh vps-01', 'sudo ip addr add 10.0.0.11 dev eth1'], '---', ['sudo ip addr del 10.0.0.11/32 dev eth1', 'sudo ip addr add 10.0.0.11/24 dev eth1'], '---', ['sudo ip addr del 10.0.0.11/24 dev eth1', 'sudo ip addr add 10.0.0.10/24 dev eth1', 'sudo ip route add 10.0.50.0/24 via 10.0.0.1'], '---'],
     // Tunel z notebooku není hra dostupná z internetu a cizí program na portu 8080 není hra.
     'port-a-program': ['---', ['exit', LOCAL], '---', ['^C', 'ssh vps-02', sed('hra', '8080', '8081'), restart('hra'), restart('chat')], '--+', [sed('databaze', '0.0.0.0', '127.0.0.1'), restart('databaze')], '--+'],
     // Hlídač připojený k jinému programu a stav otevřený do světa.
@@ -95,7 +101,13 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /S `-c 1` skončí.*s `-c 10`/],
     ['podani-ruky', 'zavreny-port', ['sudo tcpdump -n -i eth1 -c 2 tcp port 8099'], /poslouchá na `eth1`/],
     ['podani-ruky', 'tri-pakety', [okno(1), course.interrupt, okno(2), 'curl http://203.0.113.11'], /`tcpdump` neběží/],
+    ['podani-ruky', 'data-a-konec', ['curl https://203.0.113.11:80'], /mluví http, ne https/],
+    ['odmitnuti-a-ticho', 'timeout', ['curl --connect-timeout x http://203.0.113.12:8080', 'nc -zv -w 3s 203.0.113.12 8080'], /počet vteřin/],
+    ['vnitrni-a-verejne', null, [sed('zebricek', '127.0.0.1:5432', '10.0.0.12:80'), restart('zebricek')], /port 5432/],
+    ['co-ping-nedokazuje', null, ['ssh vps-01', 'sudo ip addr add 10.0.0.10/24 dev eth1'], /pod jinou adresou.*10\.0\.0\.11\/24/],
+    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw disable', 'sudo ufw status'], /Firewall na vps-02 je vypnutý/],
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští k databázi každého/],
+    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'sudo ufw status'], /`allow 5432` platí pořád taky.*`sudo ufw delete allow 5432`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw enable', '', 'sudo ufw enable', 'n'], /na otázku odpověz `y`\.$/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y'], /Dokud jsi připojený, povol ho: `sudo ufw allow 22\/tcp`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y', 'exit'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
@@ -138,6 +150,7 @@ test('vynechaný řádek kroku, zapomenuté sudo ani jiný stroj nepošle hráč
   for (const { id, steps } of LESSONS) {
     for (const step of steps.filter(({ command, goals }) => !goals && command?.includes('\n'))) {
       const rows = step.command.split('\n');
+      const skips = rows.slice(0, -1).filter((row) => !/^(ssh vps-\d+|exit)$/.test(row));
       const tries = [...rows.slice(0, -1).map((_, skip) => rows.filter((row, at) => at !== skip)), ...rows.filter((row) => /^sudo /.test(row)).map((plain) => rows.map((row) => (row === plain ? row.slice(5) : row))), ...['vps-01', 'vps-02'].map((name) => [`ssh ${name}`, ...rows])];
       for (const lines of tries) {
         const S = await atStep(id, step.id);
@@ -148,12 +161,40 @@ test('vynechaný řádek kroku, zapomenuté sudo ani jiný stroj nepošle hráč
           if (S.mode?.type === 'editor') { course.saveFile(S, course.view(S).step.file.text); course.closeEditor(S); }
           if (S.mode?.type === 'ask') type(S, 'y');
         }
+        const skipped = skips.find((row) => !lines.some((line) => row.endsWith(line)));
+        if (skipped && course.view(S).step?.id !== step.id) lost.push(`${id}.${step.id} skončil bez „${skipped}“`);
         const text = S.course.advice ?? '';
         if (course.view(S).step?.id === step.id && (!text || /„Od začátku“|zkratky z ~/.test(text))) lost.push(`${id}.${step.id}: ${lines.join(' ; ')} → ${text}`);
       }
     }
   }
   assert.deepEqual(lost, []);
+});
+
+test('databázi smí pustit i pravidlo jen pro vps-01 a krok pak skončí', async () => {
+  for (const rule of ['from 10.0.0.11 to any port 5432 proto tcp', 'in on eth1 to any port 5432', 'from 10.0.0.11 to 10.0.0.12 port 5432']) {
+    const S = play(await atStep('odmitnuti-a-ticho', 'jen-sousedi'), ['ssh vps-02', `sudo ufw allow ${rule}`]);
+    assert.equal(course.view(S).step.id, 'jen-sousedi');
+    assert.match(S.course.advice, /`sudo ufw status`/);
+    type(S, 'sudo ufw status');
+    assert.deepEqual(S.course.just, ['jen-sousedi'], rule);
+  }
+});
+
+test('co výklad tvrdí o chybách, platí i v simulaci', async () => {
+  const said = (id, step) => LESSONS.find((one) => one.id === id).steps.find((one) => one.id === step).result;
+  // Odmítnout umí i firewall, když program běží.
+  const { S } = start('odmitnuti-a-ticho');
+  play(S, ['ssh vps-02', 'sudo ufw reject 8080/tcp', 'exit']);
+  assert.match(output(S, 'nc -zv 203.0.113.12 8080'), /Connection refused/);
+  assert.match(said('odmitnuti-a-ticho', 'refused'), /firewall.*`reject`/);
+  // Bez lomítka je v síti sama jen nová adresa, sousedy zná karta díky té první.
+  const T = play(await atStep('adresa-a-sit', 'pridat'), ['sudo ip addr add 10.0.0.77 dev eth1']);
+  assert.match(output(T, 'ip route get 10.0.0.12'), /^10\.0\.0\.12 dev eth1/);
+  play(T, ['sudo ip addr del 10.0.0.11/24 dev eth1']);
+  assert.match(output(T, 'ip route get 10.0.0.12'), /via 203\.0\.113\.1/);
+  assert.match(said('adresa-a-sit', 'pridat'), /`\/32`.*Kdyby na kartě nebyla ještě ta první/);
+  assert.match(said('podani-ruky', 'cely-hovor'), /`listening on eth0`/);
 });
 
 test('rada v posledním úkolu netvrdí o hře nic, co neplatí', async () => {
@@ -216,7 +257,7 @@ test('poškozená síť v uloženém kurzu hru neshodí a zachytávání přeži
   assert.equal(course.serialize(course.restore(text, 1)), text);
   const hurts = [
     (one) => delete one.lan, (one) => { one.lan.past = [{}]; }, (one) => { one.hosts['vps-01'].net.cards.pop(); }, (one) => { one.hosts['vps-01'].net.cards[0].addrs = [{ ip: '1.2.3', len: 24 }]; },
-    (one) => { one.hosts['vps-02'].net.routes = [{ to: 'default', dev: 'eth7' }]; }, (one) => { one.hosts['vps-01'].fire.rules = [{ action: 'allow' }]; }, (one) => { delete one.hosts['vps-01'].daemons.stav; },
+    (one) => { one.hosts['vps-02'].net.routes = [{ to: 'default', dev: 'eth7' }]; }, (one) => { one.hosts['vps-01'].fire.rules = [{ action: 'allow' }]; }, (one) => { delete one.hosts['vps-01'].daemons.stav; }, (one) => { one.hosts['vps-01'].daemons.stav.calls = true; },
     (one) => { one.course.windows.find(Boolean).mode.capture.filter = null; }, (one) => { one.course.windows.find(Boolean).shell[1].wire.to = 7; },
   ];
   for (const hurt of hurts) {
@@ -241,6 +282,6 @@ test('co simulátor sítě neumí, to řekne a nic nezmění', () => {
   type(S, 'ssh vps-01');
   const world = () => JSON.stringify([S.hosts['vps-01'].net.routes, S.hosts['vps-01'].net.cards, S.hosts['vps-01'].fire]);
   const before = world();
-  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw allow 80:90/tcp', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
+  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'ping -c 22 10.0.0.12', 'ping -i 0.2 10.0.0.12', 'sudo ufw allow out 80', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw allow 80:90/tcp', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
   assert.equal(world(), before);
 });

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as course from '../src/engine/course.js';
-import { opens } from '../src/engine/lan.js';
 import { output, start, termText, type } from './kurz-lekce.mjs';
 
 /** Co se mezi stroji a mezi pokusy liší samo od sebe: časy, náhodné porty a čísla, jména karet v laboratoři a pořadí v ss. */
@@ -30,6 +29,7 @@ test('ip, ping, tracepath, curl, nc, ss, tcpdump a ufw vypíšou totéž co skut
       continue;
     }
     const call = rest[0]?.startsWith('%') ? rest.shift().slice(2) : null;
+    S.term.length = 0; // terminál drží jen konec historie a záznam je delší
     let got = output(S, line);
     if (S.mode?.type === 'ask') got += output(S, 'y');
     if (call) {
@@ -42,5 +42,5 @@ test('ip, ping, tracepath, curl, nc, ss, tcpdump a ufw vypíšou totéž co skut
     assert.equal(plain(got), plain(rest.join('\n')), `${head} (${S.shell.at(-1).host})`);
     compared += 1;
   }
-  assert.equal(compared, 181);
+  assert.equal(compared, 241);
 });

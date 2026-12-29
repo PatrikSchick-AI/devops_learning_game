@@ -1,7 +1,7 @@
 // Git v kurzu, práce se složkou: nastavení, co se liší od posledního commitu, zápis souborů a slučování. Model repozitáře je ve vcs.js, příkazy ve vcs-cli.js a vcs-remote.js.
 import * as vfs from './fs.js';
-import { ignoredBy, writable } from './git.js';
-import { ORIGIN, bases, changed, commitAt, compare, contains, filesAt, get, mergeFiles, namesOf, newRepo, reach, same, saveCommit, short, textOf, tip } from './vcs.js';
+import { findRepo, ignoredBy, writable } from './git.js';
+import { ORIGIN, apart, bases, changed, commitAt, compare, contains, encoder, enter, filesAt, get, mergeFiles, namesOf, newRepo, reach, same, saveCommit, short, textOf, tip } from './vcs.js';
 
 /** Chyba, kterou příkaz končí. `code` je návratový kód. */
 export class GitError extends Error {
@@ -18,6 +18,8 @@ export const EDITOR = (how) => `simulátor: skutečný Git by teď otevřel edit
 export const GLOBAL = (ctx) => `${ctx.home}/.gitconfig`;
 export const LOCAL = (path) => `${path}/.git/config`;
 const HEAD = /^\s*\[([A-Za-z\d.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*/s;
+/** Klíč nastavení, jak ho Git porovnává: na velikosti písmen záleží jen uprostřed, třeba u jména větve. */
+export const canon = (key) => key.replace(/^[^.]*|[^.]*$/g, (end) => end.toLowerCase());
 const sectionOf = ([, name, sub]) => `${name.toLowerCase()}.${sub === undefined ? '' : `${sub.replace(/\\(.)/g, '$1')}.`}`;
 /** Opak k sectionOf: hlavička pro `sekce.` nebo `sekce.podsekce.`. */
 const headOf = (section) => { const dot = section.indexOf('.'); return dot === section.length - 1 ? `[${section.slice(0, dot)}]` : `[${section.slice(0, dot)} "${section.slice(dot + 1, -1).replace(/["\\]/g, '\\$&')}"]`; };
@@ -91,18 +93,13 @@ export function moveBranchConfig({ ctx, path }, from, to) {
   const rows = readConfig(ctx.fs, LOCAL(path));
   if (to !== null && [from, to].every((name) => rows.some(([key]) => key.slice(0, key.lastIndexOf('.')) === `branch.${name}`))) cannot(`přejmenovat větev na ${to}, když nastavení pro to jméno už v .git/config je,`);
   let mine = false;
-  const out = [];
-  for (const line of linesOf(ctx.fs, LOCAL(path))) {
+  save(ctx, LOCAL(path), linesOf(ctx.fs, LOCAL(path)).flatMap((line) => {
     const head = HEAD.exec(line);
     if (head) mine = sectionOf(head) === `branch.${from}.`;
-    if (!mine) out.push(line);
-    else if (to !== null) {
-      const rest = head ? line.slice(head[0].length) : line;
-      if (head) out.push(headOf(`branch.${to}.`));
-      if (rest) out.push(head ? `\t${rest}` : rest);
-    }
-  }
-  save(ctx, LOCAL(path), out);
+    if (!mine || to === null) return mine ? [] : [line];
+    const rest = line.slice(head?.[0].length ?? 0);
+    return [head && headOf(`branch.${to}.`), rest && `${head ? '\t' : ''}${rest}`].filter(Boolean);
+  }));
 }
 export const setting = (ctx, path, key) => [...readConfig(ctx.fs, GLOBAL(ctx)), ...(path ? readConfig(ctx.fs, LOCAL(path)) : [])].findLast(([one]) => one === key)?.[1] ?? null;
 
@@ -131,6 +128,13 @@ export function resolve(repo, text) {
 }
 /** Jméno, které větev mít nesmí. */
 export const badBranch = (name) => (name === '@' ? cannot('větev se jménem @') : !/^[^\s~^:?*[\\\x00-\x1f\x7f./-]([^\s~^:?*[\\\x00-\x1f\x7f]*[^\s~^:?*[\\\x00-\x1f\x7f./])?$/.test(name) || /\.\.|@\{|\/\/|\/\.|\.lock(\/|$)/.test(name) || name === 'HEAD');
+export const noRepo = ({ fs }, path) => (fs[`${path}/.git`].c.startsWith('gitdir: ') ? cannot('jít za odkazem v souboru .git') : fail(`fatal: invalid gitfile format: ${path}/.git\n`));
+/** Repozitář, ve kterém hráč stojí, nebo null. Soubor .git po cestě k němu čte Git jako odkaz a dál nehledá. */
+export function repoAt(ctx) {
+  const path = findRepo(ctx.H, ctx.cwd);
+  for (let dir = ctx.cwd; dir !== '/' && dir !== path; dir = vfs.parent(dir)) if (ctx.fs[`${dir}/.git`]?.t === 'f') noRepo(ctx, dir);
+  return path;
+}
 /** Kdo commit podepíše. */
 export function identity(ctx, path) {
   const [name, mail] = ['user.name', 'user.email'].map((key) => setting(ctx, path, key));
@@ -230,10 +234,7 @@ export function moveTo(ctx, repo, path, target, [verb, before]) {
   ].join('');
   if (said) fail(`${said}Aborting\n`, 1);
   checkout(ctx, repo, path, Object.fromEntries(touched.map((name) => [name, get(target, name) ?? null])));
-  for (const name of touched) {
-    if (get(target, name)) repo.index[name] = target[name];
-    else delete repo.index[name];
-  }
+  for (const name of touched) enter(repo, name, get(target, name));
 }
 
 /** Posune větev na jiný commit a zapíše to do reflogu. */
@@ -243,10 +244,9 @@ export function advance(repo, id, what) {
 }
 
 // ---------------------------------------------------------------- výpis
-const BYTES = new TextEncoder();
 const NAMED = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' };
 /** Jméno s českými písmeny píše Git v uvozovkách a po bajtech osmičkově. */
-export const quoted = (name) => (/[^ -~]|["\\]/.test(name) ? `"${[...BYTES.encode(name)].map((byte) => (NAMED[byte] ? `\\${NAMED[byte]}` : byte > 126 || byte < 32 ? `\\${byte.toString(8).padStart(3, '0')}` : String.fromCharCode(byte))).join('')}"` : name);
+export const quoted = (name) => (/[^ -~]|["\\]/.test(name) ? `"${[...encoder.encode(name)].map((byte) => (NAMED[byte] ? `\\${NAMED[byte]}` : byte > 126 || byte < 32 ? `\\${byte.toString(8).padStart(3, '0')}` : String.fromCharCode(byte))).join('')}"` : name);
 export const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 export const mode = ({ x }) => (x ? 100755 : 100644);
 
@@ -306,8 +306,7 @@ export function tracking(repo, upstream, advice = true) {
   if (!upstream) return '';
   const theirs = tip(repo, `remotes/${upstream}`);
   if (!theirs) return `Your branch is based on '${upstream}', but the upstream is gone.\n  (use "git branch --unset-upstream" to fixup)\n`;
-  const [mine, other] = [[tip(repo)], [theirs]].map((ids) => reach(repo, ids));
-  const [ahead, behind] = [[...mine].filter((id) => !other.has(id)).length, [...other].filter((id) => !mine.has(id)).length];
+  const [ahead, behind] = apart(repo, tip(repo), theirs);
   if (ahead && behind) return `Your branch and '${upstream}' have diverged,\nand have ${ahead} and ${behind} different commits each, respectively.\n${advice ? '  (use "git pull" if you want to integrate the remote branch with yours)\n' : ''}`;
   if (ahead) return `Your branch is ahead of '${upstream}' by ${plural(ahead, 'commit')}.\n  (use "git push" to publish your local commits)\n`;
   if (behind) return `Your branch is behind '${upstream}' by ${plural(behind, 'commit')}, and can be fast-forwarded.\n  (use "git pull" to update your local branch)\n`;
@@ -320,13 +319,13 @@ export function upstreamOf(ctx, path, branch) {
 }
 
 // ---------------------------------------------------------------- větve
-/** Spojí místní větev s větví na serveru, ať git push a git pull vědí kam. */
 /** Která větev na serveru se myslí zápisem origin/x, remotes/origin/x nebo refs/remotes/origin/x. Samotné origin je její hlavní větev. Null, když žádná. */
 export function farName(repo, text) {
   const name = text === 'origin' ? 'HEAD' : /^(?:(?:refs\/)?remotes\/)?origin\/(.+)$/.exec(text)?.[1];
   if (!name || tip(repo, `heads/${text}`) || !tip(repo, `remotes/origin/${name}`)) return null;
   return name === 'HEAD' ? 'main' : name;
 }
+/** Spojí místní větev s větví na serveru, ať git push a git pull vědí kam. */
 export function follow({ ctx, path }, branch, remote) {
   writeConfig(ctx, LOCAL(path), `branch.${branch}.remote`, 'origin');
   writeConfig(ctx, LOCAL(path), `branch.${branch}.merge`, `refs/heads/${remote}`);

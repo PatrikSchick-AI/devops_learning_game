@@ -13,7 +13,7 @@ export const same = (a, b) => a === b || Boolean(a && b && a.id === b.id && a.x 
 export const namesOf = (...tables) => [...new Set(tables.flatMap((table) => Object.keys(table)))].sort();
 
 // ---------------------------------------------------------------- objekty
-const encoder = new TextEncoder();
+export const encoder = new TextEncoder();
 const joined = (parts) => Uint8Array.from(parts.flatMap((part) => (typeof part === 'string' ? [...encoder.encode(part)] : part)));
 const hashed = (kind, parts) => { const body = joined(parts); return sha1(joined([`${kind} ${body.length}\0`, [...body]])); };
 
@@ -54,6 +54,12 @@ export const textOf = (repo, entry) => (entry ? repo.objects[entry.id] : undefin
 export const short = (id) => id.slice(0, 7);
 export const subject = (msg) => msg.split('\n\n')[0].replaceAll('\n', ' ');
 
+/** Zapíše soubor do připravených změn, bez `entry` ho z nich vyndá. Konflikt v něm tím končí. */
+export function enter(repo, name, entry) {
+  delete repo.unmerged[name];
+  if (entry) repo.index[name] = entry;
+  else delete repo.index[name];
+}
 /** Přenese commity i s obsahem do jiného repozitáře. */
 export function carryObjects(from, to, id) {
   for (const one of reach(from, [id])) {
@@ -77,6 +83,9 @@ export function reach(repo, ids) {
   return found;
 }
 export const contains = (repo, id, older) => Boolean(id && older) && reach(repo, [id]).has(older);
+
+/** Kolik commitů má navíc první strana a kolik druhá. */
+export const apart = (repo, ...ids) => ids.map((id) => reach(repo, [id])).map((mine, n, both) => [...mine].filter((id) => !both[1 - n].has(id)).length);
 
 /** Společní předci dvou commitů, ze kterých se slučuje. Víc než jeden je tam, kde se větve už sloučily křížem. */
 export function bases(repo, a, b) {

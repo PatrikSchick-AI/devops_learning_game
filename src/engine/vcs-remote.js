@@ -2,9 +2,9 @@
 // pull requesty v jejich `pulls`: { number, title, body, base, head, state, at, said: [{ who, text, at }] }. Výpisy odpovídají Gitu 2.43 a gh 2.45.
 import { connect } from './openssh.js';
 import * as vfs from './fs.js';
-import { findRepo, parseArgs } from './git.js';
-import { bases, carryObjects, changed, compare, contains, filesAt, reach, short, textOf, tip } from './vcs.js';
-import { GitError, LOCAL, badBranch, cannot, checkout, create, fail, follow, isHead, merge, pending, plural, resolve, setting, solved, upstreamOf, writeConfig } from './vcs-work.js';
+import { parseArgs } from './git.js';
+import { apart, bases, carryObjects, changed, compare, contains, filesAt, short, textOf, tip } from './vcs.js';
+import { GitError, LOCAL, badBranch, cannot, checkout, create, fail, follow, isHead, merge, pending, plural, repoAt, resolve, setting, solved, upstreamOf, writeConfig } from './vcs-work.js';
 import { noteSeen } from './world.js';
 
 const LOST = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
@@ -32,7 +32,7 @@ function refspec(repo, text, drop) {
   if ([from, to].some((name) => /^(refs|heads)\//.test(name))) cannot('poslat na server něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
   if (to !== 'HEAD' && badBranch(to)) fail(`fatal: invalid refspec '${text}'\n`);
   const src = cut < 0 ? text : text.slice(0, cut);
-  return { from, to, src, shown: isHead(src) ? 'HEAD' : from };
+  return { from, to, src, shown: isHead(src) ? 'HEAD' : from, erase: drop || cut === 0 };
 }
 /** Větev, kterou má fetch nebo pull stáhnout. */
 function wanted(text, code) {
@@ -159,15 +159,15 @@ export const REMOTE_VERBS = {
     if (!specs.length && (!upstream || drop)) fail(drop ? 'fatal: --delete doesn\'t make sense without any refs\n' : `fatal: The current branch ${repo.head} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin ${repo.head}\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n\n`);
     if (!specs.length && upstream !== `origin/${repo.head}`) cannot('poslat větev na server pod jiným jménem');
     if (specs.length > 1) cannot('poslat víc větví najednou');
-    const { from, to, src, shown } = refspec(repo, specs[0] ?? repo.head, drop);
-    if (from && !tip(repo, `heads/${from}`) && resolve(repo, from)) cannot('poslat na server něco jiného než větev');
+    const { from, to, src, shown, erase } = refspec(repo, specs[0] ?? repo.head, drop);
+    if (!erase && !tip(repo, `heads/${from}`) && resolve(repo, from)) cannot('poslat na server něco jiného než větev');
     const id = tip(repo, `heads/${from}`);
-    if (from && !id) fail(`error: src refspec ${src} does not match any\nerror: failed to push some refs to '${setting(ctx, path, `remote.${remote ?? 'origin'}.url`)?.replace(/^[^@/:]+@/, '') ?? remote}'\n`, 1);
+    if (!erase && !id) fail(`error: src refspec ${src} does not match any\nerror: failed to push some refs to '${setting(ctx, path, `remote.${remote ?? 'origin'}.url`)?.replace(/^[^@/:]+@/, '') ?? remote}'\n`, 1);
     const { server, label } = remoteOf(at, remote);
     const refuse = (row, why) => fail(`${row}error: failed to push some refs to '${label}'\n${why}`, 1);
     const ref = `heads/${to}`;
     const old = tip(server, ref);
-    if (drop || !from) {
+    if (erase) {
       if (!old) refuse(`error: unable to delete '${to}': remote ref does not exist\n`, '');
       if (to === server.head) refuse(`To ${label}\n ! [remote rejected] ${to} (refusing to delete the current branch: refs/heads/${to})\n`, '');
       if (server.pulls?.some((pull) => pull.state === 'OPEN' && pull.head === to)) cannot('smazat na serveru větev, ze které vede otevřený pull request (GitHub by ho tím zavřel),');
@@ -175,7 +175,7 @@ export const REMOTE_VERBS = {
       delete repo.refs[`remotes/origin/${to}`];
       return void ctx.err(`To ${label}\n - [deleted]         ${to}\n`);
     }
-    if (old && !reach(repo, [id]).has(old)) {
+    if (old && !contains(repo, id, old)) {
       const known = Object.hasOwn(repo.objects, old);
       refuse(`To ${label}\n ! [rejected]        ${shown} -> ${to} (${known ? 'non-fast-forward' : 'fetch first'})\n`, known
         ? `hint: Updates were rejected because ${to === repo.head ? 'the tip of your current branch is behind\nhint: its remote counterpart. If you want to integrate the remote changes,\nhint: use \'git pull\' before pushing again.' : 'a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use \'git pull\'\nhint: before pushing again.'}\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n`
@@ -216,7 +216,7 @@ function pullRequest(ctx, [area, verb, ...rest]) {
   if (area !== 'pr' || !Object.hasOwn(PULL, verb ?? '')) return refuse('simulátor: gh v tomhle tématu umí jen gh pr create a gh pr view, nic se nezměnilo');
   const { bad, empty, flags, values, words } = parseArgs(verb, rest, PULL);
   if (bad || empty) return refuse(bad ? `simulátor: gh pr ${verb} neumí volbu ${bad}, nic se nezměnilo` : `flag needs an argument: ${empty}`);
-  const path = findRepo(ctx.H, ctx.cwd);
+  const path = repoAt(ctx);
   if (!path) return refuse('failed to run git: fatal: not a git repository (or any of the parent directories): .git\n');
   const repo = ctx.H.git[path];
   const url = setting(ctx, path, 'remote.origin.url');
@@ -261,10 +261,9 @@ function pullRequest(ctx, [area, verb, ...rest]) {
 function weigh(server, { base, head, ends }) {
   const [from, to] = ends ?? [tip(server, `heads/${base}`), tip(server, `heads/${head}`)];
   if (!to) return { commits: 0, plus: 0, minus: 0 };
-  const known = reach(server, [from]);
   const rows = changed(server, filesAt(server, bases(server, from, to)[0]), filesAt(server, to)).flatMap(({ old, now }) => compare(textOf(server, old), textOf(server, now)));
   const [plus, minus] = ['+', '-'].map((sign) => rows.filter(([one]) => one === sign).length);
-  return { commits: [...reach(server, [to])].filter((id) => !known.has(id)).length, plus, minus };
+  return { commits: apart(server, to, from)[0], plus, minus };
 }
 function view(server, pull, { who, clock, full, url }) {
   const { commits, plus, minus } = weigh(server, pull);

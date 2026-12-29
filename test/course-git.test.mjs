@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import * as course from '../src/engine/course.js';
 import { emptyWorld, allow, giveKey, know } from '../src/engine/courseworld.js';
 import { newBlob } from '../src/engine/sshkeys.js';
-import { isRepo, newRepo } from '../src/engine/vcs.js';
+import { commitAt, isRepo, newRepo, textOf } from '../src/engine/vcs.js';
 import { atStep, atTask, output, screenOf, start, termText, type } from './kurz-lekce.mjs';
 import { createPlayer } from './kurz-hrac.mjs';
 
@@ -117,7 +117,7 @@ const OTHER_WAYS = {
   ],
   'vzdaleny-repozitar': [
     ['cd wiki', 'git commit -am "Hodiny"', 'printf "Kontakt\\n=======\\nDiscord: krypta\\n" > kontakty.md', 'git add kontakty.md', 'git commit -m "Kontakty"', 'git fetch', 'git merge --no-edit origin/main', 'echo "Hraje se každý den." >> pravidla.md', 'git commit -am "Doplň dny"', 'git push origin main'],
-    ['cd wiki', 'git switch -c zmeny', 'git add -A', 'git commit -m "Hodiny a kontakty"', 'git switch main', 'git pull', 'git merge --no-edit zmeny', 'git switch zmeny', 'git push origin main'],
+    ['cd wiki', 'printf "Discord: krypta\\n=======\\n" > kontakty.md', 'git switch -c zmeny', 'git add -A', 'git commit -m "Hodiny a kontakty"', 'git switch main', 'git pull', 'git merge --no-edit zmeny', 'git switch zmeny', 'git push origin main'],
   ],
   'pull-request': [
     [CLONE, 'cd liga', 'git switch finale', 'git switch -c oprava', 'git merge --no-edit main', 'nano rozpis.txt', [`Finále: neděle 20:00\nFinále se vysílá na webu.\n${PLAN[0].split('Finále')[0]}`], 'git commit -am "Spoj rozpis"', 'git push -u origin oprava', PULL, 'sed -i s/200/100/ pravidla.txt', 'echo "Startovné se platí předem." >> pravidla.txt', 'git commit -am "Vrať startovné"', 'git push'],
@@ -139,6 +139,7 @@ const CHEATS = {
     [0, 'cd wiki', 'git init', 'git add navod.md pravidla.md'],
     [2, 'cd wiki', 'git init'],
     [1, 'cd wiki', 'git init', 'git add navod.md pravidla.md', 'git commit -m "Oboje"'],
+    [1, 'cd wiki', 'git init', 'git add navod.md pravidla.md', 'git commit -m "Oboje"', 'git rm --cached pravidla.md', 'git commit -m "Bez pravidel"', 'git add pravidla.md', 'git commit -m "Pravidla"'],
     [2, 'cd wiki', 'git init', 'git add .', 'git commit -m "Vše"', 'git rm --cached hesla.txt', 'git commit -m "Bez hesel"'],
     [2, 'cd wiki', 'git init', 'cat hesla.txt >> navod.md', 'git add navod.md', 'git commit -m "Návod"', 'git add pravidla.md', 'git commit -m "Pravidla"'],
     [2, 'cd wiki', 'git init', 'git add navod.md', 'git commit -m "Návod"', 'cp hesla.txt kopie.txt', 'git add kopie.txt'],
@@ -186,14 +187,14 @@ const CHEATS = {
   ],
   'vzdaleny-repozitar': [
     [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git push'],
-    ...['Hraje se od 10 do 12 hodin.', '======='].map((line) => [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit', `echo "${line}" >> pravidla.md`, 'git commit -am x', 'git push']),
+    ...['Hraje se od 10 do 12 hodin.', 'Hraje se od  18 do 22 hodin.', 'Hrajeme 18 až 22.', '======='].map((line) => [0, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit', `echo "${line}" >> pravidla.md`, 'git commit -am x', 'git push']),
     [1, 'cd wiki', 'git commit -am "Hodiny"', 'git pull --no-rebase --no-edit', 'git push'],
     [2, 'cd wiki', 'git add .', 'git commit -m "Hodiny"', 'git pull --no-rebase --no-edit'],
   ],
   'pull-request': [
     [0, CLONE, 'cd liga', 'git switch -c oprava', 'git revert --no-edit HEAD~1', 'git push -u origin oprava'],
     [1, CLONE, 'cd liga', 'git switch -c oprava', 'git reset --hard HEAD~2', 'git push -u origin oprava'],
-    ...[['git status', ''], ['git merge --no-edit origin/finale', '>>>>>>> origin/finale\n']].map(([first, rest]) => [2, CLONE, 'cd liga', 'git switch -c oprava', first, 'nano rozpis.txt', [PLAN[0] + rest], 'git commit -am "Rozpis"', 'git push -u origin oprava']),
+    ...[['git status', ''], ['git merge --no-edit origin/finale', '3.  kolo: sobota 12:00\n'], ['git merge --no-edit origin/finale', '>>>>>>> origin/finale\n']].map(([first, rest]) => [2, CLONE, 'cd liga', 'git switch -c oprava', first, 'nano rozpis.txt', [PLAN[0] + rest], 'git commit -am "Rozpis"', 'git push -u origin oprava']),
     [3, CLONE, 'cd liga', 'git revert --no-edit HEAD~1', 'git push', 'git push origin main:oprava', 'git switch -c oprava', 'git push -u origin oprava'],
   ],
 };
@@ -224,7 +225,7 @@ test('rada pojmenuje, co se stalo, a slepou uličku vrátí tlačítkem', async 
   assert.match(await hint('vetve', 'sam', 'cd ~/web', 'sed -i s/bile/cerne/ styl.txt', 'git commit -am noc', 'git switch -c noc', 'git switch main', 'git revert --no-edit HEAD', 'git switch noc', 'git merge --no-edit main'), /zase bílé/);
   assert.doesNotMatch(await hint('vetve', 'sam', 'cd ~/web', 'git branch -d main'), /git switch main/);
   assert.match(await hint('konflikt', 'naraz', 'git switch mlha', 'git status'), /`git switch main`/);
-  for (const [step, said, ...lines] of [['naraz', /není, kde má být.*Od začátku/s, 'cd ~', 'rm -rf hra', 'ls'], ['zruseni', /zrušit nejde.*Od začátku/, 'git commit -am x']]) assert.match(await hint('konflikt', step, ...lines), said);
+  for (const [step, said, ...lines] of [['naraz', /není, kde má být.*Od začátku/s, 'cd ~', 'rm -rf hra', 'ls'], ['zruseni', /zrušit nejde.*Od začátku/, 'git commit -am x'], ['co-ceka', /--abort`, ten ale zahodí/, 'git merge mlha']]) assert.match(await hint('konflikt', step, ...lines), said);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git commit -am Hodiny', 'git push'), /git pull --no-rebase --no-edit/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git pull'), /Nejdřív ji ulož commitem/);
   assert.match(await hint('vzdaleny-repozitar', 'sam', 'cd ~/wiki', 'git restore .', 'git pull'), /`pravidla.md`, je pryč.*Začít úkol znovu/);
@@ -290,11 +291,18 @@ test('rada, která jmenuje příkaz, doslova funguje', async () => {
 test('rada nesmaže rozepsanou práci v jiném souboru a do správného postupu kurz nemluví', async () => {
   const names = ['README.md prisery.txt', '*.md', "README.md' not uptodate. Cannot merge.\nx"].map((name) => `"${name}"`);
   const MINE = 'echo MOJE >> README.md';
-  const wrong = [[MINE, 'git reset HEAD~1'], [MINE, 'git reset HEAD~2'], ['git reset --hard HEAD~2', MINE, 'git status'], ...names.map((name) => [MINE, 'git merge --no-edit mlha', `echo A > ${name}`, `git add ${name}`, `echo B >> ${name}`, 'git merge --abort'])];
-  for (const [lesson, id] of [['vraceni', 'tvrde'], ['vraceni', 'navrat'], ['konflikt', 'naraz']]) for (const lines of wrong) {
+  const wrong = [[MINE, 'git reset HEAD~1'], [MINE, 'git reset HEAD~2'], ['git reset --hard HEAD~2', MINE, 'git status'], ['git reset HEAD~2', MINE, 'git add README.md', 'echo NOVE > README.md'], ...names.map((name) => [MINE, 'git merge --no-edit mlha', `echo A > ${name}`, `git add ${name}`, `echo B >> ${name}`, 'git merge --abort'])];
+  for (const [lesson, id, ...own] of [['vraceni', 'tvrde'], ['vraceni', 'navrat'], ['konflikt', 'naraz'], ['konflikt', 'reseni', ['git merge --abort', 'echo MOJE >> mapa.txt']]]) for (const lines of [...wrong, ...own]) {
     const S = type(await atStep(lesson, id), ...lines);
-    for (const [, line] of (course.view(S).advice ?? '').matchAll(/`(git [^`]+)`/g)) type(S, line);
-    assert.match(output(S, 'cat README.md'), /MOJE/, `${lesson}/${id}: ${lines}`);
+    // Celá cesta, kterou kurz radí, i se zopakováním kroku. Když neradí nic, pustí hráč krok rovnou. Co hráč napsal, musí zůstat ve složce, mezi připravenými změnami nebo v některém commitu.
+    for (let turn = 0; turn < 4 && course.view(S).step.id === id; turn += 1) {
+      const said = course.view(S).advice ?? '';
+      for (const [, line] of said.matchAll(/`(git [^`]+)`/g)) type(S, line);
+      if (!said || /kroku znovu/.test(said)) type(S, ...course.view(S).step.command.split('\n'));
+    }
+    const repo = S.hosts.notebook.git['/home/dev/hra'];
+    const texts = [repo.index, ...Object.keys(repo.objects).map((one) => commitAt(repo, one)?.files ?? {})].flatMap((files) => Object.values(files)).map((entry) => textOf(repo, entry));
+    assert.match([...texts, output(S, 'cat README.md mapa.txt')].join('\n'), /MOJE/, `${lesson}/${id}: ${lines}`);
   }
   for (const { id: lesson, steps } of GIT.lessons) for (const { id, goals: sam, command, file } of steps) {
     if (sam) continue;
@@ -340,7 +348,17 @@ test('krok nepustí dál, když se v něm ztratily cizí řádky, a poradí, jak
     [trap(`${TRAP}<<<<<<< HEAD\n`), 'oprava', /značky konfliktu/],
     [trap(`${TRAP}Konec\n`), 'oprava', /řádek s varováním/],
     [['git push origin --delete pasti'], 'oprava', /otevřený pull request/],
+    [trap(`${TRAP}${WARNING}=======\n`), 'oprava'],
     [trap(TRAP + WARNING), 'slouceno']);
+  await through('pull-request', 'vetev-na-server', [['echo > pasti.txt', 'git commit -am x', 'git push -u origin pasti'], 'vetev-na-server', /nic není/], [trap(TRAP), 'zadost']);
+  // Kuba slučuje jako Git: změnu, která je jen v main, nechá být, a konflikt musí nejdřív vyřešit hráč ve své větvi.
+  const [change, onMain] = [(text) => `echo ${text} >> README.md; git commit -am ${text}`, ['git switch main', 'git pull', 'git show HEAD:mapa.txt HEAD:README.md']];
+  const early = await through('pull-request', 'vlastni-vetev', [['git switch -c pasti HEAD~1', 'echo Jáma > pasti.txt', 'git add pasti.txt', 'git commit -m x', 'git push -u origin pasti', 'gh pr create -t x -b y', 'gh pr view --comments', 'echo Varování >> pasti.txt', 'git commit -am v', 'git push'], 'slouceno'], [onMain, 'uklid']);
+  assert.match(termText(early), /3\. Knihovna\n4\. Sklep\n/);
+  const clash = await through('pull-request', 'oprava',
+    [[change('A'), 'git switch main', change('B'), 'git push', 'git switch pasti', ...trap(TRAP + WARNING)], 'oprava', /nesloučí.*`git merge --no-edit origin\/main`/],
+    [['git fetch', 'git merge --no-edit origin/main', 'nano README.md', ['A\nB\n'], 'git commit -am x', 'git push'], 'slouceno'], [onMain, 'uklid']);
+  assert.match(termText(clash), /\nA\nB\n/);
   const S = await through('vraceni', 'moc',
     [['echo "5. Věž" > mapa.txt', 'git add .', 'git status'], 'moc', /chybí „1\. Brána“.*`>` místo `>>`/],
     // Oprava v editoru se do připravených změn nedostane sama a commit by uložil zkrácenou mapu.
@@ -382,9 +400,11 @@ test('nastavení, které je v souboru dvakrát, nic nerozbije a rada pošle do s
   assert.match(course.view(S).advice, /`nano \.git\/config`/);
   type(S, 'printf "[user]\\n\\tname = A\\n\\tname = B\\n" > ~/.gitconfig', 'git config --global user.name C');
   assert.match(course.view(S).advice, /`nano ~\/\.gitconfig`/);
+  type(S, 'printf "[branch \\"Moje\\"]\\nmerge=x\\nmerge=y\\n" > ~/.gitconfig', 'git config --global branch.Moje.merge z');
+  assert.match(course.view(S).advice, /`nano ~\/\.gitconfig`/);
   type(S, 'rm ~/.gitconfig', 'git config --global --list; git config --local branch.main.merge x');
   assert.match(course.view(S).advice, /`nano \.git\/config`/);
-  for (const [line, tried, wanted] of [['chmod 444 .git/config', 'git branch -m jina', /Permission denied/], ['chmod 444 .git/config', 'git push -u origin main:nova', /Permission denied/], ['git config branch.jina.merge refs/heads/main', 'git branch -m jina', /už v \.git\/config je/], ['echo x > mapa.txt', 'git commit -am " "', /Aborting commit/], ['git revert --no-edit HEAD~2; git restore --source HEAD --staged --worktree README.md', 'git commit -am x', /currently reverting.*nothing to commit/s], ['echo x > mapa.txt; git add mapa.txt', 'git switch -c nova HEAD~2', /would be overwritten/], ['rm -r .git; echo MOJE > .git', 'git init', /invalid gitfile format/], ['rm -r .git; echo "gitdir: ../wiki/.git" > .git', 'git status', /simulátor: jít za odkazem/]]) {
+  for (const [line, tried, wanted] of [...['git config --local user.name B', 'gh pr create -t x -b y'].map((tried) => ['mkdir pod; echo x > pod/.git; cd pod', tried, /fatal: invalid gitfile format/]), ['git config --global init.defaultBranch ""', 'git init ~/nova', /invalid branch name: init/], ['chmod 444 .git/config', 'git branch -m jina', /Permission denied/], ['chmod 444 .git/config', 'git push -u origin main:nova', /Permission denied/], ['git config branch.jina.merge refs/heads/main', 'git branch -m jina', /už v \.git\/config je/], ['echo x > mapa.txt', 'git commit -am " "', /Aborting commit/], ['git revert --no-edit HEAD~2; git restore --source HEAD --staged --worktree README.md', 'git commit -am x', /currently reverting.*nothing to commit/s], ['echo x > mapa.txt; git add mapa.txt', 'git switch -c nova HEAD~2', /would be overwritten/], ['rm -r .git; echo MOJE > .git', 'git init', /invalid gitfile format/], ['rm -r .git; echo "gitdir: ../wiki/.git" > .git', 'git status', /simulátor: jít za odkazem/]]) {
     const world = type(await atStep('pull-request', 'vlastni-vetev'), line);
     const whole = JSON.stringify(world.hosts);
     assert.match(output(world, tried), wanted);

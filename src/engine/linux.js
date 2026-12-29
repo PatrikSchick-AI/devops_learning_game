@@ -691,7 +691,8 @@ function afterStart(ctx, name, last) {
   const say = (text) => journal(S, host, name, text);
   for (let n = 1; n < 5; n += 1) {
     say(`Scheduled restart job, restart counter is at ${n}.`);
-    for (const { text, from } of fresh) journal(S, host, name, text, from ? { from } : {});
+    if (fresh.some(({ from }) => from)) unit.main.pid = host.nextPid += 7; // každý pokus je nový proces
+    for (const { text, from } of fresh) journal(S, host, name, text, from ? { from: from.replace(/\d+(?=\]$)/, unit.main.pid) } : {});
   }
   for (const text of ['Scheduled restart job, restart counter is at 5.', 'Start request repeated too quickly.', "Failed with result 'exit-code'.", `Failed to start ${name}${unit.def.description ? ` - ${unit.def.description}` : ''}.`]) say(text);
 }

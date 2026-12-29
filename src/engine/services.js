@@ -410,8 +410,8 @@ function unitService(ctx, verb, name, { flags, root, deny }) {
   if (!source && (!known || (known.gone && !(known.active && ['status', 'stop', 'is-active'].includes(verb))))) {
     if (verb === 'status') ctx.err(`Unit ${name} could not be found.\n`);
     else if (verb.startsWith('is-')) ctx.out(verb === 'is-active' ? 'inactive\n' : 'not-found\n');
-    else ctx.err(`Failed to ${verb} ${name}: Unit ${name} not found.\n`);
-    return verb === 'status' || verb.startsWith('is-') ? 4 : 5;
+    else ctx.err(verb === 'cat' ? `No files found for ${name}.\n` : ['enable', 'disable'].includes(verb) ? `Failed to ${verb} unit: Unit file ${name} does not exist.\n` : `Failed to ${verb} ${name}: Unit ${name} not ${verb === 'stop' ? 'loaded' : 'found'}.\n`);
+    return verb === 'status' || verb.startsWith('is-') ? 4 : ['cat', 'enable', 'disable'].includes(verb) ? 1 : 5;
   }
   if (verb === 'cat') {
     if (source && !vfs.readable(host.fs, `${SYSTEMD}/${name}`, ctx.user)) {

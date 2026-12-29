@@ -240,7 +240,8 @@ const enabled = (S, name) => unitOf(S, name)?.enabled === true && boots(unitOf(S
 // ---------------------------------------------------------------- chyby
 
 const ERRORS = [
-  [/bash: (\S+): Permission denied/, ([, path]) => (/^\/(?!srv|home\/deploy)/.test(path) ? `Do \`${path}\` jako deploy nesmíš.` : `Na \`${path}\` nemáš právo. Program ke spuštění potřebuje \`x\`, soubor k zápisu \`w\`. Co tam je teď, ukáže \`ls -l\`.`)],
+  [/bash: (\S+): Permission denied/, ([, path]) => (/^\/(?!srv|home\/deploy)/.test(path) ? `\`${path}\` jako deploy nespustíš ani nezměníš. Jestli ho chceš přečíst, patří před cestu \`cat\`.` : `Na \`${path}\` nemáš právo. Program ke spuštění potřebuje \`x\`, soubor k zápisu \`w\`. Co tam je teď, ukáže \`ls -l\`.`)],
+  [/cannot (?:create directory|create regular file|touch) ['‘](\/[^/'’]+)\/?['’]: Permission denied/, ([, path]) => `Cesta \`${path}\` začíná rovnou v kořeni \`/\` a tam jako deploy nic nezaložíš. Do domovské složky vede \`~${path}\`.`],
   [/cp: -r not specified/, 'Složku `cp` sám od sebe nekopíruje. Přidej `-r`, vezme ji i s obsahem.'],
   [/rm: cannot remove '(.+?)': Is a directory/, ([, path]) => `\`${path}\` je složka. Smaže ji \`rm -r\`, ale i se vším uvnitř, tak se nejdřív podívej dovnitř.`],
   [/cp: cannot overwrite non-directory '(.+?)' with directory/, ([, path]) => `Na místě, kam má složka přijít, leží soubor \`${path}\`. Přejmenuj ho přes \`mv\` a zkopíruj složku znovu.`],
@@ -262,7 +263,7 @@ const ERRORS = [
   [/not meant to be enabled/, 'Po startu serveru jde zapnout jen služba, která říká kdy. Chybí jí sekce `[Install]` s řádkem `WantedBy=multi-user.target`.'],
   [/has a bad unit file setting/, 'V souboru služby je chyba, takže ji systemd ani nezkusil spustit. Nejčastěji chybí `ExecStart=`, nebo cesta v něm nezačíná lomítkem. Důvod je v `systemctl status`.'],
   [/changed on disk/, 'Soubor služby je jiný než ten, který má systemd v paměti. Načte ho `sudo systemctl daemon-reload`.'],
-  [/Unit (\S+) (?:not found|could not be found)/, ([, name]) => `Službu \`${name}\` systemd nezná. Soubor vlastní služby patří do \`${UNITS}\` a musí se jmenovat přesně takhle.`],
+  [/(?:Unit (?:file )?|No files found for )(\S+?)(?: (?:not found|not loaded|could not be found|does not exist)|\.\n|\.$)/, ([, name]) => `Službu \`${name}\` systemd nezná. Soubor vlastní služby patří do \`${UNITS}\` a musí se jmenovat přesně takhle.`],
   [/port (\d+): Address already in use/, ([, port]) => `Port ${port} už drží jiný proces. Dokud neskončí, další se na něj nedostane. Který to je, ukáže \`sudo ss -tlnp\`.`],
   [/status=217\/USER/, 'Účet z řádku `User=` na serveru není. Založ ho, nebo oprav jméno.'],
   [/status=203\/EXEC/, 'Program z `ExecStart=` nejde spustit: není na té cestě, účet služby ho spustit nesmí, nebo skriptu chybí první řádek `#!/bin/bash`.'],
@@ -329,7 +330,7 @@ const l1 = {
       needs: [`${APP}/logs/`], check: (S) => standsIn(S) === `${APP}/logs` && saw(S, 'pwd', `${APP}/logs`), shows: [`${APP}/logs`], done: `stojíš v ${APP}/logs`,
       result: `\`cd logs\` a \`cd ${APP}/logs\` tě z \`${APP}\` dovedou na stejné místo. Klávesa Tab jména doplňuje, takže je nemusíš psát celá.`,
       link: ['path_resolution(7): kde cesta začíná', ubuntu('path_resolution', 7, 'Step_1:_start_of_the_resolution_process')],
-      advice: (S) => (standsIn(S) !== `${APP}/logs` && /No such file/.test(S.term.at(-1)?.s ?? '') ? `Relativní cesta funguje jen z té správné složky. Teď stojíš v \`${standsIn(S)}\`. Začni od \`cd ${APP}\`.` : null),
+      advice: (S) => (standsIn(S) !== `${APP}/logs` && /No such file/.test(S.term.at(-1)?.s ?? '') ? standsIn(S) === APP ? `Stojíš správně, v \`${APP}\`. Napiš \`cd logs\` bez lomítka na začátku, s ním by se složka hledala hned pod kořenem.` : `Relativní cesta funguje jen z té správné složky. Teď stojíš v \`${standsIn(S)}\`. Začni od \`cd ${APP}\`.` : null),
     },
     {
       id: 'nahoru', title: 'Vrať se o patro výš a vedle', on: NAME,
@@ -560,9 +561,9 @@ const l3 = {
       command: 'nano ~/pokus/config.ini', parts: [['nano', 'otevře soubor k úpravám, neexistující založí']],
       then: ['Změň port na 8081, soubor ulož a zavři. Celý má vypadat takhle:'], file: ['~/pokus/config.ini', settings(8081)],
       check: (S) => !S.mode && portIn(S, `${TRIAL}/config.ini`) === '8081', done: 'kopie má port 8081',
-      result: 'Změna je v souboru, protože jsi ji uložil. `cat ~/pokus/config.ini` to potvrdí, hra má v tom svém pořád 8080.',
+      result: 'Změna je v souboru, protože jsi ji uložil. `cat ~/pokus/config.ini` to potvrdí. Hra čte svůj vlastní soubor, takže o kopii neví.',
       link: ['nano(1): úpravy', ubuntu('nano', 1, 'editing')],
-      advice: (S) => (nodeAt(S, TRIAL)?.t === 'f' ? `\`~/pokus\` je soubor, ne složka. Přejmenuj ho: ${setAside(S, TRIAL)}, potom \`mkdir ~/pokus\` a \`cp ${CONFIG} ~/pokus/\`.` : !nodeAt(S, `${TRIAL}/config.ini`) ? `Kopie nastavení v \`~/pokus\` není. Uděláš ji znovu: \`mkdir -p ~/pokus\` a \`cp ${CONFIG} ~/pokus/\`.` : unwritable(S, 'pokus/config.ini') ? unwritable(S, 'pokus/config.ini') : /^\s*nano/.test(last(S)) ? `V \`~/pokus/config.ini\` je port pořád ${portIn(S, `${TRIAL}/config.ini`) ?? 'nečitelný'}. Otevři ho znovu, změň ho na 8081 a nezapomeň uložit.` : null),
+      advice: (S) => (nodeAt(S, TRIAL)?.t === 'f' ? `\`~/pokus\` je soubor, ne složka. Přejmenuj ho: ${setAside(S, TRIAL)}, potom \`mkdir ~/pokus\` a \`cp ${CONFIG} ~/pokus/\`.` : !nodeAt(S, `${TRIAL}/config.ini`) ? `Kopie nastavení v \`~/pokus\` není. Uděláš ji znovu: \`mkdir -p ~/pokus\` a \`cp ${CONFIG} ~/pokus/\`.` : unwritable(S, 'pokus/config.ini') ? unwritable(S, 'pokus/config.ini') : portIn(S, CONFIG) === '8081' ? `Přepsal jsi ostré nastavení hry, ne kopii. Vrať v něm port na 8080: \`nano ${CONFIG}\`. Potom uprav kopii v \`~/pokus\`.` : /^\s*nano/.test(last(S)) ? `V \`~/pokus/config.ini\` je port pořád ${portIn(S, `${TRIAL}/config.ini`) ?? 'nečitelný'}. Otevři ho znovu, změň ho na 8081 a nezapomeň uložit.` : null),
     },
     {
       id: 'cp-r', title: 'Zazálohuj celou složku', on: NAME,
@@ -725,10 +726,10 @@ const l4 = {
       id: 'nobody', title: 'Ověř to cizíma očima', on: NAME,
       why: 'Ty jsi vlastník, takže na sobě změnu nepoznáš. Server má účet `nobody`, který nikomu a ničemu nepatří. Pusť příkaz pod ním.',
       command: `sudo -u nobody cat ${CONFIG}`, parts: [['sudo -u nobody', 'následující příkaz pusť jako nobody'], ['cat', 'zkus si soubor přečíst']],
-      needs: [CONFIG], check: (S) => modeOf(S, CONFIG) === 0o640 && saw(S, 'as:nobody', /config\.ini: Permission denied/), shows: ['Permission denied'], done: 'cizí účet se do nastavení nedostane',
+      needs: [CONFIG], check: (S) => modeOf(S, CONFIG) === 0o640 && saw(S, 'as:nobody', standsIn(S) === APP ? /config\.ini: Permission denied/ : /krypta\/config\.ini: Permission denied/), shows: ['Permission denied'], done: 'cizí účet se do nastavení nedostane',
       result: 'Tohle odmítnutí je správně. `nobody` není vlastník ani ve skupině `deploy`, takže pro něj platí poslední nula.',
       link: ['sudo(8): -u', ubuntu('sudo', 8, 'u')],
-      advice: (S) => (modeOf(S, CONFIG) !== 0o640 ? `\`config.ini\` už nemá práva 640, takže zkouška nic neukáže. Vrať je: \`chmod 640 ${CONFIG}\`.` : null),
+      advice: (S, output) => (/config\.ini: (?:Permission|No such)/.test(output) && modeOf(S, CONFIG) === 0o640 ? `Tohle nebylo nastavení hry, příkaz hledal jinde. Napiš celou cestu: \`sudo -u nobody cat ${CONFIG}\`.` : modeOf(S, CONFIG) !== 0o640 ? `\`config.ini\` už nemá práva 640, takže zkouška nic neukáže. Vrať je: \`chmod 640 ${CONFIG}\`.` : null),
     },
     {
       id: 'slozka', title: 'Zavři celou složku', on: NAME,
@@ -838,7 +839,7 @@ const l5 = {
       id: 'useradd', title: 'Založ Janě účet', on: NAME,
       why: 'Každý člověk má mít vlastní účet. Sdílený nejde nikomu vzít a nepoznáš, kdo co udělal.',
       command: 'sudo useradd -m -s /bin/bash jana\nid jana', parts: [['useradd', 'založí účet a stejnojmennou skupinu'], ['-m', 'i s domovskou složkou'], ['-s /bin/bash', 'shell, který dostane po přihlášení'], ['jana', 'jméno účtu']],
-      check: (S) => userOf(vps(S).fs, 'jana')?.shell === '/bin/bash' && !homeless(S, 'jana'), seen: (S) => now(S, 'id', 'jana'), shows: ['uid=1001(jana)'], done: 'Jana má účet i domovskou složku',
+      check: (S) => userOf(vps(S).fs, 'jana')?.shell === '/bin/bash' && !homeless(S, 'jana'), seen: (S) => now(S, 'id', '^uid=.*\\(jana\\)'), shows: ['uid=1001(jana)'], done: 'Jana má účet i domovskou složku',
       result: 'Účet zatím nemá heslo ani klíč, takže se na něj nikdo nepřihlásí. Na Ubuntu potkáš i `adduser`, ten dělá totéž a na podrobnosti se ptá.',
       link: ['useradd(8): volby', ubuntu('useradd', 8, 'options')],
       advice(S) {
@@ -851,7 +852,7 @@ const l5 = {
       id: 'skupina', title: 'Založ skupinu a dej do ní Janu', on: NAME,
       why: 'Práva dáš skupině, ne Janě. Až přijde další grafik, jen ho do skupiny přidáš a na souborech nic neměníš.',
       command: 'sudo groupadd mapy\nsudo usermod -aG mapy jana\nid jana', parts: [['groupadd', 'založí skupinu'], ['usermod', 'změní existující účet'], ['-aG mapy', 'append: přidej skupinu k těm, které už má']],
-      check: (S) => member(S, 'jana', 'mapy'), seen: (S) => now(S, 'id', 'mapy'), shows: [/groups=.*\(mapy\)/], done: 'Jana je ve skupině mapy',
+      check: (S) => member(S, 'jana', 'mapy'), seen: (S) => now(S, 'id', '^uid=.*\\(mapy\\)'), shows: [/groups=.*\(mapy\)/], done: 'Jana je ve skupině mapy',
       result: 'Na `-a` nezapomeň. Samotné `-G` nastaví přesně to, co napíšeš, takže účtu kromě hlavní skupiny všechny ostatní vezme. Kdo je zrovna přihlášený, dostane novou skupinu až po dalším přihlášení.',
       link: ['usermod(8): -a a -G', ubuntu('usermod', 8, 'options')],
     },
@@ -871,7 +872,7 @@ const l5 = {
       check: (S) => nodeAt(S, MAPS)?.g === 'mapy' && (modeOf(S, MAPS) & 0o070) === 0o070 && !(modeOf(S, MAPS) & 0o002), seen: (S) => now(S, 'ls', `^${vfs.modeText(nodeAt(S, MAPS))}`), shows: ['drwxrwxr-x'], done: 'skupina mapy smí do složky zapisovat',
       result: '`sudo` tu nebylo potřeba, protože práva svých souborů měníš jako vlastník. Používej ho, jen když to bez něj nejde.',
       link: ['Práva písmeny', coreutils('Symbolic-Modes', 'Symbolic-Modes')],
-      advice: (S) => (modeOf(S, MAPS) & 0o002 ? `Zápis teď mají i ostatní. Vezmi jim ho: \`chmod o-w ${MAPS}\`.` : null),
+      advice: (S) => (modeOf(S, MAPS) & 0o002 ? `Zápis teď mají i ostatní. Vezmi jim ho: \`chmod o-w ${MAPS}\`.` : nodeAt(S, MAPS)?.g === 'mapy' && (modeOf(S, MAPS) & 0o070) !== 0o070 && modeOf(S, MAPS) !== 0o755 ? `Skupina teď nemá u složky všechna tři práva. Vrátí jí je \`chmod g+rwx ${MAPS}\`.` : null),
     },
     {
       id: 'zkouska', title: 'Vyzkoušej to jako Jana', on: NAME,
@@ -1203,6 +1204,7 @@ const l7 = {
         if (portIn(S, CUP_CONFIG) !== '9000') return `V \`${CUP_CONFIG}\` už není \`port = 9000\`, takže turnaj neposlouchá, kde má. ${wayBack(S, (one) => portIn(one, CUP_CONFIG) !== '9000')}`;
         if (!unit) return null;
         if (!nodeAt(S, CUP_UNIT)) return `Soubor \`${CUP_UNIT}\` je pryč. Službu z něj systemd čte, takže ho napiš znovu: \`sudo nano ${CUP_UNIT}\`.`;
+        if (unit.def.problem) return `Systemd soubor služby nevzal: \`${unit.def.problem}\` Zkontroluj nadpisy \`[Unit]\`, \`[Service]\` a \`[Install]\` a řádek \`ExecStart=\`, potom \`daemon-reload\` a restart.`;
         if (unit.def.user !== 'turnaj') return `Služba má běžet jako \`turnaj\`, teď je v ní účet \`${unit.def.user}\`. Změň \`User=\`, načti soubor přes \`daemon-reload\` a službu restartuj.`;
         if (proc && proc.user !== 'turnaj') return `V souboru už je účet správně, ale služba pořád běží jako \`${proc.user}\`. Změnu vezme až nový start: \`sudo systemctl restart turnaj\`.`;
         if (unit.failed && !userOf(vps(S).fs, 'turnaj')) return 'Účet `turnaj` na serveru není, takže pod ním systemd nic nespustí. Založ ho. Kdyby skupina `turnaj` už byla, patří k `useradd` ještě `-g turnaj`.';
@@ -1322,7 +1324,7 @@ function instead(S, step) {
 const checked = (lesson) => ({ ...lesson, steps: lesson.steps.map((step) => ({
   ...step, stands: step.stands ?? step.from,
   ...(step.seen && { state: step.check, check: (S) => step.check(S) && step.seen(S) }),
-  advice: (S, output) => (S.mode ? null : guarded(S, step, step.advice?.(S, output) ?? rooted(S, output))), // v editoru se teprve píše
+  advice: (S, output) => (S.mode ? null : guarded(S, step, (step.seen && step.check(S) ? null : step.advice?.(S, output)) ?? rooted(S, output))), // v editoru se teprve píše a co už platí, to rada neopravuje
   instead: (S) => instead(S, step),
 })) });
 /** Nejdřív to, bez čeho se lekce dokončit nedá, i kdyby to chybělo až v některém z dalších kroků. Potom změna, která už platí a hráč si ji jen neověřil. */

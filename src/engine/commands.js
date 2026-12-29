@@ -220,6 +220,9 @@ function changeFolder(ctx, args) {
   return 0;
 }
 
+/** `mkdir -p` si stěžuje na první složku cesty, která chybí nebo složkou není. */
+const firstMissing = (ctx, word) => [...word.matchAll(/[^/](?=\/|$)/g)].map(({ index }) => word.slice(0, index + 1)).find((part) => look(ctx, part).node?.t !== 'd') ?? word;
+
 const FORBIDDEN = 'simulátor ti tohle dovolit nemůže. Skutečný server by dovolil.';
 
 function removeFiles(ctx, args) {
@@ -234,7 +237,7 @@ function removeFiles(ctx, args) {
   return each(ctx, 'rm', words, (word) => {
     const path = ctx.path(word);
     if (/(?:^|\/)\.\.?\/*$/.test(word)) throw new vfs.FsError("refusing to remove '.' or '..' directory");
-    if (vfs.essential(path) && ctx.fs[path]?.t !== 'f') throw new vfs.FsError(FORBIDDEN);
+    if (vfs.essential(path) && ctx.fs[path]?.t === 'd') throw new vfs.FsError(FORBIDDEN);
     if (flags.has('f') && look(ctx, word).problem === MISSING) return;
     if (existing(ctx, word).t === 'd' && !flags.has('r') && !flags.has('R')) throw new vfs.FsError('Is a directory');
     erase(ctx.H, path, ctx.user);
@@ -931,7 +934,7 @@ export const COMMANDS = {
         if (found.flags.has('p')) path = vfs.mkdirs(ctx.fs, path, ctx.user);
         else vfs.mkdir(ctx.fs, path, ctx.user);
         if (mode !== null && !before[path]) ctx.fs[path].m = mode;
-      }, (word) => `cannot create directory ‘${word}’`);
+      }, (word) => `cannot create directory ‘${found.flags.has('p') ? firstMissing(ctx, word) : word}’`);
     },
   },
   rmdir: {

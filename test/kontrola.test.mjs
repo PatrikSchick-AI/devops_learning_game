@@ -1080,7 +1080,7 @@ test('po přejmenování logu poradí nápověda restart hry a pravidlo pak plat
 test('službu se jménem, které systemd nevezme, nejde zapnout a mise jde dohrát', () => {
   const S = at('m2', 'service');
   run(S, 'ssh vps-01', "printf '[Service]\\nUser=deploy\\nWorkingDirectory=/home/deploy/apps/server\\nExecStart=/home/deploy/apps/server/krypta-server\\n[Install]\\nWantedBy=multi-user.target\\n' | sudo tee '/etc/systemd/system/moje hra.service'", 'sudo systemctl daemon-reload');
-  assert.match(run(S, "sudo systemctl enable --now 'moje hra'; echo $?"), /Invalid unit name "moje hra\.service"[\s\S]*not found\.\n5\n$/);
+  assert.match(run(S, "sudo systemctl enable --now 'moje hra'; echo $?"), /Invalid unit name "moje hra\.service"[\s\S]*does not exist\.\n1\n$/);
   finish(S, 'm2');
   assert.equal(S.stage, 'done');
 });

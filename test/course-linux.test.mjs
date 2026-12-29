@@ -701,6 +701,38 @@ test('po běžném překlepu rada pojmenuje, co se stalo, a její příkaz to sp
   assert.ok(box.S.course.finished, box.S.course.advice);
 });
 
+test('rada neopravuje, co už platí, a u chyby pojmenuje pravou příčinu', async () => {
+  const unit = (head) => `[Unit]\nDescription=Turnaj\n\n${head}\nUser=turnaj\nWorkingDirectory=/srv/turnaj\nExecStart=/srv/turnaj/turnaj-server\n\n[Install]\nWantedBy=multi-user.target\n`;
+  for (const [id, step, slip, says] of [
+    ['uzivatele', 'zkouska', ['sudo -u jana touch /srv/krypta/mapy/jeskyne.map', 'ls -l /srv/krypta/mapyy'], /překlepy/], // platí, jen se hráč podíval vedle
+    ['cteni', 'presmeruj', ['grep WARN /srv/krypta/logs/server.log > ~/varovani.txt', 'cat ~/varovni.txt'], /překlepy/],
+    ['soubory', 'nano', [['/srv/krypta/config.ini', 'port = 8081\n']], /ostré nastavení hry, ne kopii/],
+    ['soubory', 'mkdir', ['mkdir -p /pokus/2027'], /kořeni `\/`.*`~\/pokus`/],
+    ['uzivatele', 'passwd', ['/etc/passwd'], /patří před cestu `cat`/],
+    ['uzivatele', 'useradd', ['sudo useradd -m -s /bin/bash jana', 'id janaa'], /překlep/],
+    ['uzivatele', 'g-w', ['chmod g=w /srv/krypta/mapy'], /`chmod g\+rwx \/srv\/krypta\/mapy`/],
+    ['kde-jsem', 'relativni', ['cd /logs'], /`cd logs` bez lomítka/],
+    ['prava', 'nobody', ['cd ~', 'sudo -u nobody cat config.ini'], /Napiš celou cestu/],
+    ['sluzby', 'enable', ['sudo systemctl enable kripta'], /`kripta\.service` systemd nezná/],
+    ['sluzby', 'sam', ['sudo useradd -r turnaj; pkill turnaj-server', ['/etc/systemd/system/turnaj.service', unit('[Servce]')], 'sudo systemctl daemon-reload', 'sudo systemctl enable --now turnaj'], /soubor služby nevzal/],
+  ]) {
+    const { S } = at(id, step);
+    for (const one of slip) Array.isArray(one) ? save(S, ...one) : type(S, one);
+    assert.equal(course.stepOf(S).id, step, slip.join('; '));
+    assert.match(S.course.advice, says, slip.join('; '));
+  }
+});
+
+test('hlášky a čísla procesů odpovídají Ubuntu 24.04', () => {
+  const { S } = at('soubory', 'rm');
+  says(S, 'rm /test.ini; mkdir -p /pokus/2027; mkdir -p ~/predani.txt/x', "rm: cannot remove '/test.ini': No such file or directory\nmkdir: cannot create directory ‘/pokus’: Permission denied\nmkdir: cannot create directory ‘/home/deploy/predani.txt’: Not a directory\n");
+  says(S, 'sudo systemctl enable kripta; echo $?; sudo systemctl stop kripta; echo $?', 'Failed to enable unit: Unit file kripta.service does not exist.\n1\nFailed to stop kripta.service: Unit kripta.service not loaded.\n5\n');
+  const { S: box } = at('sluzby', 'log');
+  const pids = type(box, 'journalctl -u krypta-test --no-pager').match(/(?<=krypta-server\[)\d+/g);
+  assert.equal(new Set(pids).size, 5, 'každý pokus o start je nový proces');
+  assert.match(type(box, 'systemctl status krypta-test'), new RegExp(`Main PID: ${pids.at(-1)} `));
+});
+
 test('příkaz v radě projde stejnou zkouškou jako ukázaný', () => {
   const { S } = at('prava', 'x');
   type(S, 'echo poklad > /srv/krypta/logs/moje.tmp', 'chmod u+x uklid.sh');

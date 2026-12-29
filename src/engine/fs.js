@@ -183,7 +183,7 @@ export function walk(fs, path, user) {
 function writableParent(fs, path, user) {
   at(fs, path, user);
   const up = fs[parent(path)];
-  if (!up || up.t !== 'd') throw new FsError('No such file or directory');
+  if (up?.t !== 'd') throw new FsError(up ? 'Not a directory' : 'No such file or directory');
   if (!can(up, user, 2, fs)) throw new FsError('Permission denied');
 }
 

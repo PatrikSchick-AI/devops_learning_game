@@ -711,7 +711,7 @@ const l4 = {
       goals: [
         { text: 'V main je celá větev kontakty i novinky, které v něm byly předtím.', check: (S) => { const repo = at(S, WEB); const main = repo && tip(repo, 'heads/main'); return Boolean(main) && contains(repo, main, named(repo, 'Doplň adresu')) && contains(repo, main, named(repo, 'Přidej novinky', ME)) && keeps(saved(repo, 'kontakty.txt', 'main'), ...linesOf(CONTACTS)) && has(saved(repo, 'novinky.txt', 'main'), 'Vyšla verze 1.0.'); } },
         { text: 'Větve kontakty a pokus už neexistují a commit z pokusu není v žádné jiné.', check: (S) => { const repo = at(S, WEB); return Boolean(repo) && !tip(repo, 'heads/kontakty') && !tip(repo, 'heads/pokus') && Boolean(tip(repo, 'heads/main')) && !everywhere(repo).some(({ id }) => id === named(repo, 'Zkus skákající nadpis')); } },
-        { text: 'Větev noc obsahuje všechno z main a v jejím commitu je v styl.txt „pozadi: cerne“ místo bílého, písmo zůstalo. V main je pořád bílé.', check: (S) => { const repo = at(S, WEB); const [main, night] = ['main', 'noc'].map((name) => repo && tip(repo, `heads/${name}`)); return Boolean(main && night) && main !== night && contains(repo, night, main) && covers(repo, main, night, 'styl.txt') && dyed(saved(repo, 'styl.txt', 'noc'), 'cerne') && dyed(saved(repo, 'styl.txt', 'main'), 'bile'); } },
+        { text: 'Větev noc obsahuje všechno z main a v jejím commitu je v styl.txt jediné pozadí, a to „pozadi: cerne“, písmo zůstalo. V main je pořád bílé.', check: (S) => { const repo = at(S, WEB); const [main, night] = ['main', 'noc'].map((name) => repo && tip(repo, `heads/${name}`)); return Boolean(main && night) && main !== night && contains(repo, night, main) && covers(repo, main, night, 'styl.txt') && dyed(saved(repo, 'styl.txt', 'noc'), 'cerne') && dyed(saved(repo, 'styl.txt', 'main'), 'bile'); } },
       ],
       help: [['cd ~/web', 'Do složky webu.'], ['git log --oneline --graph --all', 'Všechny tři větve najednou.'], ['git merge --no-edit kontakty', 'Stojíš na main, takže kontakty jdou sem.'], ['git branch -d kontakty', 'Sloučená větev.'], ['git branch -D pokus', 'Nesloučená, proto velké D.'], ['git switch -c noc', 'Nová větev z hotového main.'], ["sed -i 's/bile/cerne/' styl.txt", 'Pozadí. Stejně dobře v `nano`.'], ['git commit -am "Přidej tmavý vzhled"', 'Commit zůstane ve větvi noc.']],
       result: 'Hotové jde do main, nepovedené do koše a rozdělané čeká vedle. Takhle se dá pracovat na třech věcech a hlavní verze je pořád v pořádku.',
@@ -801,7 +801,7 @@ const l5 = {
       command: 'git merge --abort\ngit status', parts: [['--abort', 'zahoď rozdělané sloučení a vrať složku před něj']],
       check: (S) => Boolean(at(S)) && !at(S).doing && !contains(at(S), tip(at(S), 'heads/main'), tip(at(S), 'heads/mlha')) && saw(S, 'status', 'nothing to commit, working tree clean'), shows: ['nothing to commit, working tree clean'], done: 'složka je jako před sloučením',
       result: 'Jako by se nic nestalo, značky jsou pryč a obě větve zůstaly, jak byly. Zmizelo by ale i to, co bys do té doby v konfliktu opravil.',
-      link: ['git merge: --abort', option('git-merge', '--abort')],
+      link: ['git merge: --abort', option('git-merge', '--abort')], dead: (S) => (together(at(S), 'mlha') ? 'Sloučení jsi uložil commitem, takže už ho zrušit nejde. Vrátí to tlačítko „Od začátku“.' : null),
     }, {
       id: 'reseni', title: 'Vyřeš konflikt', on: 'notebook', busy: true,
       why: 'Kuba souhlasí, že ve sklepě bude mlha i pochodeň. Pusť sloučení znovu a napiš do souboru, co má platit. Nemusíš si vybrat jednu stranu, výsledek může být úplně nový.',
@@ -870,6 +870,9 @@ const TOWER_6 = '6. Věž';
 const WIKI_RULES = rows('Hraje se od 18 do 22 hodin.', 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.');
 const HOURS = 'Hraje se od 16 do 22 hodin.';
 const DISCORD = 'Discord: krypta';
+const WIKI_DONE = { 'pravidla.md': [HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.'], 'kontakty.md': [DISCORD], 'navod.md': ['Hru spustíš příkazem ./krypta.', 'Ukončíš ji příkazem konec.'] };
+/** Je soubor na serveru takový, jaký ho chce úkol? */
+const right = (S, name) => { const text = saved(hub(S, 'wiki'), name, 'main'); return keeps(text, ...WIKI_DONE[name]) && (name !== 'pravidla.md' || only(text, /^Hraje se od (?=\d)/, HOURS.slice(12))); };
 const WIKI_HISTORY = [['Založ wiki', { 'pravidla.md': WIKI_RULES }, KUBA], ['Přidej návod', { 'navod.md': rows('Hru spustíš příkazem ./krypta.') }]];
 const TEAM = GAME_3.map(([msg, change], n) => [msg, change, n % 2 ? KUBA : ME]);
 /** Má server všechno, co je v main na notebooku? */
@@ -960,9 +963,9 @@ const l6 = {
       },
       why: 'V `~/wiki` máš klon firemní wiki a v něm rozepsanou práci: jiné hrací hodiny v `pravidla.md` a nový soubor `kontakty.md`. Dostaň obojí na server do main. Kuba tam mezitím taky něco poslal a jeho práce se ztratit nesmí.',
       goals: [
-        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => { const text = saved(hub(S, 'wiki'), 'pravidla.md', 'main'); return keeps(text, HOURS, 'Nadávky se trestají vyhozením.', 'Kdo podvádí, končí.', 'Kdo pomáhá, dostane mince.') && only(text, /^Hraje se od (?=\d)/, HOURS.slice(12)); } },
-        { text: 'Je tam i kontakty.md a Kubův doplněný návod.', check: (S) => keeps(saved(hub(S, 'wiki'), 'kontakty.md', 'main'), DISCORD) && keeps(saved(hub(S, 'wiki'), 'navod.md', 'main'), 'Hru spustíš příkazem ./krypta.', 'Ukončíš ji příkazem konec.') },
-        { text: 'Tvoje ~/wiki má v main totéž co server a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, WIKI)) && at(S, WIKI).head === 'main' && tip(at(S, WIKI), 'heads/main') === tip(hub(S, 'wiki')) && tidy(S, WIKI) },
+        { text: 'V main na serveru jsou v pravidla.md nové hodiny, Kubův řádek o odměně i zbytek pravidel.', check: (S) => right(S, 'pravidla.md') },
+        { text: 'Je tam i kontakty.md a Kubův doplněný návod.', check: (S) => right(S, 'kontakty.md') && right(S, 'navod.md') },
+        { text: 'Tvoje ~/wiki má v main totéž co server a git status hlásí, že není co uložit.', check: (S) => Boolean(at(S, WIKI)) && tip(at(S, WIKI), 'heads/main') === tip(hub(S, 'wiki')) && tidy(S, WIKI) },
       ],
       help: [['cd ~/wiki', 'Do složky wiki.'], ['git status', 'Změněná pravidla a nový soubor.'], ['git add .', 'Obojí. `commit -a` by nový soubor vynechal.'], ['git commit -m "Posuň hrací hodiny a přidej kontakty"', 'Nejdřív commit, jinak by pull odmítl přepsat rozdělanou práci.'], ['git pull --no-rebase --no-edit', 'Stáhni Kubovy commity a slouč je se svým.'], ['git push', 'A pošli výsledek.'], ['git status', 'Kontrola: není co uložit a jsi srovnaný s origin/main.']],
       result: 'Uložit, stáhnout, sloučit, poslat. V tomhle pořadí nepřijde o práci nikdo z vás.',
@@ -971,7 +974,11 @@ const l6 = {
         const gone = Object.entries({ 'pravidla.md': HOURS, 'kontakty.md': DISCORD }).find(([name, text]) => !has(disk(S, `${WIKI}/${name}`), text) && !ever(at(S, WIKI), name, text))?.[0];
         return gone ? `Co jsi měl rozepsané v \`${gone}\`, je pryč a v žádném commitu to nebylo. Vrátí to ${AGAIN}.` : null;
       },
-      tip: (S) => (sent(S, WIKI, 'wiki') && work(S, WIKI).loose.includes('kontakty.md') && has(saved(hub(S, 'wiki'), 'pravidla.md', 'main'), HOURS) ? 'Pravidla na serveru jsou, `kontakty.md` ale zůstaly nesledované. Přidej je přes `git add` a pošli další commit.' : null),
+      tip(S) {
+        const wrong = sent(S, WIKI, 'wiki') && has(saved(hub(S, 'wiki'), 'pravidla.md', 'main'), HOURS) && Object.keys(WIKI_DONE).find((name) => !right(S, name));
+        return !wrong ? null : work(S, WIKI).loose.includes('kontakty.md') ? 'Pravidla na serveru jsou, `kontakty.md` ale zůstaly nesledované. Přidej je přes `git add` a pošli další commit.'
+          : `Na serveru nesedí \`${wrong}\`. Má v něm být ${WIKI_DONE[wrong].map((one) => `„${one}“`).join(', ')}${wrong === 'pravidla.md' ? ' a žádné jiné hodiny' : ''}. Oprav to, ulož dalším commitem a pošli přes \`git push\`.`;
+      },
     },
   ],
   summary: ['`git clone` stáhne celý projekt, `git push` pošle tvoje commity, `git pull` stáhne a sloučí cizí.', '`git fetch` jen stáhne. Nic ve složce nezmění, takže se jde nejdřív podívat.', 'Odmítnutý push není porucha. Nejdřív stáhni a slouč, potom pošli. `--force` na společnou větev ne.'],
@@ -981,14 +988,14 @@ const l6 = {
 const [WARNING, WARNS] = ['Varování: prasklá podlaha', /varov|pozor|prask/i];
 const REMARK = 'Jáma je dobrá, ale hráč musí předem něco poznat. Přidej varování.';
 const LIGA = { rules: rows('Startovné: 100 mincí', 'Hraje se na tři kola.'), plan: rows('1. kolo: pondělí 18:00', '2. kolo: středa 18:00', 'Finále: sobota 18:00') };
-const LIGA_FINAL = 'Finále: neděle 20:00';
-const LIGA_PLAN = [...LIGA.plan.split('\n').slice(0, 2), '3. kolo: pátek 18:00', LIGA_FINAL];
+const LIGA_PLAN = [...LIGA.plan.split('\n').slice(0, 2), '3. kolo: pátek 18:00', 'Finále: neděle 20:00'];
 const LIGA_HISTORY = [
-  ['Založ ligu', { 'pravidla.txt': LIGA.rules, 'rozpis.txt': LIGA.plan }, KUBA], ['Přesuň finále', { 'rozpis.txt': LIGA.plan.replace('Finále: sobota 18:00', LIGA_FINAL), 'finale.txt': rows('Finále se vysílá na webu.') }, KUBA, 'finale'],
+  ['Založ ligu', { 'pravidla.txt': LIGA.rules, 'rozpis.txt': LIGA.plan }, KUBA], ['Přesuň finále', { 'rozpis.txt': LIGA.plan.replace('Finále: sobota 18:00', LIGA_PLAN[3]), 'finale.txt': rows('Finále se vysílá na webu.') }, KUBA, 'finale'],
   ['Zdvojnásob startovné', { 'pravidla.txt': LIGA.rules.replace('100', '200') }, KUBA], ['Přidej třetí kolo', { 'rozpis.txt': LIGA.plan.replace('Finále: sobota 18:00', '3. kolo: pátek 18:00\nFinále: sobota 20:00') }, KUBA],
 ];
 /** Je ve větvi oprava na serveru startovné zase 100 mincí a jinak pravidla, jak byla? */
 const cheap = (repo) => { const text = saved(repo, 'pravidla.txt', 'oprava'); return keeps(text, ...linesOf(LIGA.rules)) && only(text, /^Startovné\s*:\s*/, '100 mincí'); };
+const planned = (repo) => { const text = saved(repo, 'rozpis.txt', 'oprava'); return !torn(text) && linesOf(text).filter((one) => /^(\d+\. kolo|Finále)\s*:/.test(one)).sort().join('\n') === LIGA_PLAN.join('\n') && keeps(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.'); };
 const openPull = (S, name, head) => hub(S, name).pulls.findLast((one) => one.head === head && one.base === 'main') ?? null;
 /** Řádky, které v pasti.txt na serveru byly, když ji Kuba četl. V opravě mají zůstat. */
 function reviewed(S) {
@@ -1082,7 +1089,7 @@ const l7 = {
       goals: [
         { text: 'Na serveru je z větve oprava otevřený pull request do main.', check: (S) => openPull(S, 'liga', 'oprava')?.state === 'OPEN' && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
         { text: 'Ve větvi oprava na serveru je startovné zase 100 mincí a commit, který ho zdvojnásobil, je dál v historii.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); return Boolean(id) && cheap(repo) && contains(repo, id, named(repo, 'Zdvojnásob startovné')); } },
-        { text: 'Je v ní sloučená celá větev finale i se souborem finale.txt. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); const text = saved(repo, 'rozpis.txt', 'oprava'); const list = linesOf(text).filter((one) => /^(\d+\. kolo|Finále)\s*:/.test(one)); return Boolean(id) && !torn(text) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && keeps(saved(repo, 'finale.txt', 'oprava'), 'Finále se vysílá na webu.') && list.join('\n') === LIGA_PLAN.join('\n'); } },
+        { text: 'Je v ní sloučená celá větev finale i se souborem finale.txt. V rozpis.txt jsou tři kola a finále v neděli ve 20:00, každé jednou a bez značek.', check: (S) => { const repo = hub(S, 'liga'); const id = tip(repo, 'heads/oprava'); return Boolean(id) && contains(repo, id, named(repo, 'Přesuň finále')) && contains(repo, id, named(repo, 'Přidej třetí kolo')) && planned(repo); } },
         { text: 'V main na serveru není nic, co tam nebylo.', check: (S) => tip(hub(S, 'liga')) === named(hub(S, 'liga'), 'Přidej třetí kolo') && Boolean(tip(hub(S, 'liga'), 'heads/oprava')) },
       ],
       help: [
@@ -1104,7 +1111,8 @@ const l7 = {
         const id = tip(repo, 'heads/oprava');
         if (!id || !openPull(S, 'liga', 'oprava')) return null;
         if (!cheap(repo)) return 'Ve větvi oprava na serveru ještě není startovné 100 mincí. Co opravíš teď, pošli tam přes `git push`.';
-        return contains(repo, id, named(repo, 'Přesuň finále')) ? null : 'Ve větvi oprava na serveru ještě není sloučená větev finale. Klon ji zná jako `origin/finale`.';
+        if (!contains(repo, id, named(repo, 'Přesuň finále'))) return 'Ve větvi oprava na serveru ještě není sloučená větev finale. Klon ji zná jako `origin/finale`.';
+        return planned(repo) ? null : `Větev finale v opravě je, ale obsah nesedí. V \`rozpis.txt\` má být jednou ${LIGA_PLAN.join(', ')} a ve \`finale.txt\` „Finále se vysílá na webu.“ Oprav to, ulož dalším commitem a pošli přes \`git push\`.`;
       },
     },
   ],

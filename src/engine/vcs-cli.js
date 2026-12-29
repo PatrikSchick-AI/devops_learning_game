@@ -245,12 +245,14 @@ function commit(at, { flags, values, words }) {
   const { ctx, repo, path } = at;
   if (words.length) fail('simulátor: commit cesty nebere, vyber soubory přes git add. Nic se nezměnilo\n', 1);
   const given = [...(values['-m'] ?? []), ...(values['--message'] ?? [])];
+  const before = structuredClone({ index: repo.index, unmerged: repo.unmerged });
   if (flags.has('-a') || flags.has('--all')) stage(at, [...survey(repo, ctx.fs, path).dirty, ...namesOf(repo.unmerged)]);
   ctx.out(namesOf(repo.unmerged).map((name) => `U\t${name}\n`).join(''));
   solved(repo, 'Committing');
   identity(ctx, path);
   if (repo.doing?.kind !== 'merge' && !survey(repo, ctx.fs, path).staged.length) {
     ctx.out(statusText(at, true));
+    Object.assign(repo, before); // z commitu nic není, takže index zůstane, jaký byl, i s volbou -a
     return 1;
   }
   if (!given.length && !(repo.doing && flags.has('--no-edit'))) fail(EDITOR(repo.doing ? 'Navrženou zprávu přijmeš rovnou: `git commit --no-edit`.' : 'Napiš ji rovnou: `git commit -m "co se změnilo"`.'), 1);
@@ -287,8 +289,8 @@ const VERBS = {
       for (const one of inside) if (pool.includes(one)) wanted.add(one);
     }
     stage(at, [...wanted]);
-    if (skipped.length) fail(`The following paths are ignored by one of your .gitignore files:\n${[...new Set(skipped)].sort().map((name) => `${name}\n`).join('')}hint: Use -f if you really want to add them.\nhint: Turn this message off by running\nhint: "git config advice.addIgnoredFile false"\n`, 1);
-    return 0;
+    if (skipped.length) ctx.err(`The following paths are ignored by one of your .gitignore files:\n${[...new Set(skipped)].sort().map((name) => `${name}\n`).join('')}hint: Use -f if you really want to add them.\nhint: Turn this message off by running\nhint: "git config advice.addIgnoredFile false"\n`);
+    return skipped.length ? 1 : 0;
   },
 
   rm(at, { flags, words }) {
@@ -319,18 +321,7 @@ const VERBS = {
     return 0;
   },
 
-  /** Když z commitu nic nebude, zůstane index, jaký byl, i s volbou -a. */
-  commit(at, parsed) {
-    const { index, unmerged } = at.repo;
-    Object.assign(at.repo, { index: { ...index }, unmerged: { ...unmerged } });
-    let code = 1;
-    try {
-      code = commit(at, parsed);
-    } finally {
-      if (code) Object.assign(at.repo, { index, unmerged });
-    }
-    return code;
-  },
+  commit,
 
   diff(at, { flags, words, paths }) {
     const { ctx, repo, path } = at;
@@ -580,14 +571,7 @@ const VERBS = {
       if (!badBranch(made) && !tip(repo, `heads/${made}`)) busy();
       makeBranch(repo, made, id);
       if (!id) repo.head = made;
-      else {
-        try {
-          switchTo(at, made, !words.length);
-        } catch (error) {
-          delete repo.refs[`heads/${made}`];
-          throw error;
-        }
-      }
+      else switchTo(at, made, !words.length);
       if (words.length && farName(repo, words[0])) ctx.out(follow(at, made, farName(repo, words[0])));
       ctx.err(`Switched to a new branch '${made}'\n`);
       return 0;
@@ -606,12 +590,7 @@ const VERBS = {
     }
     if (!tip(repo, `heads/${name}`) && theirs) {
       repo.refs[`heads/${name}`] = theirs;
-      try {
-        switchTo(at, name);
-      } catch (error) {
-        delete repo.refs[`heads/${name}`];
-        throw error;
-      }
+      switchTo(at, name);
       ctx.out(follow(at, name, name));
       ctx.err(`Switched to a new branch '${name}'\n`);
       return 0;
@@ -663,13 +642,13 @@ const distance = (repo, id, upstream) => {
   return parts.map(([word, count]) => `${word} ${count}`).join(', ');
 };
 // ---------------------------------------------------------------- příkazy bez repozitáře
-const NO_REPO = (path) => `fatal: invalid gitfile format: ${path}/.git\n`;
+const noRepo = ({ fs }, path) => (fs[`${path}/.git`].c.startsWith('gitdir: ') ? cannot('jít za odkazem v souboru .git') : fail(`fatal: invalid gitfile format: ${path}/.git\n`));
 function init(ctx, { values, words, flags }) {
   if (words.length > 1) fail('usage: git init [-q | --quiet] [--bare] [<directory>]\n', 129);
   const path = ctx.path(words[0] ?? '.');
   if (ctx.fs[path] && ctx.fs[path].t !== 'd') fail(`fatal: cannot mkdir ${words[0]}: File exists\n`);
   const given = (values['-b'] ?? values['--initial-branch'])?.at(-1);
-  if (ctx.fs[`${path}/.git`]?.t === 'f') fail(NO_REPO(path));
+  if (ctx.fs[`${path}/.git`]?.t === 'f') noRepo(ctx, path);
   if (ctx.fs[`${path}/.git`] && !ctx.H.git[path]) cannot('založit repozitář tam, kde už složka .git je a nevznikla přes git init ani git clone,');
   if (ctx.fs[`${path}/.git`]) {
     if (given) ctx.err(`warning: re-init: ignored --initial-branch=${given}\n`);
@@ -751,7 +730,7 @@ function remember({ hosts }) {
   const old = structuredClone(parts);
   return () => parts.forEach((part, n) => { for (const key of Object.keys(part)) delete part[key]; Object.assign(part, old[n]); });
 }
-/** Spustí příkaz git. Co simulátor neumí nebo na co nemá hráč práva, to nenechá udělané z půlky. Co příkaz vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`, u rozdílu připravených změn `git:<krok>:diff --staged`. */
+/** Spustí příkaz git. Neúspěšný příkaz nenechá nic udělané z půlky. Co příkaz vypíše, si kurz zapíše pod `git:<krok>:<příkaz>`, u rozdílu připravených změn `git:<krok>:diff --staged`. */
 export function git(outer, argv) {
   let args = [...argv];
   let ctx = outer;
@@ -770,7 +749,7 @@ export function git(outer, argv) {
     return run(ctx, args) ?? 0;
   } catch (error) {
     if (!(error instanceof GitError) && !(error instanceof vfs.FsError)) throw error;
-    if (error instanceof vfs.FsError || /nic se nezměnilo/i.test(error.message)) undo();
+    if (!Object.hasOwn(REMOTE_VERBS, verb()) || error instanceof vfs.FsError || /nic se nezměnilo/i.test(error.message)) undo(); // co se stáhlo ze serveru, zůstane i po neúspěšném sloučení
     ctx.err(error instanceof GitError ? error.message : `fatal: ${error.message}\n`);
     return error.code ?? 128;
   } finally {
@@ -800,7 +779,7 @@ function run(ctx, [verb, ...rest]) {
   if (verb === 'config') return config(ctx, parsed);
   if (verb === 'clone') return REMOTE_VERBS.clone({ ctx }, parsed);
   const path = findRepo(ctx.H, ctx.cwd);
-  for (let dir = ctx.cwd; dir !== '/' && dir !== path; dir = vfs.parent(dir)) if (ctx.fs[`${dir}/.git`]?.t === 'f') fail(NO_REPO(dir));
+  for (let dir = ctx.cwd; dir !== '/' && dir !== path; dir = vfs.parent(dir)) if (ctx.fs[`${dir}/.git`]?.t === 'f') noRepo(ctx, dir);
   if (!path) fail('fatal: not a git repository (or any of the parent directories): .git\n');
   if (`${ctx.cwd}/`.startsWith(`${path}/.git/`)) cannot('pracovat ze složky .git (vrať se z ní ven), a tak tady Git');
   const twice = readConfig(ctx.fs, LOCAL(path)).map(([key]) => key).find((key, n, all) => /^(branch\..*\.(remote|merge)|remote\..*\.url)$/s.test(key) && all.indexOf(key) < n);

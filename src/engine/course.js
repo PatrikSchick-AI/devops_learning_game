@@ -186,7 +186,7 @@ function play(S, { text, answers = [], before = copy(S) }) {
   };
   try {
     game.run(S, text, undefined, ask);
-    S.course.typed = `${S.course.typed ?? ''}\n${text}`.slice(-4000); // co hráč napsal v tomhle kroku
+    S.course.typed = `${S.course.typed ?? ''}\n${lastOutput(S, 'err') ? '! ' : ''}${text}`.slice(-4000); // co hráč napsal v tomhle kroku, s ! to skončilo hláškou
     if (asTold(before, text) && finished(S)) S.course.tries = (S.course.tries ?? 0) + 1; // lekce uložená starší verzí počítadlo nemá
   } catch (error) {
     if (!(error instanceof Question)) throw error;

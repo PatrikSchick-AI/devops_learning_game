@@ -737,6 +737,7 @@ test('výklad mluví o výpisu jen k tomu, kdo napsal, co krok ukazuje', async (
     ['procesy', 'term', 'kill -9 2214', 'rm /srv/krypta/nahledy.lock', 'ls /srv/krypta/*.lock'],
     ['cteni', 'find', 'cd /srv/krypta', "find . -name '*.map'"],
     ['cteni', 'grep', 'grep -i error /srv/krypta/logs/server.log'],
+    ['procesy', 'term', 'kill 2214 && kill 2214; ls /srv/krypta/*.lock'], // druhý kill už nemá koho
     ['uzivatele', 'chown', 'chmod g+w /srv/krypta/mapy', 'sudo chown deploy:mapy /srv/krypta/mapy', 'ls -ld /srv/krypta/mapy'],
   ]) {
     const { S } = at(id, step);
@@ -765,6 +766,25 @@ test('řádek z logu není hráčova chyba a zastavení se v pokusech o start ne
   assert.equal(type(box, 'journalctl -u krypta-test -n 60').split('Scheduled restart job, restart counter is at 1.').at(-1).match(/Stopp|Deactivated/g), null);
   type(box, 'chmod 644 /srv/turnaj; sudo chown deploy /srv/turnaj; chmod 644 /srv/turnaj; mkdir -p ~/x/y; chmod 644 ~/x');
   assert.match(type(box, 'ls -l ~/x'), /^d\?{9} /m);
+});
+
+test('ověření platí podle toho, na co příkaz opravdu sáhl, ne kde hráč stojí nebo jak to napsal', () => {
+  for (const [id, step, passes, ...lines] of [
+    ['prava', 'nobody', true, 'cd /srv/krypta/logs', 'sudo -u nobody cat ../config.ini'],
+    ['prava', 'nobody', true, 'sudo -u nobody head /srv/krypta/config.ini'],
+    ['prava', 'nobody', false, 'sudo -u nobody cat config.ini', 'cd /srv/krypta'],
+    ['prava', 'slozka', true, 'mkdir -p /srv/krypta/tajne; chmod 700 /srv/krypta/tajne', 'cd /srv/krypta/logs', 'sudo -u nobody ls ../tajne/'],
+    ['prava', 'slozka', true, 'mkdir -p /srv/krypta/tajne; chmod 700 /srv/krypta/tajne', 'sudo -u nobody find /srv/krypta/tajne'],
+    ['prava', 'slozka', false, 'mkdir -p /srv/krypta/tajne; chmod 700 /srv/krypta/tajne', 'mkdir -p /srv/krypta/logs/tajne; chmod 700 /srv/krypta/logs/tajne; sudo -u nobody ls /srv/krypta/logs/tajne'],
+    ['uzivatele', 'useradd', true, 'sudo useradd -m -s /bin/bash jana', 'groups jana'],
+    ['uzivatele', 'skupina', true, 'sudo groupadd mapy; sudo usermod -aG mapy jana', 'groups jana'],
+    ['uzivatele', 'skupina', false, 'sudo groupadd mapy; sudo usermod -aG mapy jana', 'groups mapy'],
+  ]) {
+    const { S } = at(id, step);
+    if (step === 'nobody') type(S, 'cd');
+    type(S, ...lines);
+    assert.equal(course.stepOf(S).id !== step, passes, lines.join('; '));
+  }
 });
 
 test('zavřít složku služby před ostatními je správné řešení, ne závada', async () => {

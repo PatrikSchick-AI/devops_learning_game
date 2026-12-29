@@ -138,6 +138,8 @@ function now(S, name, piece, path = '') {
   return text !== undefined && new RegExp(piece, 'm').test(text);
 }
 const read = (S, path, ...pieces) => pieces.every((piece) => (S.facts[`read:${NAME}:${path}`] ?? '').includes(piece));
+/** Zkusil to hráč pod `nobody` a server ho nepustil přesně na tuhle cestu? */
+const shutOut = (S, path) => Boolean(S.facts[`as:nobody:${NAME}:${path}`]);
 const listed = (S, path, ...pieces) => pieces.every((piece) => (piece instanceof RegExp ? piece.test(S.facts[`ls:${NAME}:${path}`] ?? '') : (S.facts[`ls:${NAME}:${path}`] ?? '').includes(piece)));
 /** Kde stojí okno 0 nebo 1. Na notebooku se nepočítá. */
 function standsIn(S, window = S.course.window) {
@@ -709,7 +711,7 @@ const l4 = {
       link: ['Práva číslem', coreutils('Numeric-Modes', 'Numeric-Modes')],
     },
     {
-      id: 'spust', title: 'Zkus spustit skript', on: NAME,
+      id: 'spust', stderr: true, title: 'Zkus spustit skript', on: NAME,
       why: 'Skript je obyčejný text s příkazy. Aby šel spustit rovnou jménem, musí mít právo `x`. Tečka a lomítko říkají: vezmi ho z téhle složky.',
       command: 'cd ~\n./uklid.sh', parts: [['./', 'tahle složka; bez ní by bash hledal jen mezi nainstalovanými programy']],
       check: (S) => modeOf(S, SCRIPT) & 0o100 || (/uklid\.sh/.test(last(S)) && S.shell.at(-1).last === 126), shows: ['./uklid.sh: Permission denied'], done: 'víš, že skript nejde spustit',
@@ -734,19 +736,19 @@ const l4 = {
       link: ['chmod(1)', ubuntu('chmod', 1, 'description')],
     },
     {
-      id: 'nobody', title: 'Ověř to cizíma očima', on: NAME,
+      id: 'nobody', stderr: true, title: 'Ověř to cizíma očima', on: NAME,
       why: 'Ty jsi vlastník, takže na sobě změnu nepoznáš. Server má účet `nobody`, který nikomu a ničemu nepatří. Pusť příkaz pod ním.',
       command: `sudo -u nobody cat ${CONFIG}`, parts: [['sudo -u nobody', 'následující příkaz pusť jako nobody'], ['cat', 'zkus si soubor přečíst']],
-      needs: [CONFIG], check: (S) => modeOf(S, CONFIG) === 0o640 && saw(S, 'as:nobody', standsIn(S) === APP ? /config\.ini: Permission denied/ : /krypta\/config\.ini: Permission denied/), shows: ['Permission denied'], done: 'cizí účet se do nastavení nedostane',
+      needs: [CONFIG], check: (S) => modeOf(S, CONFIG) === 0o640 && shutOut(S, CONFIG), shows: ['Permission denied'], done: 'cizí účet se do nastavení nedostane',
       result: 'Tohle odmítnutí je správně. `nobody` není vlastník ani ve skupině `deploy`, takže pro něj platí poslední nula.',
       link: ['sudo(8): -u', ubuntu('sudo', 8, 'u')],
       advice: (S, output) => (/config\.ini: (?:Permission|No such)/.test(output) && modeOf(S, CONFIG) === 0o640 ? `Tohle nebylo nastavení hry, příkaz hledal jinde. Napiš celou cestu: \`sudo -u nobody cat ${CONFIG}\`.` : modeOf(S, CONFIG) !== 0o640 ? `\`config.ini\` už nemá práva 640, takže zkouška nic neukáže. Vrať je: \`chmod 640 ${CONFIG}\`.` : null),
     },
     {
-      id: 'slozka', title: 'Zavři celou složku', on: NAME,
+      id: 'slozka', stderr: true, title: 'Zavři celou složku', on: NAME,
       why: 'U složky znamenají práva něco jiného. `r` dovolí vypsat jména, `w` přidávat a mazat soubory a `x` do ní vůbec vstoupit.',
       command: `mkdir -p ${SECRET}\nchmod 700 ${SECRET}\nsudo -u nobody ls ${SECRET}`, parts: [['700', 'vlastník všechno, ostatní nic'], ['sudo -u nobody ls', 'zkouška cizíma očima']],
-      check: (S) => modeOf(S, SECRET) === 0o700 && saw(S, 'as:nobody', /cannot open directory '\S*tajne\/?': Permission denied/), shows: ['cannot open directory'], done: 'do složky tajne nikdo cizí nesmí',
+      check: (S) => modeOf(S, SECRET) === 0o700 && shutOut(S, SECRET), shows: ['cannot open directory'], done: 'do složky tajne nikdo cizí nesmí',
       result: 'Bez `x` na složce se nikdo kromě roota nedostane ani k souboru uvnitř, i kdyby ten sám měl 777. A naopak: jestli soubor smíš smazat, rozhoduje `w` na složce, ne na souboru. V `/tmp` navíc každý maže jen svoje.',
       link: ['path_resolution(7): práva cestou', ubuntu('path_resolution', 7, 'Permissions')],
       advice: (S) => barred(S, 'nobody', SECRET),
@@ -809,7 +811,7 @@ function homeless(S, name) {
   const node = nodeAt(S, path);
   if (node?.t === 'd' && node.o === name) {
     if ([1, 2, 4].every((bit) => may(S, name, path, bit))) return null;
-    const closed = Object.keys(vps(S).fs).filter((up) => up === '/' || path.startsWith(`${up}/`)).sort().find((up) => !vfs.can(nodeAt(S, up), name, 1, vps(S).fs));
+    const closed = shut(S, path, name, [1]);
     return `Účet \`${name}\` se do své domovské složky nedostane, chybí mu práva na \`${closed ?? path}\`. Vrátí je \`sudo chmod ${closed ? 'a+x' : 'u+rwx'} ${closed ?? path}\`.`;
   }
   if (path !== `/home/${name}`) return `Podle \`${PASSWD}\` má \`${name}\` domov v \`${path || '(nic)'}\`, jenže to není jeho složka. Vrať mu na ten řádek \`/home/${name}\`: \`sudo nano ${PASSWD}\`.`;
@@ -839,7 +841,7 @@ const l5 = {
       link: ['passwd(5): význam polí', ubuntu('passwd', 5, 'description')],
     },
     {
-      id: 'sudo', title: 'Půjč si práva správce', on: NAME,
+      id: 'sudo', stderr: true, title: 'Půjč si práva správce', on: NAME,
       why: 'Otisky hesel jsou zvlášť v `/etc/shadow` a ty na něj nesmíš. Správce se jmenuje `root` a smí všechno. `sudo` pod ním pustí jeden příkaz.',
       command: 'cat /etc/shadow\nsudo head -n 1 /etc/shadow', parts: [['sudo', 'tenhle jeden příkaz pusť jako root'], ['head -n 1', 'jen první řádek']],
       check: (S) => read(S, '/etc/shadow', 'root:*:'), shows: [/^root:\*:/m], done: 'přečetl jsi soubor jen pro správce',
@@ -850,7 +852,7 @@ const l5 = {
       id: 'useradd', title: 'Založ Janě účet', on: NAME,
       why: 'Každý člověk má mít vlastní účet. Sdílený nejde nikomu vzít a nepoznáš, kdo co udělal.',
       command: 'sudo useradd -m -s /bin/bash jana\nid jana', parts: [['useradd', 'založí účet a stejnojmennou skupinu'], ['-m', 'i s domovskou složkou'], ['-s /bin/bash', 'shell, který dostane po přihlášení'], ['jana', 'jméno účtu']],
-      check: (S) => userOf(vps(S).fs, 'jana')?.shell === '/bin/bash' && !homeless(S, 'jana'), seen: (S) => now(S, 'id', '^uid=.*\\(jana\\)'), shows: ['uid=1001(jana)'], done: 'Jana má účet i domovskou složku',
+      check: (S) => userOf(vps(S).fs, 'jana')?.shell === '/bin/bash' && !homeless(S, 'jana'), seen: (S) => now(S, 'id', '^(?!id:|groups:).*\\bjana\\b'), shows: ['uid=1001(jana)'], done: 'Jana má účet i domovskou složku',
       result: 'Účet zatím nemá heslo ani klíč, takže se na něj nikdo nepřihlásí. Na Ubuntu potkáš i `adduser`, ten dělá totéž a na podrobnosti se ptá.',
       link: ['useradd(8): volby', ubuntu('useradd', 8, 'options')],
       advice(S) {
@@ -863,7 +865,7 @@ const l5 = {
       id: 'skupina', title: 'Založ skupinu a dej do ní Janu', on: NAME,
       why: 'Práva dáš skupině, ne Janě. Až přijde další grafik, jen ho do skupiny přidáš a na souborech nic neměníš.',
       command: 'sudo groupadd mapy\nsudo usermod -aG mapy jana\nid jana', parts: [['groupadd', 'založí skupinu'], ['usermod', 'změní existující účet'], ['-aG mapy', 'append: přidej skupinu k těm, které už má']],
-      check: (S) => member(S, 'jana', 'mapy'), seen: (S) => now(S, 'id', '^uid=.*\\(mapy\\)'), shows: [/groups=.*\(mapy\)/], done: 'Jana je ve skupině mapy',
+      check: (S) => member(S, 'jana', 'mapy'), seen: (S) => now(S, 'id', '^(?!id:|groups:).*\\bmapy\\b'), shows: [/groups=.*\(mapy\)/], done: 'Jana je ve skupině mapy',
       result: 'Na `-a` nezapomeň. Samotné `-G` nastaví přesně to, co napíšeš, takže účtu kromě hlavní skupiny všechny ostatní vezme. Kdo je zrovna přihlášený, dostane novou skupinu až po dalším přihlášení.',
       link: ['usermod(8): -a a -G', ubuntu('usermod', 8, 'options')],
     },
@@ -1033,7 +1035,7 @@ const l6 = {
       link: ['pgrep(1): návratový kód', ubuntu('pgrep', 1, 'exit-status')],
     },
     {
-      id: 'cizi', title: 'Sáhni na cizí proces', on: NAME,
+      id: 'cizi', stderr: true, title: 'Sáhni na cizí proces', on: NAME,
       why: 'Signál smíš poslat jen vlastním procesům. Proces 772 je `cron`, plánovač úloh, a běží pod rootem.',
       command: 'kill 772', parts: [['772', 'číslo procesu, který ti nepatří']],
       check: (S) => saw(S, 'kill', '(772) - Operation not permitted'), shows: ['Operation not permitted'], done: 'víš, že cizí proces neukončíš',
@@ -1133,7 +1135,7 @@ const l7 = {
       link: ['systemctl(1): start', ubuntu('systemctl', 1, 'Unit_Commands_(Introspection_and_Modification)')],
     },
     {
-      id: 'enable', title: 'Zapni ji i po startu serveru', on: NAME,
+      id: 'enable', stderr: true, title: 'Zapni ji i po startu serveru', on: NAME,
       why: '`start` platí jen do vypnutí serveru. Aby hra naběhla sama, musíš ji ještě zapnout. Jsou to dvě různé věci a plete se to každému.',
       command: 'sudo systemctl enable krypta\nsystemctl is-enabled krypta', parts: [['enable', 'spouštěj po startu serveru; teď hned nedělá nic'], ['is-enabled', 'je zapnutá?']],
       check: (S) => enabled(S, 'krypta'), seen: (S) => now(S, 'systemctl', '^enabled$'), shows: [/^enabled$/m], done: 'hra naběhne i po restartu serveru',
@@ -1159,7 +1161,7 @@ const l7 = {
       advice: (S) => (S.mode || !nodeAt(S, TEST_UNIT) ? null : `Soubor \`krypta-test.service\` je na místě, ale něco v něm chybí nebo je jinak než v ukázce. Otevři ho znovu přes \`sudo nano ${TEST_UNIT}\`.`),
     },
     {
-      id: 'zapni', title: 'Načti ji a zapni', on: NAME,
+      id: 'zapni', stderr: true, title: 'Načti ji a zapni', on: NAME,
       why: 'Po změně souboru služby patří `daemon-reload`. U úplně nové není nutný, ale je to dobrý zvyk. Volba `--now` u `enable` službu rovnou i spustí.',
       command: 'sudo systemctl daemon-reload\nsudo systemctl enable --now krypta-test\nsystemctl status krypta-test', parts: [['daemon-reload', 'znovu načti soubory služeb'], ['enable --now', 'zapni po startu a spusť hned'], ['status', 'protože „spuštěno“ ještě neznamená „běží“']],
       check: (S) => enabled(S, 'krypta-test') && (unitOf(S, 'krypta-test').failed || running(S, 'krypta-test')), seen: (S) => now(S, 'systemctl', 'failed \\(Result|active \\(running\\)'), shows: ['failed (Result: exit-code)', 'status=1/FAILURE', 'Start request repeated too quickly'], done: 'víš, že služba spadla',
@@ -1326,7 +1328,7 @@ function guarded(S, step, text) {
 /** Napsal hráč v tomhle kroku, co krok ukazuje? Jinou cestou mohl uvidět nebo způsobit něco jiného, než co popisuje výklad. Krok smí platit i dřív než po posledním řádku. */
 function followed(S, step) {
   const flat = (line) => line.trim().replace(/\s+/g, ' ').replace(/["']/g, '').replace(/ ?(?:&&|;) ?/g, '; ');
-  const typed = `; ${String(S.course.typed ?? '').split('\n').map(flat).join('; ')}; `;
+  const typed = `; ${String(S.course.typed ?? '').split('\n').filter((line) => step.stderr || !line.startsWith('! ')).map((line) => flat(line.replace(/^! /, ''))).join('; ')}; `; // kde příkaz nemá nic hlásit, tam řádek s hláškou neplatí
   const rows = step.command.split('\n').map((row) => `; ${flat(row)}; `);
   const end = rows.findLastIndex((row) => typed.endsWith(row));
   return end >= 0 && rows.slice(0, end).every((row) => typed.includes(row));

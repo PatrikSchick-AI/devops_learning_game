@@ -373,8 +373,11 @@ function sudo(ctx, args) {
   if (user === 'root') return COMMANDS.sudo.run(ctx, words);
   const home = userOf(ctx.fs, user).home;
   return noted(`as:${user}`, (inner) => {
-    const theirs = derive(inner, { user, mode: null, home, env: { __proto__: null, ...ctx.env, HOME: home, USER: user } });
+    let said = '';
+    const theirs = derive(inner, { user, mode: null, home, env: { __proto__: null, ...ctx.env, HOME: home, USER: user }, emit(kind, value) { said += value; inner.emit(kind, value); } });
     const code = execute(theirs, words, ctx.background);
+    // Kam přesně účet nesměl. Cesta platí ze složky, ze které příkaz běžel.
+    for (const [line, word] of said.matchAll(/^\w+: .*?([^\s'‘’]+)['’]?(?: for reading)?: Permission denied$/gm)) remember(ctx.S, `as:${user}:${ctx.host}:${theirs.path(word)}`, line);
     if (theirs.mode) inner.mode = theirs.mode;
     return code;
   })(ctx, args);

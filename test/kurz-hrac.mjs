@@ -29,7 +29,7 @@ export function createPlayer(screen) {
         return 'yes';
       }
       if (/\(y\|n\)\? $/.test(prompt)) {
-        assert.ok(visible.some((text) => text.includes('`y`')), 'co má hráč odpovědět, mu nikdo neřekl');
+        assert.ok(visible.some((text) => /odpověz `?y`?(?!\w)/.test(text)), 'co má hráč odpovědět, mu nikdo neřekl');
         return 'y';
       }
       return ''; // na cestu ke klíči stačí Enter

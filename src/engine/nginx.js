@@ -323,7 +323,8 @@ function curlArgs(args) {
       if (Object.hasOwn(CURL_FLAGS, key)) found.flags.add(CURL_FLAGS[key]);
       else if (!Object.hasOwn(CURL_VALUES, key)) return { trouble: `simulátor: curl neumí volbu ${arg}` };
       else if (!take(key, rest.shift())) return { trouble: `curl: option ${arg}: requires parameter` };
-    } else if (arg.startsWith('-') && arg.length > 1) {
+    } else if (arg === '-') return { trouble: "curl: option -: is unknown\ncurl: try 'curl --help' or 'curl --manual' for more information" };
+    else if (arg.startsWith('-')) {
       for (let i = 1; i < arg.length; i += 1) {
         if ('sSLkfiIv'.includes(arg[i])) { found.flags.add(arg[i]); continue; }
         if (!Object.hasOwn(CURL_VALUES, arg[i])) return { trouble: `simulátor: curl neumí volbu -${arg[i]}` };

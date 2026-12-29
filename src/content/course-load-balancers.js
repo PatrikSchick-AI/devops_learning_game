@@ -168,6 +168,7 @@ const ERRORS = [
   [/Job type reload is not applicable/, 'Tahle služba neumí načíst nastavení za běhu. Umí jen `start`, `stop` a `restart`.'],
   [/Permission denied.*nginx|nginx\/\w+\.log: Permission denied/, 'Logy nginxu obyčejný uživatel číst nesmí. Dej před příkaz `sudo`.'],
   [/curl: \(7\) Failed to connect to (\S+) port (\d+)/, (match) => `Na \`${match[1]}\` port ${match[2]} se nejde připojit. Buď v síti takový stroj není a v adrese je překlep, nebo stroj běží a na tomhle portu nic neposlouchá. Zkontroluj adresu, port a jestli služba běží.`],
+  [/bash: (syntax error|unexpected EOF)/, 'Bash tomu řádku nerozumí a nic z něj nepustil. Nejspíš chybí nebo přebývá `;`, `do`, `done` nebo uvozovka. Porovnej ho s příkazem v kroku.'],
   [/curl: \(3\) URL rejected: Port number/, 'Za druhou dvojtečkou v adrese má být jen číslo portu, třeba `:8080`. Něco dalšího se k němu přilepilo.'],
   [/curl: \([13]\)/, 'Adresa je napsaná špatně a `curl` se nikoho ani nezeptal. Má tvar `http://jméno:port/cesta`, bez mezer a čárek.'],
   [/curl: \(28\) Operation timed out/, 'Odpověď nepřišla dřív, než vypršel čas, který jsi dal přes `-m`. Dej víc, nebo volbu vynech.'],
@@ -185,7 +186,7 @@ function advice(S, step, output) {
   const alias = here(S) !== 'notebook' && /Could not resolve hostname (\S+?):/.exec(output)?.[1];
   if (alias && S.hosts[alias]) return `Zkratku \`${alias}\` zná jen notebook a ty jsi na ${here(S)}. Napiš to v okně, kde jsi na notebooku, nebo se nejdřív odhlas přes \`exit\`.`;
   // Příkaz se ani nedostal k nginxu: chybí sudo, je v něm překlep, nebo je na špatném stroji.
-  if (/sudo|command not found|No such file|curl: \((1|3|6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
+  if (/sudo|command not found|syntax error near|unexpected EOF|No such file|curl: \((1|3|6|28)\)|Permission denied|authentication required/i.test(output.replace(/^.*\[emerg\](?!.*\(13:).*$/gm, ''))) return explain(output, ERRORS);
   // V kroku se `loose` se má soubor lišit od běžícího nastavení, s `loose: 'off'` má nginx dokonce stát.
   const told = (step.loose ? null : trouble(S)) ?? asleep(S, step) ?? step.advice?.(S, output) ?? (step.loose === 'off' || running(lb(S), 'nginx') ? null : trouble(S));
   const stray = step.file && Object.keys(lb(S).fs).find((path) => path.startsWith(`${CONF}/`) && path.endsWith('.conf') && path !== FILE);

@@ -360,6 +360,10 @@ test('curl s překlepem v portu se nikoho nezeptá a krok neplatí', async () =>
   assert.equal(output(S, 'curl http://10.0.0.11:8080O'), 'curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535\n');
   assert.equal(course.view(S).step.id, 'zevnitr');
   assert.match(S.course.advice, /má být jen číslo portu/);
+  assert.match(output(S, 'curl - http://10.0.0.11:8080'), /^curl: option -: is unknown\n/);
+  assert.equal(output(S, 'for i in 1 2; do curl http://10.0.0.11:8080;; done'), "bash: syntax error near unexpected token `;;'\n");
+  assert.match(S.course.advice, /Bash tomu řádku nerozumí/);
+  assert.equal(course.view(S).step.id, 'zevnitr');
 });
 
 test('fail_timeout s opakovanou jednotkou nginx odmítne a krok neplatí', async () => {

@@ -99,7 +99,7 @@ const MEANINGS = [
   [/directive "(.+?)" has no opening "\{"/, (match) => `Za \`${match[1]}\` chybí otevírací závorka \`{\`.`],
   [/unknown directive "(.+?)"/, (match) => `Slovo \`${match[1]}\` nginx nezná, nejspíš překlep.`],
   [/"(.+?)" directive is not allowed here/, (match) => `Direktiva \`${match[1]}\` je na špatném místě. Zkontroluj, do kterých závorek patří.`],
-  [/host not found in upstream "(.+?)"/, (match) => `\`${match[1]}\` není jméno žádné skupiny ani stroje. Za \`proxy_pass http://\` patří přesně to jméno, které je za slovem \`upstream\`.`],
+  [/host not found in upstream "(.+?)"/, (match) => `lb-01 nezná \`${match[1]}\`. Buď je to překlep v adrese, nebo jméno skupiny, které se neshoduje s tím za slovem \`upstream\`.`],
   [/invalid URL prefix/, 'Adresa za `proxy_pass` musí začínat `http://`.'],
   [/upstream "(.+?)" may not have port/, (match) => `Za jméno skupiny \`${match[1]}\` se port nepíše. Porty jsou u jednotlivých serverů uvnitř skupiny.`],
   [/invalid (?:port|host) in upstream "(.+?)"/, (match) => `Adresa \`${match[1]}\` není v pořádku. Ve skupině má tvar adresa:port, bez \`http://\` a bez lomítka.`],
@@ -134,8 +134,8 @@ const ERRORS = [
   [/open\(\) "\/run\/nginx\.pid" failed \(13|kill\(\d+, 1\) failed/, 'Nastavení nginxu smí zkoušet a načítat jen root. Dej před příkaz `sudo`.'],
   [/Failed to \w+ \S+: .*authentication/, 'Služby smí ovládat jen root. Dej před `systemctl` slovo `sudo`.'],
   [/Job type reload is not applicable/, 'Tahle služba neumí načíst nastavení za běhu. Umí jen `start`, `stop` a `restart`.'],
-  [/Permission denied.*nginx|nginx\/\w+\.log: Permission denied/, 'Logy nginxu smí číst jen root a skupina adm. Dej před příkaz `sudo`.'],
-  [/curl: \(7\) Failed to connect to (\S+) port (\d+)/, (match) => `Stroj \`${match[1]}\` odpověděl, ale na portu ${match[2]} nic neposlouchá, nebo jen na jiné adrese. Zkontroluj adresu, port a jestli služba běží.`],
+  [/Permission denied.*nginx|nginx\/\w+\.log: Permission denied/, 'Logy nginxu obyčejný uživatel číst nesmí. Dej před příkaz `sudo`.'],
+  [/curl: \(7\) Failed to connect to (\S+) port (\d+)/, (match) => `Na \`${match[1]}\` port ${match[2]} se nejde připojit. Buď v síti takový stroj není a v adrese je překlep, nebo stroj běží a na tomhle portu nic neposlouchá. Zkontroluj adresu, port a jestli služba běží.`],
   [/curl: \(28\) Failed to connect to 10\./, 'Adresy 10.0.0.x platí jen uvnitř sítě serverů. Z notebooku se na ně nedostaneš, přihlas se nejdřív na lb-01.'],
   [/curl: \(28\)/, 'Na téhle adrese nikdo neodpovídá. Zkontroluj, jestli v ní není překlep.'],
   [/curl: \(6\) Could not resolve host: (\S+)/, (match) => `Jméno \`${match[1]}\` nikdo nezná. Zkontroluj překlepy. Zkratky z ~/.ssh/config zná jen SSH.`],
@@ -211,7 +211,7 @@ const l1 = {
       why: `Na web-01 hra běží na portu 8080. Poslouchá ale jen na jeho vnitřní adrese \`${ip(1)}\`, kterou vidí jen ostatní servery. Zkus se tam dostat přes veřejnou.`,
       command: 'curl http://203.0.113.11:8080', parts: [['203.0.113.11', 'veřejná adresa web-01'], [':8080', 'port, na kterém web hry běží']],
       check: (S) => seen(S, 'notebook', 'curl: (7) Failed to connect to 203.0.113.11 port 8080'), shows: ['curl: (7)'], done: 'web-01 tě zvenku odmítl',
-      result: '`Couldn\'t connect to server` a číslo 7: stroj tam je, ale na téhle adrese a portu nikdo neposlouchá. Tak to má být. Kdyby web šel obejít, balancer by neměl přehled, kdo na něj chodí.',
+      result: '`Couldn\'t connect to server` a číslo 7: nepovedlo se připojit. Stroj tam je, ale na téhle adrese a portu nikdo neposlouchá, a tak to má být. Kdyby web šel obejít, balancer by neměl přehled, kdo na něj chodí.',
       link: ['curl(1): návratové kódy', `${CURL}#7`],
     },
     { ...LOGIN, why: 'Balancer se nastavuje přímo na serveru lb-01. Přihlas se na něj.', result: 'Jsi na balanceru. Odtud vidíš i na vnitřní síť, ve které jsou weby.' },
@@ -249,7 +249,7 @@ const l1 = {
       why: 'Překlep v nastavení umí shodit celou hru, protože přes balancer jde všechno. Proto se každá změna nejdřív zkouší nanečisto.',
       command: 'sudo nginx -t', parts: [['-t', 'jen přečti a zkontroluj nastavení na disku, běžícího nginxu se nedotkni']],
       check: (S) => !draft(lb(S)).error && tested(S, 'is successful'), shows: ['syntax is ok', 'test is successful'], done: 'nginx nastavení schválil',
-      result: '`syntax is ok`: soubory jdou přečíst. `test is successful`: nginx by s nimi naběhl. Jestli web za ním opravdu běží, tahle zkouška nezjišťuje.',
+      result: '`syntax is ok`: soubory jdou přečíst. `test is successful`: nginx v nich nenašel chybu. Jestli web za ním opravdu běží, tahle zkouška nezjišťuje.',
       link: ['nginx: volby příkazové řádky', docs('switches')],
       advice: (S) => { const { error } = draft(lb(S)); return error ? meaning(error) : null; },
     },
@@ -258,7 +258,7 @@ const l1 = {
       why: 'Při `reload` nginx spustí nové procesy s novým nastavením a ty staré nechá dokončit, co mají rozdělané. Nikomu se nic nepřeruší. `restart` by nginx nejdřív vypnul.',
       command: 'sudo systemctl reload nginx', parts: [['reload', 'načti nastavení za běhu'], ['nginx', 'jméno služby']],
       check: (S) => settled(S) && tally(S, 1)['web-01'] === 1, shows: [], done: 'nginx běží s novým nastavením',
-      result: 'Žádný výpis je dobrá zpráva. Kdyby se to nepovedlo, `systemctl` by to napsal.',
+      result: 'Žádný výpis je dobrá zpráva. Kdyby v souborech byla chyba, `systemctl` by to napsal.',
       link: RELOAD_LINK,
     },
     {
@@ -347,7 +347,7 @@ const l2 = {
       why: 'Bez dalšího nastavení nginx servery střídá popořadě. Anglicky se tomu říká round robin.',
       command: loop(4), parts: [['curl -s', 'stejný dotaz jako předtím, jen čtyřikrát']],
       check: (S) => seen(S, 'lb-01', 'Tady web-01.', 'Tady web-02.'), shows: ['Tady web-01.', 'Tady web-02.'], done: 'odpověděly oba servery',
-      result: 'web-01, web-02 a zase od začátku. lb-01 má jedno jádro, a proto jeden pracovní proces (worker). Na stroji s víc jádry jich nginx pouští víc a každý si počítá pořadí sám, takže střídání nevypadá takhle pravidelně. Sjednotí to direktiva `zone`.',
+      result: 'web-01, web-02 a zase od začátku. Tenhle nginx má jeden pracovní proces, `worker_processes 1`. V provozu jich bývá tolik, kolik má stroj jader, a každý si počítá pořadí sám, takže střídání nevypadá takhle pravidelně. Sjednotí to direktiva `zone`.',
       link: ['nginx: způsoby rozdělování', docs('http/load_balancing', 'nginx_load_balancing_methods')],
     },
     {
@@ -445,11 +445,11 @@ const l3 = {
     {
       id: 'log', title: 'Najdi to v logu', on: null, window: 2,
       why: `Nginx píše dva logy. V \`${LOGS.access}\` je každý požadavek, v \`${LOGS.error}\` to, co se nepovedlo. Přihlas se v druhém okně na balancer a podívej se na poslední řádek chyb.`,
-      command: `ssh lb-01\n${LOG}`, parts: [['ssh lb-01', 'druhé okno je teď správce'], ['sudo', 'log smí číst jen root a skupina adm'], ['tail -n 1', 'poslední řádek souboru']],
+      command: `ssh lb-01\n${LOG}`, parts: [['ssh lb-01', 'druhé okno je teď správce'], ['sudo', 'obyčejný uživatel log číst nesmí'], ['tail -n 1', 'poslední řádek souboru']],
       check: (S) => refused(S, 1) > 0, shows: ['connect() failed (111: Connection refused)', `http://${ip(1)}:8080/`], done: 'víš, jak vypadá odmítnuté spojení',
       result: `Čti ho od prostředka. \`connect() failed (111: Connection refused)\`: stroj žije, ale na portu nikdo neposlouchá. \`client\` je hráč, \`request\` co chtěl a \`upstream\` server, na kterém to selhalo, tady \`${ip(1)}:8080\`.`,
       link: ['nginx: error_log', docs('ngx_core_module', 'error_log')],
-      advice: (S) => (here(S) === 'lb-01' && refused(S, 1) === 0 && (lb(S).fs[LOGS.error]?.c ?? '').includes(`${ip(1)}:8080`) ? `Řádek o \`${ip(1)}\` v logu je, jen není poslední. Najdi ho: \`sudo grep ${ip(1)} ${LOGS.error}\`.` : null),
+      advice: (S) => (here(S) === 'lb-01' && log(S) && refused(S, 1) === 0 && (lb(S).fs[LOGS.error]?.c ?? '').includes(`${ip(1)}:8080`) ? `Řádek o \`${ip(1)}\` v logu je, jen není poslední. Najdi ho: \`sudo grep ${ip(1)} ${LOGS.error}\`.` : null),
     },
     {
       id: 'kolik-pokusu', title: 'Nastav, kolik chyb je moc', on: 'lb-01', window: 2,
@@ -474,7 +474,7 @@ const l3 = {
       why: 'Teď to nejhorší: dole jsou oba. Balancer pořád běží, ale nemá komu požadavek předat. `curl -i` ukáže i hlavičky odpovědi.',
       command: `${service(2, 'stop')}\ncurl -i http://${PLAY}`, parts: [['ssh web-02 …', 'zastav web i na web-02'], ['-i', 'vypiš i hlavičky odpovědi']],
       check: (S) => ![1, 2].some((n) => running(web(S, n), 'web')) && seen(S, 'notebook', '502 Bad Gateway'), shows: ['HTTP/1.1 502 Bad Gateway', 'Server: nginx'], done: 'hráč dostal 502 Bad Gateway',
-      result: '502 Bad Gateway neznamená, že je rozbitý balancer. Je to jeho omluva: já běžím, ale server za mnou mi neodpověděl. Poznáš to i podle hlavičky `Server: nginx`. Kdyby neběžel ani balancer, `curl` by napsal, že se nepřipojil.',
+      result: '502 Bad Gateway neznamená, že je rozbitý balancer. Je to jeho omluva: já běžím, ale k serveru za mnou jsem se nedostal, nebo mi odpověděl nesmyslem. Poznáš to i podle hlavičky `Server: nginx`. Kdyby neběžel ani balancer, `curl` by napsal, že se nepřipojil.',
       link: ['RFC 9110: 502 Bad Gateway', 'https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.3'],
       advice(S) {
         const up = [1, 2].find((n) => running(web(S, n), 'web'));
@@ -506,7 +506,7 @@ const l3 = {
         stopSite(S, web(S, 2));
         return said;
       },
-      why: `Je sobota ráno a \`${PLAY}\` vrací všem 502. Do skupiny měl v noci přibýt web-03 s adresou \`${ip(3)}\`. Kolega přitom měnil nastavení balanceru a restartoval servery. Na všech třech má hra běžet na portu 8080. Zjisti, co je špatně, a dej to do pořádku.`,
+      why: `Je sobota ráno a \`${PLAY}\` vrací všem 502. Do skupiny měl v noci přibýt web-03 s adresou \`${ip(3)}\`. Kolega přitom měnil nastavení balanceru a něco dělal i na serverech. Na všech třech má hra běžet na portu 8080. Zjisti, co je špatně, a dej to do pořádku.`,
       goals: [
         { text: 'Na hru se rovnoměrně střídají web-01, web-02 a web-03 a nikdo nedostane chybu.', check: (S) => same(tally(S, 6), { 'web-01': 2, 'web-02': 2, 'web-03': 2 }) },
         { text: 'Služba krypta-web běží na všech třech serverech.', check: (S) => [1, 2, 3].every((n) => running(web(S, n), 'web')) },
@@ -514,10 +514,10 @@ const l3 = {
       ],
       help: [
         [`ssh lb-01 'curl -s http://${PLAY} > /dev/null; sudo tail -n 3 ${LOGS.error}'`, 'V prvním okně. Pro každý server jeden řádek: u web-01 je port 8081, web-02 odmítá spojení a 10.0.0.31 v síti není.'],
-        [service(2, 'start'), 'V prvním okně. Na web-02 služba po restartu neběžela.'],
+        [service(2, 'start'), 'V prvním okně. Na web-02 služba neběží.'],
         [`sudo nano ${FILE}`, `V druhém okně na lb-01. Oprav port u web-01 a adresu u web-03. V souboru má být:\n${TRIO}`], [LOAD, 'V druhém okně. Kontrola a načtení, zároveň zruší pauzy.'], [loop(6), 'V druhém okně. Každý web dvakrát.'],
       ],
-      result: 'Za jednou chybou 502 byly tři různé příčiny a každou prozradil log: `111: Connection refused` znamená, že tam nikdo neposlouchá, tedy zastavená služba nebo špatný port. `113: No route to host` znamená, že takový stroj v síti není.',
+      result: 'Za jednou chybou 502 byly tři různé příčiny a každou prozradil log: `111: Connection refused` znamená, že tam nikdo neposlouchá, tedy zastavená služba nebo špatný port. `113: No route to host` znamená, že na téhle adrese žádný stroj neběží.',
       link: ['nginx: jak se hlídá zdraví serverů', docs('http/load_balancing', 'nginx_load_balancing_health_checks')],
       advice(S) {
         const lines = [1, 2, 3].map((n) => ({ n, on: running(web(S, n), 'web'), at: member(S, n) }));
@@ -532,7 +532,7 @@ const l3 = {
       },
     },
   ],
-  summary: ['Když server spojení odmítne, nginx předá požadavek dalšímu. Po `max_fails` chybách ho na `fail_timeout` vynechá.', '502 posílá balancer: on běží, ale server za ním neodpověděl. Příčina je v `/var/log/nginx/error.log`.', '`111: Connection refused` je zastavená služba nebo špatný port, `113: No route to host` špatná adresa. `no live upstreams` znamená, že nezbyl nikdo.'],
+  summary: ['Když server spojení odmítne, nginx předá požadavek dalšímu. Po `max_fails` chybách ho na `fail_timeout` vynechá.', '502 posílá balancer: on běží, ale na server za ním se nedostal. Příčina je v `/var/log/nginx/error.log`.', '`111: Connection refused` je zastavená služba nebo špatný port, `113: No route to host` špatná adresa nebo vypnutý stroj. `no live upstreams` znamená, že nezbyl nikdo.'],
 };
 
 // ---------------------------------------------------------------- lekce 4
@@ -548,7 +548,7 @@ const l4 = {
     { ...LOGIN, window: 2, why: 'Odstavuje se na balanceru, ne na webu. Přihlas se na něj v druhém okně a nech ho tam otevřený.', result: 'Druhé okno je správce na lb-01, první zůstává hráč na notebooku.', link: ['nginx: volby serveru ve skupině', upstream('server')] },
     {
       id: 'odstav', title: 'Odstav server dopředu', on: 'lb-01', window: 2,
-      why: 'Kdybys web-01 prostě vypnul, nginx by na to přišel až tím, že se o něj někdo spálí. Navíc by se přerušily požadavky, které web-01 zrovna vyřizuje. Volba `down` ho vyřadí předem: nové požadavky na něj nejdou a rozdělané doběhnou.',
+      why: 'Kdybys web-01 prostě vypnul, nginx by na to přišel až na něčím požadavku. Navíc by se přerušily požadavky, které web-01 zrovna vyřizuje. Volba `down` ho vyřadí předem: nové požadavky na něj nejdou a rozdělané doběhnou.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, RESTING], parts: [[`server ${ip(1)}:8080 down;`, 'server ve skupině zůstává, jen na něj nic neposílej'], [LOAD, 'kontrola a načtení']],
       check: (S) => settled(S) && !tally(S, 6)['web-01'] && ['web-02', 'web-03'].every((name) => tally(S, 6)[name]), shows: ['test is successful'], done: 'na web-01 už žádný požadavek nejde',
       result: 'Řádek by šel i smazat, ale takhle je vidět, že web-01 existuje a jen odpočívá. Vrátíš ho smazáním jednoho slova.',
@@ -631,7 +631,10 @@ const LEAST = pool({ 1: '', 2: '' }, { first: ['least_conn'], more: HEADERS });
 const FINAL_BAD = pool({ 1: '', 2: '', 3: '' }, { first: ['ip_hash'], ports: { 2: 8081 } });
 const FINAL = pool({ 1: '', 2: '', 3: 'backup' }, { more: HEADERS });
 /** Co by web za balancerem viděl z požadavku: { Host, X-Real-IP, X-Forwarded-For }. */
-const view = (S, from) => Object.fromEntries([...(probe(S, from, PLAY, { path: '/kdo' })[0].body ?? '').matchAll(/^([\w-]+): (.*)$/gm)].map(([, name, value]) => [name, value]));
+const view = (S, from, headers = {}) => Object.fromEntries([...(probe(S, from, PLAY, { path: '/kdo', headers })[0].body ?? '').matchAll(/^([\w-]+): (.*)$/gm)].map(([, name, value]) => [name, value]));
+const LIE = '192.0.2.99';
+/** Připisuje balancer adresu hráče za to, co v X-Forwarded-For přišlo? */
+const chained = (S) => view(S, 'notebook')['X-Forwarded-For'] === ME && view(S, 'notebook', { 'x-forwarded-for': LIE })['X-Forwarded-For'] === `${LIE}, ${ME}`;
 const real = (S) => [['notebook', ME], ['venku-01', OUTSIDE]].every(([from, address]) => view(S, from)['X-Real-IP'] === address && view(S, from).Host === PLAY);
 /** Rada ke kroku, který mění jen způsob výběru: chybí ten, nebo se cestou pokazilo něco jiného? */
 const method = (S, name, how) => (poolOf(loaded(lb(S)), PLAY)?.method !== name ? how : real(S) ? 'Způsob výběru je správně, ale ve skupině mají být web-01 a web-02 na portu 8080, bez dalších voleb. Porovnej soubor s ukázkou v kroku.' : 'Způsob výběru je správně, ale z bloku `location /` zmizely hlavičky, nebo je v nich překlep. Porovnej soubor s ukázkou v kroku.');
@@ -653,12 +656,12 @@ const l5 = {
       id: 'hlavicky', title: 'Pošli webu, co má vědět', on: 'lb-01', window: 2,
       why: 'Balancer adresu hráče zná, tak ji webu přidá do hlaviček požadavku. Slova s dolarem jsou proměnné, nginx za ně dosadí hodnotu pro každý požadavek zvlášť. Pozor na jedno: jakmile je `proxy_set_header` v `location`, ty z vyšších bloků tam přestanou platit.',
       command: `sudo nano ${FILE}\n${LOAD}`, file: [FILE, NAMED], parts: [['Host $host', 'jméno, na které se hráč ptal'], ['X-Real-IP $remote_addr', 'adresa toho, kdo se připojil k balanceru'], ['X-Forwarded-For $proxy_add_x_forwarded_for', 'seznam adres po cestě; nginx na konec připíše tu, kterou sám vidí']],
-      check: (S) => settled(S) && real(S) && view(S, 'notebook')['X-Forwarded-For'] === ME, shows: ['test is successful'], done: 'balancer posílá webu jméno i adresu hráče',
+      check: (S) => settled(S) && real(S) && chained(S), shows: ['test is successful'], done: 'balancer posílá webu jméno i adresu hráče',
       result: 'Web teď dostane tři informace, které předtím neměl. Jen je musí číst, a to z hlaviček, ne ze spojení.',
       link: ['nginx: proxy_set_header', proxy('proxy_set_header')],
       advice(S) {
         const now = view(S, 'notebook');
-        const missing = [['Host', PLAY, 'proxy_set_header Host $host;'], ['X-Real-IP', ME, 'proxy_set_header X-Real-IP $remote_addr;'], ['X-Forwarded-For', ME, 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;']].find(([name, value]) => now[name] !== value);
+        const missing = [['Host', PLAY, 'proxy_set_header Host $host;'], ['X-Real-IP', ME, 'proxy_set_header X-Real-IP $remote_addr;'], ['X-Forwarded-For', ME, 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;']].find(([name, value]) => now[name] !== value || (name === 'X-Forwarded-For' && !chained(S)));
         return missing ? `K webu zatím nedorazí správná hlavička \`${missing[0]}\`. V bloku \`location /\` má být \`${missing[2]}\`` : null;
       },
     },
@@ -673,8 +676,8 @@ const l5 = {
     {
       id: 'podvrh', title: 'Zkus si adresu vymyslet', on: 'notebook', window: 1,
       why: 'Hlavičky může poslat každý, i hráč. Tvař se, že jsi někdo jiný.',
-      command: `curl -H 'X-Forwarded-For: 192.0.2.99' http://${PLAY}/kdo`, parts: [['-H', 'přidej k požadavku vlastní hlavičku'], ['192.0.2.99', 'cizí adresa, kterou jsi si vymyslel']],
-      check: (S) => seen(S, 'notebook', `X-Forwarded-For: 192.0.2.99, ${ME}`), shows: [`X-Forwarded-For: 192.0.2.99, ${ME}`, `X-Real-IP: ${ME}`], done: 'vymyšlená adresa došla až k webu',
+      command: `curl -H 'X-Forwarded-For: ${LIE}' http://${PLAY}/kdo`, parts: [['-H', 'přidej k požadavku vlastní hlavičku'], [LIE, 'cizí adresa, kterou sis vymyslel']],
+      check: (S) => seen(S, 'notebook', `X-Forwarded-For: ${LIE}, ${ME}`), shows: [`X-Forwarded-For: ${LIE}, ${ME}`, `X-Real-IP: ${ME}`], done: 'vymyšlená adresa došla až k webu',
       result: 'Tvoje lež je v seznamu první a skutečná adresa až za ní. Web smí věřit jen té poslední, kterou připsal tvůj vlastní balancer. `X-Real-IP` nginx přepsal celou, takže v ní lež není.',
       link: ['MDN: bezpečnost X-Forwarded-For', 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#security_and_privacy_concerns'],
     },
@@ -708,7 +711,7 @@ const l5 = {
     {
       id: 'pomaly', title: 'Zaměstnej jeden server', on: 'notebook', window: 1,
       why: 'Stránka `/zebricek` se počítá 40 vteřin. Pusť ji na pozadí a hned pošli čtyři obyčejné požadavky.',
-      command: `curl -s http://${PLAY}/zebricek > /dev/null &\n${loop(4)}`, parts: [['> /dev/null', 'odpověď zahoď'], ['&', 'nech příkaz běžet na pozadí a vrať mi terminál'], [loop(4), 'čtyři rychlé požadavky, dokud ten pomalý běží']],
+      command: `curl -s http://${PLAY}/zebricek > /dev/null &\n${loop(4)}`, parts: [['> /dev/null', 'odpověď zahoď'], ['&', 'nech příkaz běžet na pozadí a vrať mi terminál; skutečný Bash k tomu vypíše ještě číslo úlohy'], [loop(4), 'čtyři rychlé požadavky, dokud ten pomalý běží']],
       check: (S) => busy(S) && poolOf(loaded(lb(S)), PLAY)?.method === 'least_conn' && seen(S, 'notebook', 'Tady web-0'), shows: [(S, output) => new Set(output.match(/web-0\d/g)).size === 1 && (output.match(/web-0\d/g) ?? []).length === 4], done: 'rychlé požadavky se zaměstnanému serveru vyhnuly',
       result: 'Všechny čtyři vyřídil jeden server, protože druhý počítal žebříček. Obyčejné střídání by na něj poslalo dva z nich.',
       link: ['nginx: nejmíň spojení', docs('http/load_balancing', 'nginx_load_balancing_with_least_connected')],
@@ -729,7 +732,7 @@ const l5 = {
       command: `ssh lb-01 sudo systemctl start nginx\ncurl http://${PLAY}`, parts: [['systemctl start nginx', 'pusť balancer'], ['curl', 'ověř, že hra odpovídá']],
       check: (S) => settled(S) && seen(S, 'notebook', 'Tady web-0'), shows: ['Tady web-0'], done: 'hra zase odpovídá',
       result: 'Všimni si, že chyba vypadala jinak než 502. Když neběží web, omluví se za něj balancer. Když neběží balancer, nemá se kdo ozvat.',
-      link: ['RFC 9568: VRRP, sdílená adresa', 'https://www.rfc-editor.org/rfc/rfc9568.html#section-1'],
+      link: ['systemctl(1): příkazy', 'https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html#commands'],
     },
     {
       id: 'sam', title: 'Teď sám: turnaj začíná za hodinu',

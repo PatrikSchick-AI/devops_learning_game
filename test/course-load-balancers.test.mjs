@@ -186,7 +186,7 @@ test('obvyklé chyby v nastavení kurz vysvětlí a oprava podle rady krok dokon
     [good.replace('10.0.0.11:8080;', '10.0.0.11:8080'), /Na předchozím řádku chybí středník, proto nginx bere `server`/],
     [good.replace('10.0.0.12:8080;', '10.0.0.12:8080'), /Nejčastěji chybí středník na řádku nad závorkou/],
     [good.replace('proxy_pass http://krypta;', 'proxy_pass krypta;'), /musí začínat `http:\/\/`/],
-    [good.replace('http://krypta;', 'http://kripta;'), /`kripta` není jméno žádné skupiny/],
+    [good.replace('http://krypta;', 'http://kripta;'), /lb-01 nezná `kripta`\. Buď je to překlep v adrese, nebo jméno skupiny/],
     [good.replace('http://krypta;', 'http://krypta:8080;'), /Za jméno skupiny `krypta` se port nepíše/],
     [good.replace('upstream krypta {', 'upstream krypta'), /chybí otevírací závorka/],
     [good.replace('upstream', 'upstraem'), /nejspíš překlep/],
@@ -222,6 +222,22 @@ test('nginx, který po restartu s chybou neběží, se dá podle rady zase pusti
   write(S, fixed.replace('10.0.0.12:8080;', '10.0.0.12:8080'));
   type(S, 'sudo systemctl reload nginx', 'curl http://play.krypta.example');
   assert.equal(course.view(S).step.id, 'oprava');
+});
+
+test('rady mluví o tom, co se opravdu stalo, i při překlepu v adrese a před prvním čtením logu', async () => {
+  const reading = await atStep('kdyz-server-spadne', 'log');
+  course.switchWindow(reading, 1);
+  type(reading, 'ssh lb-01');
+  assert.equal(reading.course.advice, null, 'log ještě nečetl, takže není co opravovat');
+  const direct = await atStep('jedny-dvere', 'zevnitr');
+  assert.match(output(direct, 'curl http://10.0.0.111:8080'), /after 3000 ms/);
+  assert.match(direct.course.advice, /v síti takový stroj není a v adrese je překlep/);
+  // Hlavička, která adresu nepřipisuje, ale přepisuje, by další krok s podvrženou adresou zavřela.
+  const headers = await atStep('skutecna-adresa', 'hlavicky');
+  write(headers, course.view(headers).step.file.text.replace('$proxy_add_x_forwarded_for', '$remote_addr'));
+  type(headers, LOAD);
+  assert.equal(course.view(headers).step.id, 'hlavicky');
+  assert.match(headers.course.advice, /X-Forwarded-For \$proxy_add_x_forwarded_for;/);
 });
 
 /** Všechny soubory světa, které patří hráči, tedy kromě logů a historie příkazů. */

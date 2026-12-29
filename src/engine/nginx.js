@@ -14,7 +14,7 @@ const SLOW = 40; // tak dlouho web počítá žebříček
 const LONG = 134; // tak dlouho čeká curl na stroj, který vůbec neodpovídá
 const REASONS = { 200: 'OK', 204: 'No Content', 301: 'Moved Permanently', 302: 'Moved Temporarily', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Temporarily Unavailable', 504: 'Gateway Time-out' };
 export const MAIN_TEXT = `user www-data;
-worker_processes auto;
+worker_processes 1;
 pid /run/nginx.pid;
 error_log ${LOGS.error};
 

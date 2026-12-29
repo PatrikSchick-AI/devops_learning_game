@@ -124,26 +124,25 @@ export const listeners = (S, host) => [
   ...Object.values(host.daemons).filter(({ active, port }) => active && port).map(({ bind, port, name, pid, body }) => ({ bind, port, name, pid, body, queue: 511 })),
   ...tunnels(S).filter(({ client }) => client === host.name).map(({ port }) => ({ bind: '127.0.0.1', port, name: 'ssh', pid: 4100, queue: 128 })),
 ];
-/** Pravidlo firewallu: `port` je text, třeba „80“, „80,8080“ nebo „90:95“, `from` odkud, `to` na kterou adresu stroje a `dev` kterou kartou. Null znamená, že na tom nezáleží. */
+/** Pravidlo firewallu: `port` je text, třeba „80“ nebo „80,8080“, `from` odkud, `to` na kterou adresu stroje a `dev` kterou kartou. Null znamená, že na tom nezáleží. */
 export const ruleOf = (port, more = {}) => ({ action: 'allow', port: port && String(port), proto: null, from: null, to: null, dev: null, name: null, v6: false, ...more });
 const within = (ip, net) => !net || inNet(ip, parseNet(net).ip, parseNet(net).len);
-const covers = (ports, port) => !ports || ports.split(',').some((one) => { const [from, to = from] = one.split(':').map(Number); return port >= from && port <= to; });
 /** Pravidla, která sedí na nové spojení TCP z adresy `src` na adresu `ip`. Platí první z nich, a když nesedí žádné, spojení se zahodí. */
-export const rulesFor = (host, src, ip, port) => host.fire.rules.filter((one) => !one.v6 && one.proto !== 'udp' && covers(one.port, port) && within(src, one.from) && within(ip, one.to) && [null, cardWith(host, ip)].includes(one.dev));
+export const rulesFor = (host, src, ip, port) => host.fire.rules.filter((one) => !one.v6 && one.proto !== 'udp' && (!one.port || one.port.split(',').includes(String(port))) && within(src, one.from) && within(ip, one.to) && [null, cardWith(host, ip)].includes(one.dev));
 const judge = (host, ...call) => (host.fire.on ? rulesFor(host, ...call)[0]?.action ?? 'deny' : 'allow');
 
-/** Jak dopadne spojení TCP: cesta a k ní `state`: open, refused, timeout, noroute nebo unreachable. Svět se přitom nemění. */
-export function dial(S, from, ip, port) {
+/** Jak dopadne spojení TCP: cesta a k ní `state`: open, refused, timeout, noroute nebo unreachable. Svět se přitom nemění. S `as` se firewall ptá, jako by volal někdo jiný ze stejného místa. */
+export function dial(S, from, ip, port, as = null) {
   const path = trip(S, from, ip);
   if (path.fail) return { ...path, state: { network: 'unreachable', host: 'noroute', silence: 'timeout' }[path.fail] };
   const { at, local, seen } = path;
   if (!at.net) return { ...path, state: at.web?.[port] ? 'open' : 'refused', body: at.web?.[port] };
-  const verdict = local ? 'allow' : judge(at, seen, ip, port);
+  const verdict = local ? 'allow' : judge(at, as ?? seen, ip, port);
   const socket = listeners(S, at).find((one) => one.port === port && ['0.0.0.0', ip].includes(one.bind));
   const state = verdict === 'deny' ? 'timeout' : verdict === 'reject' || !socket ? 'refused' : 'open';
   return { ...path, state, socket, ...(state === 'open' ? { body: socket.body?.replace('{ip}', seen) } : {}) };
 }
-export const opens = (S, from, ip, port) => dial(S, S.hosts[from], ip, port).state === 'open';
+export const opens = (S, from, ip, port, as) => dial(S, S.hosts[from], ip, port, as).state === 'open';
 /** Adresa jména nebo čísla: čísla rovnou, jména jen z /etc/hosts. DNS tyhle lekce nemají. */
 export const addressIn = (host, name) => (isIp(name) ? name : name === 'localhost' ? '127.0.0.1' : hostsRows(host, name.toLowerCase()).find(({ ip }) => isIp(ip))?.ip ?? null);
 

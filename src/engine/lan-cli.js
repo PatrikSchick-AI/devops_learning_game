@@ -447,19 +447,21 @@ function parseRule([...words]) {
     if (!words.length) return rule.dev ? rule : { error: 'ERROR: Invalid interface clause' };
   }
   const port = (word) => { const known = Object.keys(PORTS).find((one) => PORTS[one] === word) ?? word; return /^\d+$/.test(known) && Number(known) > 0 && Number(known) < 65536 ? String(Number(known)) : null; };
-  /** Víc portů najednou, „80,8080“ nebo „90:95“, a proč to nejde. Chtějí protokol a ufw si je srovná podle velikosti. */
-  const many = (word, proto) => {
-    const ranges = word.split(',').map((one) => one.split(':'));
-    if (!/^\d+(:\d+)?(,\d+(:\d+)?)*$/.test(word)) return { error: 'ERROR: Port ranges must be numeric' };
-    if (ranges.some(([from, to]) => port(from) === null || (to && (port(to) === null || Number(from) >= Number(to))))) return { error: 'ERROR: Bad port' };
-    return proto ? { ...rule, proto, port: word.split(',').sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).join() } : { error: "ERROR: Must specify 'tcp' or 'udp' with multiple ports" };
+  /** Víc portů najednou, „80,8080“. Chtějí protokol, smí jich být 15 a ufw si je srovná podle velikosti. */
+  const many = (word, proto, bad = 'ERROR: Bad port') => {
+    const all = word.split(',');
+    if (word.includes(':')) return { error: 'simulátor: ufw tu neumí rozsah portů, nic se nezměnilo' };
+    if (!all.every((one) => /^\d+$/.test(one))) return { error: 'ERROR: Port ranges must be numeric' };
+    if (all.length > 15 || !all.every(port)) return { error: bad };
+    return proto ? { ...rule, proto, port: all.sort((a, b) => a - b).join() } : { error: "ERROR: Must specify 'tcp' or 'udp' with multiple ports" };
   };
   if (words.length === 1 && words[0] !== 'from' && !rule.dev) {
     const [word, proto = null, more] = words[0].split('/');
     if (Object.hasOwn(PROFILE, words[0])) return { ...rule, port: PROFILE[words[0]], proto: 'tcp', name: words[0] };
-    if (/^\d+[:,]/.test(word) && (!proto || ['tcp', 'udp'].includes(proto))) return many(word, proto);
+    const odd = more !== undefined || (proto && !['tcp', 'udp'].includes(proto));
+    if (/[:,]/.test(word)) return odd ? { error: 'ERROR: Bad port' } : many(word, proto);
     if (port(word) === null) return { error: /^\d+$/.test(word) ? 'ERROR: Bad port' : `ERROR: Could not find a profile matching '${words[0]}'` };
-    if (more !== undefined || (proto && !['tcp', 'udp'].includes(proto))) return { error: 'ERROR: Bad port' };
+    if (odd) return { error: 'ERROR: Bad port' };
     return { ...rule, port: port(word), proto: proto ?? (/^\d+$/.test(word) ? null : 'tcp') };
   }
   if (words[0] === 'on') return { error: "ERROR: Invalid token 'on'" };
@@ -481,13 +483,13 @@ function parseRule([...words]) {
       if (given.len < 32 && given.ip !== networkOf(given.ip, given.len)) rule.changed = true;
     } else if (key === 'port') {
       if (!to) return { error: 'simulátor: port za adresou odesílatele je port, ze kterého volá. Ten skoro nikdy nechceš, napiš „to any port“' };
-      if ((rule.port = /^\d+[:,]/.test(value) ? value : port(value)) === null) return { error: `ERROR: Bad port '${value}'` };
+      if ((rule.port = /[:,]/.test(value ?? '') ? value : port(value)) === null) return { error: `ERROR: Bad port '${value}'` };
     } else if (key === 'proto') {
       if (!['tcp', 'udp'].includes(value)) return { error: 'ERROR: Unsupported protocol \'' + value + '\'' };
       rule.proto = value;
     }
   }
-  return /[:,]/.test(rule.port ?? '') ? many(rule.port, rule.proto) : rule;
+  return /[:,]/.test(rule.port ?? '') ? many(rule.port, rule.proto, `ERROR: Bad port '${rule.port}'`) : rule;
 }
 
 function ufwStatus(ctx, how) {
@@ -589,17 +591,22 @@ function after(S, held) {
 const whole = (S, model) => wholeLan(S, model) && windowsOf(S).every(({ mode }) => !mode?.capture || (DUMP(mode) && Object.hasOwn(S.hosts[mode.host] ?? {}, 'net')));
 
 const NOT_HERE = 'lekce si vystačí s tím, co ukazují';
+/** Číslo s nulou na začátku čtou skutečné nástroje osmičkově, takže by volaly jinam: 10.0.0.012 je 10.0.0.10. */
+const decimal = (name, run) => (ctx, args) => {
+  const odd = args.find((word) => (word.match(/\d+(\.\d+){3}/g) ?? []).some((ip) => /(^|\.)0\d/.test(ip)));
+  return odd ? unable(ctx, name, `adresu s nulou na začátku čísla, tedy „${odd}“`) : run(ctx, args);
+};
 /** Co téma o síti přidává do simulátoru. */
 export const LAN = {
   services, whole, reach, after,
   commands: {
-    ip: { help: 'karty a adresy (ip addr), cesty (ip route), sousedé (ip neigh)', run: ip },
-    ping: { help: 'zeptá se stroje, jestli odpovídá: ping -c 3 adresa', run: ping },
-    tracepath: { help: 'ukáže směrovače po cestě: tracepath -n adresa', run: tracepath },
-    curl: { help: 'stáhne stránku: curl --connect-timeout 3 http://adresa:port', run: curl },
-    nc: { help: 'zkusí, jestli je port otevřený: nc -zv adresa port', run: nc },
+    ip: { help: 'karty a adresy (ip addr), cesty (ip route), sousedé (ip neigh)', run: decimal('ip', ip) },
+    ping: { help: 'zeptá se stroje, jestli odpovídá: ping -c 3 adresa', run: decimal('ping', ping) },
+    tracepath: { help: 'ukáže směrovače po cestě: tracepath -n adresa', run: decimal('tracepath', tracepath) },
+    curl: { help: 'stáhne stránku: curl --connect-timeout 3 http://adresa:port', run: decimal('curl', curl) },
+    nc: { help: 'zkusí, jestli je port otevřený: nc -zv adresa port', run: decimal('nc', nc) },
     ss: { help: 'porty a spojení: ss -tlnp kdo poslouchá, ss -tan všechna spojení', run: ss },
-    tcpdump: { help: 'ukáže pakety na kartě: sudo tcpdump -n -i eth0 port 80', run: tcpdump },
+    tcpdump: { help: 'ukáže pakety na kartě: sudo tcpdump -n -i eth0 port 80', run: decimal('tcpdump', tcpdump) },
     hostname: { help: 'na kterém stroji jsi; -I ukáže jeho adresy', run: (ctx, args) => (args.length && args.join() !== '-I' ? unable(ctx, 'hostname', args.join(' ')) : show(ctx, 'hostname', `${args.length ? ctx.H.net.cards.flatMap(({ addrs }) => addrs.map((one) => one.ip)).join(' ') : ctx.host}\n`)) },
     ufw: { help: 'firewall: sudo ufw status, allow, delete, enable', on: (host) => host !== 'notebook', run: ufw },
   },

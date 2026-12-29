@@ -56,7 +56,8 @@ test('na začátku úkolu platí jen to, co má vydržet, a zkratka cíl nespln�
     'port-a-program': ['---', ['exit', LOCAL], '---', ['^C', 'ssh vps-02', sed('hra', '8080', '8081'), restart('hra'), restart('chat')], '--+', [sed('databaze', '0.0.0.0', '127.0.0.1'), restart('databaze')], '--+'],
     // Hlídač připojený k jinému programu a stav otevřený do světa.
     'podani-ruky': ['-+', [okno(1), "ssh vps-02 \"sudo sed -i 's/9000/80/' /etc/krypta/hlidac.conf; sudo systemctl restart hlidac\""], '-+', [sed('stav', '10.0.0.11', '0.0.0.0'), restart('stav')], '--', ['sudo systemctl stop stav'], '--'],
-    'odmitnuti-a-ticho': ['--+', ['sudo ufw disable'], '+--', ['sudo ufw enable', 'y', 'sudo ufw delete allow 22/tcp'], '---', ['sudo ufw allow 22', 'sudo ufw delete allow 5432', 'sudo ufw allow 5432/tcp'], '--+'],
+    // Pro všechny znamená pro všechny: ani pravidlo jen pro notebook, ani databáze schovaná jen před ním.
+    'odmitnuti-a-ticho': ['--+', ['sudo ufw disable'], '+--', ['sudo ufw enable', 'y', 'sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], '--+', ['sudo ufw delete allow 5432', 'sudo ufw deny from 198.51.100.7 to any port 5432', 'sudo ufw allow 5432'], '--+', ['sudo ufw delete allow 22/tcp'], '---', ['sudo ufw allow 22', 'sudo ufw delete allow 5432', 'sudo ufw allow 5432/tcp'], '--+'],
     'stavy-spojeni': ['----', ['sudo ufw disable'], '----', ['sudo ufw enable', 'y', 'sudo systemctl stop hra'], '----', ['sudo systemctl start hra'], '---+'],
   };
   assert.deepEqual(Object.keys(cases), LESSONS.map(({ id }) => id));
@@ -86,7 +87,7 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['adresa-a-sit', 'odebrat', ['sudo ip addr del 10.0.0.11/24 dev eth1'], /Vrať ji: `sudo ip addr add 10\.0\.0\.11\/24 dev eth1`/],
     ['adresa-a-sit', 'odebrat', ['sudo ip addr del 203.0.113.11/24 dev eth0'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
     ['vnitrni-a-verejne', 'nastaveni', ['exit', 'ssh vps-01', sed('statistiky', '203.0.113.12', '10.0.0.12')], /Restartuj ho/],
-    ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.0/24 via 203.0.113.1'], /`ip route replace`/],
+    ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.0/24 via 203.0.113.1'], /`sudo ip route replace 10\.0\.50\.0\/24 via 10\.0\.0\.1`/],
     ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.10/24 via 10.0.0.1'], /adresa celé sítě/],
     ['cesta-ven', null, ['exit', 'ssh vps-02'], /Přihlas se na vps-01 a tam napiš `ssh vps-02`/],
     // vps-02 je zvenku nedostupný už od začátku, takže chybějící adresa na vps-01 není konec, jde vrátit.
@@ -99,7 +100,7 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['podani-ruky', 'odposlech', ['ssh vps-01', 'sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /s `-c 3`/],
     ['podani-ruky', 'odposlech', [okno(2), 'ssh vps-01', 'sudo tcpdump -n -i eth0 -c 3 tcp port 80'], /drží druhé okno/],
     ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth1 -c 10 tcp port 80'], /poslouchá na `eth1`/],
-    ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /S `-c 1` skončí.*s `-c 10`/],
+    ['podani-ruky', 'cely-hovor', ['sudo tcpdump -n -i eth0 -c 1 tcp port 80'], /`-c 1`, ale další krok počítá.*s `-c 10`/],
     ['podani-ruky', 'zavreny-port', ['sudo tcpdump -n -i eth1 -c 2 tcp port 8099'], /poslouchá na `eth1`/],
     ['podani-ruky', 'tri-pakety', [okno(1), course.interrupt, okno(2), 'curl http://203.0.113.11'], /`tcpdump` neběží/],
     ['podani-ruky', 'data-a-konec', ['curl https://203.0.113.11:80'], /mluví http, ne https/],
@@ -110,10 +111,27 @@ test('po běžné chybě rada pojmenuje, co se stalo, a řekne, jak dál', async
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432/tcp'], /pouští k databázi každého/],
     ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto tcp', 'sudo ufw status'], /`allow 5432` platí pořád taky.*`sudo ufw delete allow 5432`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw enable', '', 'sudo ufw enable', 'n'], /na otázku odpověz `y`\.$/],
-    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/udp'], /nepouští SSH, to je TCP na portu 22.*`sudo ufw allow 22\/tcp`/],
-    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y'], /Dokud jsi připojený, povol ho: `sudo ufw allow 22\/tcp`/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/udp'], /nepustí přes SSH, to je TCP na portu 22.*`sudo ufw allow 22\/tcp`/],
+    // Rada zapnout firewall platí, jen když ho pak hráč doopravdy projde.
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/udp', 'sudo ufw enable', 'n'], /nepustí přes SSH.*`sudo ufw allow 22\/tcp`/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow from 198.51.100.7 to any port 22 proto tcp'], /SSH je povolené/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw deny 22', 'sudo ufw allow 22/tcp'], /zakazuje.*`sudo ufw delete deny 22`/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw deny 22', 'sudo ufw delete allow 22/tcp'], /smaž pravidlo.*`sudo ufw delete deny 22`/],
+    // Překlep v síti nebo protokolu: pravidlo nepustí nikoho a kolegovo se nesmí smazat s tím, že je hotovo.
+    ['odmitnuti-a-ticho', null, ['sudo ufw allow from 10.0.1.0/24 to any port 5432 proto tcp'], /nepustí nikoho.*Volá vps-02 z adresy 10\.0\.0\.12/],
+    ['odmitnuti-a-ticho', 'jen-sousedi', ['ssh vps-02', 'sudo ufw allow from 10.0.0.0/24 to any port 5432 proto udp'], /nepustí nikoho.*přes TCP/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw allow 80/udp'], /nepustí nikoho.*Má to být TCP/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw allow 80,8080'], /chce i protokol/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw allow proto tcp from 198.51.100.7 to any port 80,8080'], /port 80 na vps-01 se dostaneš ty, ale ostatní z internetu ne.*`sudo ufw allow 80\/tcp`/],
+    ['port-a-program', 'kdo-posloucha', ['ssh vps-01', 'sudo ss -tln'], /volba `-p`/],
+    // Rada s dalším příkazem řekne i stroj, když hráč mezitím odešel jinam.
+    ['port-a-program', 'prenastav', ['ssh vps-01', sed('stav', '127.0.0.1', '0.0.0.0'), restart('stav'), 'exit', 'ssh vps-02'], /`sudo ss -tlnp`.*Patří to na vps-01, teď jsi na vps-02.*`exit`.*`ssh vps-01`/],
+    ['port-a-program', 'prenastav', ['ssh vps-01', sed('stav', '127.0.0.1', '0.0.0.0'), restart('stav'), 'exit'], /`sudo ss -tlnp`.*teď jsi na notebooku.*`ssh vps-01`/],
+    // Nula na začátku čísla znamená pro skutečné nástroje jiné číslo, takže ji simulátor nesmí mlčky přejít.
+    ['cesta-ven', 'pridat-cestu', ['sudo ip route add 10.0.50.0/24 via 10.0.00.1'], /neumí adresu s nulou na začátku čísla/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y'], /Dokud jsi na vps-01 připojený, povol ho: `sudo ufw allow 22\/tcp`/],
     ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw enable', 'y', 'exit'], /Na vps-01 už se odnikud nepřihlásíš.*„Od začátku“/],
-    ['odmitnuti-a-ticho', null, ['sudo ufw deny 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432'], /`deny 5432`.*platí první, které sedí/],
+    ['odmitnuti-a-ticho', null, ['sudo ufw deny 5432', 'sudo ufw allow from 10.0.0.0/24 to any port 5432'], /`deny 5432`.*Platí první, které sedí/],
     ['stavy-spojeni', null, ['sudo ufw disable'], /Firewall na vps-01 je vypnutý/],
     ['stavy-spojeni', null, ['exit', 'ssh vps-02', sed('hra', '127.0.0.1', '10.0.0.12'), restart('hra'), 'sudo ufw allow 8080/tcp'], /hra poslouchá jen na 10\.0\.0\.12:8080/],
     ['stavy-spojeni', 'restart', [restart('hra')], /Restart se povedl\. Teď se podívej/],
@@ -176,7 +194,7 @@ test('vynechaný řádek kroku, zapomenuté sudo ani jiný stroj nepošle hráč
 test('o firewallu rozhoduje, koho pravidlo opravdu pustí, ne jak je napsané', async () => {
   // [pravidlo s portem P, pustí každého, pustí jen vnitřní síť]
   const rules = [
-    ['P', true, false], ['P/tcp', true, false], ['P,9999/tcp', true, false], ['5000:9000/tcp', true, false], ['from any to any port P', true, false], ['from 0.0.0.0/0 to any port P proto tcp', true, false], ['in on eth0 to any port P', true, false], ['to 203.0.113.12 port P', true, false],
+    ['P', true, false], ['P/tcp', true, false], ['P,9999/tcp', true, false], ['from any to any port P', true, false], ['from 0.0.0.0/0 to any port P proto tcp', true, false], ['in on eth0 to any port P', true, false], ['to 203.0.113.12 port P', true, false],
     ['P/udp', false, false], ['from 198.51.100.7 to any port P', false, false], ['from 10.0.10.0/24 to any port P', false, false],
     ['from 10.0.0.0/24 to any port P', false, true], ['from 10.0.0.11 to any port P proto tcp', false, true], ['from 10.0.0.0/8 to any port P', false, true], ['in on eth1 to any port P', false, true], ['from 10.0.0.11 to 10.0.0.12 port P', false, true], ['from 10.0.0.0/24', false, true],
   ];
@@ -198,7 +216,13 @@ test('výklad neplatí za popis výpisu, který hráč nemá před sebou', async
   const cases = [
     ['adresa-a-sit', 'soused', ['ping -c 12 192.168.1.30'], null], ['stavy-spojeni', 'navazane', ['ssh vps-01', 'ss -ta'], null], ['stavy-spojeni', 'syn-sent', ['ssh vps-02', 'sudo ss -tanp'], null], ['stavy-spojeni', 'restart', ['sudo systemctl restart hra', 'sudo ss -tanp'], null],
     ['stavy-spojeni', 'time-wait', ['exit', 'curl https://203.0.113.11:80', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/], ['stavy-spojeni', 'time-wait', ['exit', 'curl http://203.0.113.11:8080', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/],
-    ['podani-ruky', 'odposlech', ['ssh vps-01', `${DUMP} -c 4 tcp port 80`], /S `-c 4` `tcpdump` sám neskončí.*s `-c 3`/], ['podani-ruky', 'cely-hovor', [`${DUMP} tcp port 80`], /Bez `-c` `tcpdump` sám neskončí.*s `-c 10`/], ['podani-ruky', 'zavreny-port', [`${DUMP} -c 20 tcp port 8099`], /sám neskončí/],
+    ['podani-ruky', 'odposlech', ['ssh vps-01', `${DUMP} -c 4 tcp port 80`], /`-c 4`, ale další krok počítá s tím, že paketů bude 3.*s `-c 3`/], ['podani-ruky', 'cely-hovor', [`${DUMP} tcp port 80`], /Bez `-c` `tcpdump` sám neskončí.*s `-c 10`/], ['podani-ruky', 'zavreny-port', [`${DUMP} -c 20 tcp port 8099`], /paketů bude 2/],
+    // Jiný stav, jen zkouška portu a spojení, které mezitím vypršelo.
+    ['stavy-spojeni', 'restart', ['sudo systemctl restart hra', 'sudo ss -tanp state established'], null], ['stavy-spojeni', 'restart', ['sudo systemctl restart hra', 'sudo ss -tanp state time-wait'], null], ['stavy-spojeni', 'time-wait', ['exit', 'curl http://203.0.113.11', 'ss -tan state time-wait'], null],
+    ['stavy-spojeni', 'time-wait', ['exit', 'nc -zv 203.0.113.11 80', 'ss -tan'], /`curl http:\/\/203\.0\.113\.11`/], ['stavy-spojeni', 'time-wait', ['exit', 'curl http://203.0.113.11', 'sleep 61', 'ss -tan', 'ss -tan'], /vydrží jen minutu.*znovu a hned po něm `ss -tan`\.$/],
+    ['odmitnuti-a-ticho', 'zapnout', ['exit', 'ssh vps-01', 'sudo ufw allow 22/tcp', 'sudo ufw --force enable'], null], ['podani-ruky', 'tri-pakety', [okno(1), course.interrupt, `${DUMP} -c 5 tcp port 80`, okno(2), 'curl http://203.0.113.11'], null],
+    // Adresa, na které program poslouchá, smí být i jedna konkrétní.
+    ['port-a-program', 'prenastav', ['ssh vps-01', sed('stav', '127.0.0.1', '203.0.113.11'), restart('stav'), 'sudo ss -tlnp'], null],
   ];
   for (const [lesson, id, lines, advice] of cases) {
     const S = play(await atStep(lesson, id), lines);
@@ -222,6 +246,10 @@ test('co výklad tvrdí o chybách, platí i v simulaci', async () => {
   assert.match(output(T, 'ip route get 10.0.0.12'), /via 203\.0\.113\.1/);
   assert.match(said('adresa-a-sit', 'pridat'), /`\/32`.*Kdyby na kartě nebyla ještě ta první/);
   assert.match(said('podani-ruky', 'cely-hovor'), /`listening on eth0`/);
+  // Kdo povolí web rovnou s SSH, tomu web po zapnutí firewallu dál odpovídá.
+  const W = play(await atStep('odmitnuti-a-ticho', 'zapnout'), ['exit', 'ssh vps-01', 'sudo ufw allow 22,80/tcp', 'sudo ufw enable', 'y', 'exit']);
+  assert.match(output(W, 'curl http://203.0.113.11'), /Tady vps-01/);
+  assert.match(said('odmitnuti-a-ticho', 'zapnout'), /zvenku neodpoví, dokud nepovolíš i port 80/);
 });
 
 test('rada v posledním úkolu netvrdí o hře nic, co neplatí', async () => {
@@ -309,6 +337,6 @@ test('co simulátor sítě neumí, to řekne a nic nezmění', () => {
   type(S, 'ssh vps-01');
   const world = () => JSON.stringify([S.hosts['vps-01'].net.routes, S.hosts['vps-01'].net.cards, S.hosts['vps-01'].fire]);
   const before = world();
-  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'ping -c 22 10.0.0.12', 'ping -i 0.2 10.0.0.12', 'sudo ufw allow out 80', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
+  for (const line of ['ip -6 addr', 'sudo ip link set eth1 down', 'sudo ip route add 10.9.0.0/24 via 10.0.0.1 metric 5', 'sudo ip addr flush dev eth1', 'ping -f 10.0.0.12', 'ping -c 22 10.0.0.12', 'ping -i 0.2 10.0.0.12', 'sudo ufw allow out 80', 'tracepath 10.0.0.12', 'ss -u', 'ss -tan dst 10.0.0.12', 'sudo ufw allow 80:90/tcp', 'sudo tcpdump -n -w x', 'sudo tcpdump -n udp', 'sudo tcpdump -n -i any', 'sudo tcpdump -n', 'nc 10.0.0.12 80', 'sudo ufw limit 22', 'sudo ufw default allow incoming', 'sudo ufw reset', 'traceroute 10.0.0.12', 'ifconfig', 'sudo iptables -L']) assert.match(output(S, line), /^simulátor: /, line);
   assert.equal(world(), before);
 });

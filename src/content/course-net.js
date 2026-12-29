@@ -4,8 +4,8 @@ import * as vfs from '../engine/fs.js';
 import { HOME, addServer, allow, clientConfig, emptyWorld, entry, giveKey, know } from '../engine/courseworld.js';
 import { newBlob, saveKey } from '../engine/sshkeys.js';
 import { remember, windowsOf } from '../engine/openssh.js';
-import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, lookup, opens, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
-import { LAN } from '../engine/lan-cli.js';
+import { BACKUP, GATE, PUBLIC_HOME, addDaemon, callers, cardOf, confText, inNet, lookup, opens, rulesFor, startLan, stopDaemon, trip, wired } from '../engine/lan.js';
+import { LAN, ruleText } from '../engine/lan-cli.js';
 import { isIPv4 as isIp } from '../engine/net.js';
 
 // ---------------------------------------------------------------- odkazy
@@ -97,7 +97,9 @@ export function warning(S) {
   const gone = lost(S);
   if (gone && !(S.course.backup && lost(S.course.backup) === gone)) return `Na ${gone} už se odnikud nepřihlásíš, změna sítě nebo firewallu ti vzala cestu. Ve skutečnosti by pomohla jen konzole u poskytovatele, tady to vrátí tlačítko ${RETRY(S, lost)}.`;
   const name = shut(S);
-  return name && !gone ? `Firewall na ${name} teď zahodí každé nové přihlášení přes SSH. Dokud jsi připojený, povol ho: \`sudo ufw allow 22/tcp\`.` : null;
+  if (!name || gone) return null;
+  const [rule] = rulesFor(S.hosts[name], PUBLIC_HOME, IP[name], 22);
+  return `Firewall na ${name} teď z notebooku nepustí žádné nové přihlášení přes SSH. Dokud jsi na ${name} připojený, ${rule ? `smaž pravidlo, které ho zakazuje, \`sudo ufw delete ${ruleText(rule)}\`, a pak ho povol: ` : 'povol ho: '}\`sudo ufw allow 22/tcp\`.`;
 }
 /** Server, který si vzal adresu toho druhého. Odpovídá pak sám sobě a na druhý se nikdo nedostane. */
 function doubled(S) {
@@ -119,6 +121,13 @@ function rowsOf({ command, on, from }) {
     return one;
   });
 }
+const way = (here, host) => (here === 'notebook' ? `Nejdřív se přihlas: \`ssh ${host}\`.` : `Příkazem \`exit\` se vrať na notebook${host === 'notebook' ? '' : ` a tam napiš \`ssh ${host}\``}.`);
+/** Rada posílá hráče na řádek kroku, který patří na jiný stroj. Kroky s `on` to říkají samy, tyhle začínají přihlášením. */
+function onHost(S, step, said) {
+  const here = S.shell.at(-1).host;
+  const away = said && !step.on && rowsOf(step).find(({ row, host, moves }) => !moves && host && host !== here && said.includes(`\`${row}\``));
+  return away ? `${said} Patří to na ${away.host}, teď jsi na ${here === 'notebook' ? 'notebooku' : here}. ${way(here, away.host)}` : said;
+}
 /** Hráč napsal řádek kroku, ale na jiném stroji nebo bez `sudo`, vynechal některý před ním, nebo nezměnil soubor, který k němu patří. */
 function slip(S, step) {
   const rows = rowsOf(step);
@@ -128,8 +137,7 @@ function slip(S, step) {
   const { host } = rows[at];
   const here = S.shell.at(-1).host;
   if (host && host !== here) {
-    if (here === 'notebook') return `Tohle proběhlo na notebooku, patří to na ${host}. Nejdřív se přihlas: \`ssh ${host}\`.`;
-    return `Tohle proběhlo na ${here}, patří to na ${host}. Příkazem \`exit\` se vrať na notebook${host === 'notebook' ? '' : ` a tam napiš \`ssh ${host}\``}.`;
+    return `Tohle proběhlo na ${here === 'notebook' ? 'notebooku' : here}, patří to na ${host}. ${way(here, host)}`;
   }
   if (rows[at].row !== typed) return `Chybí \`sudo\`. Bez něj příkaz nesmí nic měnit a nevidí cizí programy. Celý je \`${rows[at].row}\`.`;
   const skipped = rows.slice(0, at).find(({ row, moves }) => !moves && !S.history.some((line) => line.trim() === row));
@@ -152,7 +160,7 @@ export function advice(S, step, output) {
   if (broken(S) && /Could not resolve hostname|Permission denied \(publickey|Bad (owner|configuration)/.test(output)) return `Klíč nebo zkratky v \`~/.ssh\` na notebooku nejsou jako na začátku a bez nich se na servery nedostaneš. Vrátí je tlačítko ${RETRY(S, broken)}.`;
   const away = /ssh: connect to host (\S+) port 22: Connection timed out/.exec(output)?.[1];
   if (away === IP['vps-02'] && lets(S, 'vps-02')) return opens(S, 'vps-01', INNER['vps-02'], 22) ? 'Zvenku se na vps-02 teď nedostaneš, vnitřní sítí ano. Přihlas se na vps-01 a tam napiš `ssh vps-02`.' : 'Na vps-02 teď nevede cesta zvenku ani z vps-01. Začni na vps-01 a podívej se, jakou má na `eth1` adresu.';
-  return warning(S) ?? doubled(S) ?? step.advice?.(S, output) ?? slip(S, step);
+  return warning(S) ?? doubled(S) ?? onHost(S, step, step.advice?.(S, output)) ?? slip(S, step);
 }
 /** Co znamenají hlášky síťových nástrojů. První shoda platí. */
 export const ERRORS = [
@@ -173,7 +181,8 @@ export const ERRORS = [
   [/: Address already in use/, 'Na tomhle portu už poslouchá jiný program. Který, ukáže `sudo ss -tlnp`.'],
   [/Job for (\S+)\.service failed/, (match) => `Služba se nespustila. Proč, řekne \`systemctl status ${match[1]}\`.`],
   [/Failed to \w+ (\S+)\.service: .*(?:authentication|Access denied)/i, 'Služby smí spouštět jen správce. Dej na začátek příkazu `sudo`.'],
-  [/ERROR: (?:Invalid syntax|Bad port|Bad source address|Wrong number|Need 'to'|Unsupported protocol)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Pro všechny má tvar `allow 80/tcp`, jen pro jednu síť `allow from 10.0.0.0/24 to any port 80 proto tcp`.'],
+  [/Must specify 'tcp' or 'udp'/, 'Víc portů v jednom pravidle chce i protokol, třeba `allow 80,8080/tcp`.'],
+  [/ERROR: (?:Invalid syntax|Bad port|Port ranges|Bad source address|Wrong number|Need 'to'|Unsupported protocol)|Could not find a profile/, 'Tomuhle pravidlu `ufw` nerozumí. Pro všechny má tvar `allow 80/tcp`, jen pro jednu síť `allow from 10.0.0.0/24 to any port 80 proto tcp`.'],
   [/Could not delete non-existent rule$/m, 'Takové pravidlo tu není. Musí být napsané stejně jako v `sudo ufw status`.'],
   [/ssh: connect to host \S+ port \d+: Connection timed out/, 'Nikdo neodpověděl. Buď je v adrese překlep, nebo na server vede jiná cesta, nebo spojení zahazuje firewall.'],
   [/No route to host|Destination Host Unreachable/, 'Neozval se ten, komu měl stroj paket předat. Když je adresa v jeho síti, cíl je vypnutý nebo má jinou adresu. Když je mimo ni, neodpovídá směrovač. Který to je, ukáže `ip route get` s tou adresou.'],
@@ -382,7 +391,7 @@ function pathTrouble(S, name) {
   const { routes } = S.hosts[name].net;
   const backup = routes.find(({ to }) => to !== 'default' && inNet(BACKUP, to.split('/')[0], Number(to.split('/')[1])));
   if (gateOf(S, name) !== GATE.pub) return !routes.some(({ to }) => to === 'default') ? `${name} nemá výchozí bránu, takže neví, kudy odpovídat do internetu.` : !gateOf(S, name) ? `Výchozí cesta na ${name} nemá bránu, takže stroj hledá celý internet rovnou na drátě. Chybí v ní \`via ${GATE.pub}\`.` : gateOf(S, name) === GATE.priv ? `Výchozí brána na ${name} je vnitřní směrovač. Ten do internetu nevede, brána ven je ${GATE.pub}.` : `Výchozí brána na ${name} je ${gateOf(S, name)}. Má být ${GATE.pub}.`;
-  if (backup && !viaInner(S, name)) return backup.to.endsWith('/32') ? `V tabulce cest na ${name} je řádek ${backup.to.replace('/32', '')} bez lomítka, to je jediný stroj, ne síť. Smaž ho a přidej ${BACKUPS}.` : `Cesta do ${BACKUPS} vede na ${name} přes ${backup.via ?? 'kartu přímo'}, ale k zálohám pouští jen vnitřní směrovač ${GATE.priv}. Přepíše ji \`ip route replace\`.`;
+  if (backup && !viaInner(S, name)) return backup.to.endsWith('/32') ? `V tabulce cest na ${name} je řádek ${backup.to.replace('/32', '')} bez lomítka, to je jediný stroj, ne síť. Smaž ho a přidej ${BACKUPS}.` : `Cesta do ${BACKUPS} vede na ${name} přes ${backup.via ?? 'kartu přímo'}, ale k zálohám pouští jen vnitřní směrovač ${GATE.priv}. Přepiš ji: \`sudo ip route replace ${BACKUPS} via ${GATE.priv}\`.`;
   return null;
 }
 const l3 = {

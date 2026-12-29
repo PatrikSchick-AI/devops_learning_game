@@ -1,12 +1,12 @@
 // Kurz Git: sedm lekcí od prvního commitu přes větve a konflikt po pull request. Každý závěrečný úkol má vlastní složku s vlastním repozitářem.
 // Výpisy v textech odpovídají Gitu 2.43 a gh 2.45 z Ubuntu 24.04, server je vymyšlený a adresy končí na .example (RFC 2606 a RFC 5737).
 import * as vfs from '../engine/fs.js';
-import { HOME, allow, emptyWorld, giveKey, know, note } from '../engine/courseworld.js';
+import { HOME, allow, emptyWorld, giveKey, know } from '../engine/courseworld.js';
 import { putAside } from '../engine/services.js';
 import { newBlob } from '../engine/sshkeys.js';
 import { fits, nullable } from '../engine/course-save.js';
 import { commitAt, contains, filesAt, get, isRepo, mergeFiles, namesOf, newRepo, reach, saveCommit, saveText, subject, textOf, tip } from '../engine/vcs.js';
-import { GLOBAL, LOCAL, advance, checkout, lay, merge, pending, setting, survey } from '../engine/vcs-work.js';
+import { GLOBAL, advance, checkout, lay, merge, pending, setting, survey } from '../engine/vcs-work.js';
 import { git } from '../engine/vcs-cli.js';
 import { adopt, gh } from '../engine/vcs-remote.js';
 import { explain } from './course-errors.js';
@@ -19,7 +19,6 @@ const doc = (page, anchor = '_description') => `https://git-scm.com/docs/${page}
 const option = (page, name) => doc(page, `Documentation/${page}.txt-${name}`);
 const book = (chapter, anchor) => `https://git-scm.com/book/cs/v2/${encodeURIComponent(chapter)}${anchor ? `#${anchor}` : ''}`;
 const RECORD = 'Základy-práce-se-systémem-Git-Nahrávání-změn-do-repozitáře';
-const REMOTES = 'Základy-práce-se-systémem-Git-Práce-se-vzdálenými-repozitáři';
 const BRANCHING = 'Větve-v-systému-Git-Základy-větvení-a-slučování';
 const PULLS = 'GitHub-Přispívání-do-projektu';
 const ghDoc = (page) => `https://manpages.ubuntu.com/manpages/noble/man1/${page}.1.html`;
@@ -339,7 +338,6 @@ const grown = (text) => text !== MAP && keeps(text, '1. Brána', '3. Knihovna') 
 const GROWN = `V mapě mají být čtyři místa: ${linesOf(MAP_2).map((one) => `„${one}“`).join(', ')}. Oprav ji v \`nano mapa.txt\``;
 /** Co je v souboru připravené do commitu. Úprava po git add v tom není. */
 const readied = (repo, name) => (repo && textOf(repo, get(repo.index, name))) ?? '';
-const GAME = [['Založ mapu hry', { 'mapa.txt': MAP }], ['Přidej popis hry', { 'README.md': README }]];
 const WEB = `${HOME}/web`;
 const FOUND = `${HOME}/nalez.txt`;
 const PAGE = rows('<h1>Krypta</h1>', '<p>Textová hra pro jednoho hráče.</p>');
@@ -357,7 +355,7 @@ const noted = (S, repo, path) => [...new Set((disk(S, path).toLowerCase().match(
 const l2 = {
   id: 'co-se-zmenilo', title: 'Co se změnilo', about: 'Rozdíly před commitem i po něm, starší commity a soubory, které Git nemá vidět.',
   setup: 'Hra už repozitář má a terminál stojí v její složce `~/hra`. Teď ji upravíš a naučíš se číst, co přesně se změnilo.',
-  world(seed) { const S = world(seed, { at: HRA }); project(S, HRA, GAME); put(S, `${HRA}/ladeni.log`, 'Hra spuštěna.\nHra ukončena.\n'); return S; },
+  world(seed) { const S = world(seed, { at: HRA }); project(S, HRA, [['Založ mapu hry', { 'mapa.txt': MAP }], ['Přidej popis hry', { 'README.md': README }]]); put(S, `${HRA}/ladeni.log`, 'Hra spuštěna.\nHra ukončena.\n'); return S; },
   steps: [
     ...inGame(null, {
       id: 'uprava', title: 'Uprav mapu', on: 'notebook',
@@ -600,8 +598,6 @@ const l3 = {
 
 // ---------------------------------------------------------------- lekce 4
 
-const TREASURE = 'Zlatý klíč: knihovna';
-const SHOP = 'Lektvar: 5 mincí';
 /** Je v commitu `other` všechno, co v `main`? U souboru `but` na obsahu nesejde, ten se měnit má. */
 const covers = (repo, main, other, but) => Object.entries(filesAt(repo, main)).every(([name, entry]) => {
   const theirs = get(filesAt(repo, other), name);
@@ -632,7 +628,7 @@ const l4 = {
     ...inGame('poklad', {
       id: 'prace', title: 'Ulož do ní commit', on: 'notebook',
       why: 'Pracuje se úplně stejně jako předtím. Commit přibude do větve, na které stojíš.',
-      command: `echo "${TREASURE}" > poklady.txt\ngit add poklady.txt\ngit commit -m "Přidej zlatý klíč"`, parts: [['poklady.txt', 'nový soubor, takže ho musíš přidat']],
+      command: `echo "Zlatý klíč: knihovna" > poklady.txt\ngit add poklady.txt\ngit commit -m "Přidej zlatý klíč"`, parts: [['poklady.txt', 'nový soubor, takže ho musíš přidat']],
       check: (S) => Boolean(at(S)) && saved(at(S), 'poklady.txt', 'poklad') !== '', shows: ['[poklad ', 'create mode 100644 poklady.txt'], done: 've větvi poklad je nový commit',
       result: 'V hranaté závorce je větev, do které commit přibyl. `poklad` se posunul o commit dál, `main` zůstal, kde byl.',
       link: ['Pro Git: základní větvení', book(BRANCHING, '_basic_branching')],
@@ -665,7 +661,7 @@ const l4 = {
     ...inGame(null, {
       id: 'druha', title: 'Založ další větev', on: 'notebook',
       why: 'Teď těžší případ. Rozděláš obchod a hlavní verze se mezitím taky pohne.',
-      command: `git switch -c obchod\necho "${SHOP}" > obchod.txt\ngit add obchod.txt\ngit commit -m "Přidej obchod"`, parts: [['switch -c obchod', 'nová větev z místa, kde stojíš']],
+      command: `git switch -c obchod\necho "Lektvar: 5 mincí" > obchod.txt\ngit add obchod.txt\ngit commit -m "Přidej obchod"`, parts: [['switch -c obchod', 'nová větev z místa, kde stojíš']],
       check: (S) => Boolean(at(S)) && saved(at(S), 'obchod.txt', 'obchod') !== '' && !saved(at(S), 'obchod.txt', 'main'), shows: ['[obchod ', 'create mode 100644 obchod.txt'], done: 'obchod je ve vlastní větvi',
       result: 'Větev `obchod` má o jeden commit víc než `main`.',
       link: ['Pro Git: základní větvení', book(BRANCHING, '_basic_branching')],
@@ -735,7 +731,6 @@ const l4 = {
 // ---------------------------------------------------------------- lekce 5
 
 const CELLAR = (text) => MAP_2.replace('4. Sklep', `4. Sklep ${text}`);
-const SOLVED = CELLAR('v mlze, svítí v něm pochodeň');
 /** Zůstal v mapě zbytek hry a je z obou sklepů jeden, ve kterém je mlha i pochodeň? Slova si hráč smí zvolit. */
 function agreed(text) {
   const cellars = linesOf(text).filter((one) => /sklep/i.test(one));
@@ -801,7 +796,7 @@ const l5 = {
       id: 'reseni', title: 'Vyřeš konflikt', on: 'notebook', busy: true,
       why: 'Kuba souhlasí, že ve sklepě bude mlha i pochodeň. Pusť sloučení znovu a napiš do souboru, co má platit. Nemusíš si vybrat jednu stranu, výsledek může být úplně nový.',
       command: 'git merge --no-edit mlha\nnano mapa.txt', parts: [['nano mapa.txt', 'tady rozhodneš, co platí']],
-      then: ['V editoru smaž všechny tři řádky se značkami a z obou sklepů udělej jeden. Celý soubor má vypadat jako níž.'], file: ['~/hra/mapa.txt', SOLVED],
+      then: ['V editoru smaž všechny tři řádky se značkami a z obou sklepů udělej jeden. Celý soubor má vypadat jako níž.'], file: ['~/hra/mapa.txt', CELLAR('v mlze, svítí v něm pochodeň')],
       check: (S) => { const repo = at(S); return Boolean(repo) && (together(repo, 'mlha') || (repo.doing?.kind === 'merge' && agreed(disk(S, `${HRA}/mapa.txt`)))); }, shows: [], done: 'v mapa.txt je jeden společný sklep a žádné značky',
       result: 'V souboru je jediný řádek o sklepě a žádná značka. Git o tom ale ještě neví, z pouhé úpravy to nepozná.',
       link: ['Pro Git: konflikty při slučování', book(BRANCHING, '_basic_merge_conflicts')],
@@ -890,7 +885,7 @@ const l6 = {
       command: 'cd ~/hra\ngit remote -v\ngit status', parts: [['remote', 'servery, které repozitář zná'], ['-v', 'i s adresou']],
       check: (S) => saw(S, 'remote', 'origin', url('hra')) && saw(S, 'status', "Your branch is up to date with 'origin/main'."), shows: ["Your branch is up to date with 'origin/main'."], done: 'víš, že origin je firemní GitHub',
       result: 'Adresa je tu dvakrát, pro stahování a pro odesílání. `origin/main` je poslední stav větve main, který tvůj počítač na serveru viděl. Status s ním teď tvoji větev porovnává. Sám se ale serveru neptá.',
-      link: ['Pro Git: zobrazení vzdálených serverů', book(REMOTES, '_zobrazení_vzdálených_serverů')],
+      link: ['Pro Git: zobrazení vzdálených serverů', book('Základy-práce-se-systémem-Git-Práce-se-vzdálenými-repozitáři', '_zobrazení_vzdálených_serverů')],
       tip: (S) => (saw(S, 'status', 'Your branch is ahead') ? 'Máš commit, který na serveru není, takže výpis vypadá jinak. Pošli ho přes `git push` a pusť `git status` znovu.' : null),
     }, {
       id: 'odeslani', title: 'Pošli svoji změnu', on: 'notebook',
@@ -975,7 +970,6 @@ const l6 = {
 
 // ---------------------------------------------------------------- lekce 7
 
-const PIT = 'Jáma v chodbě';
 const WARNING = 'Varování: prasklá podlaha';
 const REMARK = 'Jáma je dobrá, ale hráč musí předem něco poznat. Přidej varování.';
 const LIGA = { rules: rows('Startovné: 100 mincí', 'Hraje se na tři kola.'), plan: rows('1. kolo: pondělí 18:00', '2. kolo: středa 18:00', 'Finále: sobota 18:00') };
@@ -1015,7 +1009,7 @@ const l7 = {
     ...inGame(null, {
       id: 'vlastni-vetev', title: 'Připrav změnu ve větvi', on: 'notebook',
       why: 'Do hry přijdou pasti. Založ jim větev a ulož první commit.',
-      command: `git switch -c pasti\necho "${PIT}" > pasti.txt\ngit add pasti.txt\ngit commit -m "Přidej pasti"`, parts: [['pasti', 'jméno větve, uvidí ho i ostatní, takže ať něco říká']],
+      command: `git switch -c pasti\necho "Jáma v chodbě" > pasti.txt\ngit add pasti.txt\ngit commit -m "Přidej pasti"`, parts: [['pasti', 'jméno větve, uvidí ho i ostatní, takže ať něco říká']],
       check: (S) => Boolean(at(S)) && saved(at(S), 'pasti.txt', 'pasti') !== '', shows: ['[pasti '], done: 've větvi pasti je první commit',
       result: 'Zatím o větvi víš jen ty. Na serveru není.',
       link: ['Pro Git: jak se na GitHubu spolupracuje', book(PULLS, '_github_flow')],

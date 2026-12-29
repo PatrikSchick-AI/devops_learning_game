@@ -3,8 +3,8 @@
 import { connect } from './openssh.js';
 import * as vfs from './fs.js';
 import { findRepo, parseArgs } from './git.js';
-import { bases, carryObjects, changed, compare, contains, filesAt, namesOf, reach, short, textOf, tip } from './vcs.js';
-import { GitError, LOCAL, badBranch, cannot, checkout, create, fail, follow, merge, pending, plural, resolve, setting, upstreamOf, writeConfig } from './vcs-work.js';
+import { bases, carryObjects, changed, compare, contains, filesAt, reach, short, textOf, tip } from './vcs.js';
+import { GitError, LOCAL, badBranch, cannot, checkout, create, fail, follow, isHead, merge, pending, plural, resolve, setting, solved, upstreamOf, writeConfig } from './vcs-work.js';
 import { noteSeen } from './world.js';
 
 const LOST = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
@@ -27,12 +27,12 @@ function refspec(repo, text, drop) {
   if (text === ':') cannot('poslat všechny stejně pojmenované větve najednou');
   const cut = text.lastIndexOf(':');
   const plain = (name) => name.replace(/^refs\/heads\//, '');
-  const named = (name) => (['HEAD', '@'].includes(name) ? repo.head : plain(name));
+  const named = (name) => (isHead(name) ? repo.head : plain(name));
   const [from, to] = drop ? ['', plain(text)] : cut < 0 ? [named(text), named(text)] : [text.slice(0, cut) && named(text.slice(0, cut)), plain(text.slice(cut + 1))];
-  if (/^(refs|heads)\//.test(to) || /^(refs|heads)\//.test(from)) cannot('poslat na server něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
+  if ([from, to].some((name) => /^(refs|heads)\//.test(name))) cannot('poslat na server něco jiného než větev, a tak její jméno se začátkem refs/ nebo heads/');
   if (to !== 'HEAD' && badBranch(to)) fail(`fatal: invalid refspec '${text}'\n`);
   const src = cut < 0 ? text : text.slice(0, cut);
-  return { from, to, src, shown: ['HEAD', '@'].includes(src) ? 'HEAD' : from };
+  return { from, to, src, shown: isHead(src) ? 'HEAD' : from };
 }
 /** Větev, kterou má fetch nebo pull stáhnout. */
 function wanted(text, code) {
@@ -128,7 +128,7 @@ export const REMOTE_VERBS = {
     const [remote, , ...more] = words;
     if (more.length) cannot('sloučit víc větví najednou');
     const upstream = upstreamOf(ctx, path, repo.head);
-    if (namesOf(repo.unmerged).length) fail('error: Pulling is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use \'git add/rm <file>\'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n');
+    solved(repo, 'Pulling');
     if (repo.doing?.kind === 'merge') fail('error: You have not concluded your merge (MERGE_HEAD exists).\nhint: Please, commit your changes before merging.\nfatal: Exiting because of unfinished merge.\n');
     let link;
     try { link = remoteOf(at, remote); } catch (error) { throw Object.assign(error, { code: 1 }); } // stahuje za něj git fetch, pull pak končí jedničkou

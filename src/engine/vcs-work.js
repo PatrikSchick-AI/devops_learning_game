@@ -105,13 +105,17 @@ export function moveBranchConfig({ ctx, path }, from, to) {
 }
 export const setting = (ctx, path, key) => [...readConfig(ctx.fs, GLOBAL(ctx)), ...(path ? readConfig(ctx.fs, LOCAL(path)) : [])].findLast(([one]) => one === key)?.[1] ?? null;
 
+/** HEAD jde napsat i jako @. */
+export const isHead = (name) => name === 'HEAD' || name === '@';
+/** Rozsah commitů (`a..b`) nebo vynechaný commit (`^a`). */
+export const isRange = (word) => /^\^|\.\./.test(word);
 /** Commit podle toho, co hráč napsal: větev, číslo nebo jeho začátek, HEAD, předek přes ~ a ^, záznam z reflogu. Null, když takový není. */
 export function resolve(repo, text) {
   const [, name, back] = /^(.*?)((?:~\d*|\^\d*)*)$/s.exec(text);
   const logged = /^(?:HEAD)?@\{(\d+)\}$/.exec(name);
   if (!logged && /@\{|^-$|:|\.\.\./.test(name)) cannot(`zápis ${name}`);
   if (logged && repo.log.length && Number(logged[1]) >= repo.log.length) fail(`fatal: log for 'HEAD' only has ${repo.log.length} entries\n`);
-  let id = logged ? repo.log[Number(logged[1])]?.id : ['HEAD', '@'].includes(name) ? tip(repo)
+  let id = logged ? repo.log[Number(logged[1])]?.id : isHead(name) ? tip(repo)
     : ['heads/', 'remotes/', ''].map((head) => tip(repo, `${head}${name.replace(/^refs\//, '')}`)).find(Boolean) ?? (name === 'origin' ? tip(repo, ORIGIN) : null);
   if (!id && /^[\da-f]{4,40}$/i.test(name)) {
     const found = Object.keys(repo.objects).filter((one) => one.startsWith(name.toLowerCase()) && commitAt(repo, one));
@@ -126,7 +130,6 @@ export function resolve(repo, text) {
 }
 /** Jméno, které větev mít nesmí. */
 export const badBranch = (name) => (name === '@' ? cannot('větev se jménem @') : !/^[^\s~^:?*[\\\x00-\x1f\x7f./-]([^\s~^:?*[\\\x00-\x1f\x7f]*[^\s~^:?*[\\\x00-\x1f\x7f./])?$/.test(name) || /\.\.|@\{|\/\/|\/\.|\.lock(\/|$)/.test(name) || name === 'HEAD');
-
 /** Kdo commit podepíše. */
 export function identity(ctx, path) {
   const [name, mail] = ['user.name', 'user.email'].map((key) => setting(ctx, path, key));
@@ -332,10 +335,13 @@ export function follow({ ctx, path }, branch, remote) {
   return `branch '${branch}' set up to track 'origin/${remote}'.\n`;
 }
 
-export const STUCK = 'hint: Fix them up in the work tree, and then use \'git add/rm <file>\'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n';
+/** Dokud v souborech zůstal konflikt, `what` (Merging, Committing…) nejde. */
+export function solved(repo, what, end = 'Exiting because of an unresolved conflict.') {
+  if (namesOf(repo.unmerged).length) fail(`error: ${what} is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: ${end}\n`);
+}
 /** Dokud je rozdělané jedno sloučení, další začít nejde. */
 export function unfinished(repo) {
-  if (namesOf(repo.unmerged).length) fail(`error: Merging is not possible because you have unmerged files.\n${STUCK}`);
+  solved(repo, 'Merging');
   if (repo.doing?.kind === 'merge') fail('fatal: You have not concluded your merge (MERGE_HEAD exists).\nPlease, commit your changes before you merge.\n');
 }
 
@@ -369,6 +375,16 @@ export function merge(at, id, { name, msg, flags, what = `merge ${name}` }) {
   const conflicts = namesOf(made.unmerged);
   if (!conflicts.length && !flags.has('--no-edit') && msg.asked === undefined) fail(EDITOR('Navrženou zprávu přijmeš rovnou volbou `--no-edit`.'), 1);
   const who = conflicts.length || identity(ctx, path);
+  settle(at, made, stop);
+  const text = msg.asked ?? msg.offered;
+  if (conflicts.length) return pause(ctx, repo, made, { kind: 'merge', id, msg: text }, 'Automatic merge failed; fix conflicts and then commit the result.\n');
+  advance(repo, saveCommit(repo, { files: made.files, parents: [mine, id], who, at: ctx.S.clock, msg: text }), `${what}: Merge made by the 'ort' strategy.`);
+  const rows = changed(repo, filesAt(repo, mine), made.files);
+  ctx.out(`Merge made by the 'ort' strategy.\n${rows.length ? stat(repo, rows) : ''}`);
+  return 0;
+}
+/** Zapíše výsledek sloučení nebo revertu do složky. Když by přepsal rozepsanou práci, skončí přes `stop` a nic nezmění. */
+export function settle({ ctx, repo, path }, made, stop) {
   try {
     moveTo(ctx, repo, path, { ...made.files, ...made.texts }, ['merge', 'merge']);
   } catch (error) {
@@ -376,12 +392,6 @@ export function merge(at, id, { name, msg, flags, what = `merge ${name}` }) {
     throw error;
   }
   ctx.out(made.said.map((line) => `${line}\n`).join(''));
-  const text = msg.asked ?? msg.offered;
-  if (conflicts.length) return pause(ctx, repo, made, { kind: 'merge', id, msg: text }, 'Automatic merge failed; fix conflicts and then commit the result.\n');
-  advance(repo, saveCommit(repo, { files: made.files, parents: [mine, id], who, at: ctx.S.clock, msg: text }), `${what}: Merge made by the 'ort' strategy.`);
-  const rows = changed(repo, filesAt(repo, mine), made.files);
-  ctx.out(`Merge made by the 'ort' strategy.\n${rows.length ? stat(repo, rows) : ''}`);
-  return 0;
 }
 /** Zastaví sloučení nebo revert na konfliktu. */
 export function pause(ctx, repo, { files, unmerged }, doing, said) {

@@ -5,7 +5,7 @@ import { findRepo, parseArgs } from './git.js';
 import { derive, noEntry } from './shell.js';
 import { noteSeen, stamp } from './world.js';
 import { ORIGIN, changed, commitAt, contains, filesAt, get, hunks, mergeFiles, namesOf, ordered, reach, refNames, same, saveCommit, saveText, short, subject, textOf, tip } from './vcs.js';
-import { EDITOR, GLOBAL, GitError, LOCAL, STUCK, advance, badBranch, cannot, checkout, create, fail, farName, file, follow, fresh, identity, merge, mode, moveBranchConfig, moveTo, pause, quoted, readConfig, resolve, setting, stat, survey, tracking, unfinished, upstreamOf, writeConfig } from './vcs-work.js';
+import { EDITOR, GLOBAL, GitError, LOCAL, advance, badBranch, cannot, checkout, create, fail, farName, file, follow, fresh, identity, isHead, isRange, merge, mode, moveBranchConfig, moveTo, pause, quoted, readConfig, resolve, setting, settle, solved, stat, survey, tracking, unfinished, upstreamOf, writeConfig } from './vcs-work.js';
 import { REMOTE_VERBS } from './vcs-remote.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -97,7 +97,7 @@ const onDisk = ({ ctx, path }, word) => (!`${ctx.path(word)}/`.startsWith(`${pat
 function split(at, words, paths) {
   const { repo, ctx, path } = at;
   const before = paths.length ? words.slice(0, -paths.length) : words;
-  const cut = before.findIndex((word) => /(^|\/)\.\.(\/|$)/.test(word) || (!/^\^|\.\./.test(word) && !resolve(repo, word)));
+  const cut = before.findIndex((word) => /(^|\/)\.\.(\/|$)/.test(word) || (!isRange(word) && !resolve(repo, word)));
   const revs = cut < 0 ? before : before.slice(0, cut);
   const rest = [...(cut < 0 ? [] : before.slice(cut)), ...paths];
   const names = namesOf(repo.index, filesAt(repo, tip(repo)), survey(repo, ctx.fs, path).files);
@@ -250,11 +250,8 @@ function commit(at, { flags, values, words }) {
   if (words.length) fail('simulátor: commit cesty nebere, vyber soubory přes git add. Nic se nezměnilo\n', 1);
   const given = [...(values['-m'] ?? []), ...(values['--message'] ?? [])];
   if (flags.has('-a') || flags.has('--all')) stage(at, [...survey(repo, ctx.fs, path).dirty, ...namesOf(repo.unmerged)]);
-  const conflicts = namesOf(repo.unmerged);
-  if (conflicts.length) {
-    ctx.out(conflicts.map((name) => `U\t${name}\n`).join(''));
-    fail(`error: Committing is not possible because you have unmerged files.\n${STUCK}`);
-  }
+  ctx.out(namesOf(repo.unmerged).map((name) => `U\t${name}\n`).join(''));
+  solved(repo, 'Committing');
   identity(ctx, path);
   if (repo.doing?.kind !== 'merge' && !survey(repo, ctx.fs, path).staged.length) {
     ctx.out(statusText(at, true));
@@ -443,7 +440,7 @@ const VERBS = {
     const { ctx, repo, path } = at;
     const before = paths.length ? words.slice(0, -paths.length) : words;
     if (paths.length && before.length > 1) unknown(before[1]);
-    const named = before.length > 0 && (['HEAD', '@'].includes(before[0]) || Boolean(resolve(repo, before[0]))); // HEAD je větev, i když na ní ještě nic není
+    const named = before.length > 0 && (isHead(before[0]) || Boolean(resolve(repo, before[0]))); // HEAD je větev, i když na ní ještě nic není
     if (named && !paths.length && !tip(repo)) unknown(before[0]);
     if (paths.length && before.length && !named) fail(`fatal: Failed to resolve '${before[0]}' as a valid tree.\n`);
     const [rev, ...rest] = named ? words : ['HEAD', ...words];
@@ -484,10 +481,10 @@ const VERBS = {
       return VERBS.commit(at, { flags: new Set(flags.has('--no-edit') ? ['--no-edit'] : []), values: {}, words: [] });
     }
     if (words.length !== 1) return words.length ? cannot('vrátit víc commitů jedním příkazem') : fail('usage: git revert [--[no-]edit] [-n] [-m <parent-number>] [-s] [-S[<keyid>]] <commit>...\n   or: git revert (--continue | --skip | --abort | --quit)\n', 129);
-    if (/^\^|\.\./.test(words[0])) cannot(`vrátit rozsah ${words[0]}`);
+    if (isRange(words[0])) cannot(`vrátit rozsah ${words[0]}`);
     const id = resolve(repo, words[0]) ?? fail(`fatal: bad revision '${words[0]}'\n`);
     const { msg, files, parents } = repo.objects[id];
-    if (namesOf(repo.unmerged).length) fail(`error: Reverting is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: revert failed\n`);
+    solved(repo, 'Reverting', 'revert failed');
     if (survey(repo, ctx.fs, path).staged.length) fail('error: your local changes would be overwritten by revert.\nhint: commit your changes or stash them to proceed.\nfatal: revert failed\n');
     if (parents.length > 1) fail(`error: commit ${id} is a merge but no -m option was given.\nfatal: revert failed\n`);
     const made = mergeFiles(repo, files, filesAt(repo, tip(repo)), filesAt(repo, parents[0]), ['HEAD', parents.length ? `parent of ${short(id)} (${subject(msg)})` : '(empty tree)']);
@@ -498,13 +495,7 @@ const VERBS = {
     const empty = !conflicts.length && !changed(repo, filesAt(repo, tip(repo)), made.files).length;
     if (!conflicts.length && !empty && !flags.has('--no-edit')) fail(EDITOR('Navrženou zprávu přijmeš rovnou volbou `--no-edit`.'), 1);
     if (!conflicts.length) identity(ctx, path);
-    try {
-      moveTo(ctx, repo, path, { ...made.files, ...made.texts }, ['merge', 'merge']);
-    } catch (error) {
-      if (error instanceof GitError && error.message.endsWith('Aborting\n')) fail(`${error.message}fatal: revert failed\n`);
-      throw error;
-    }
-    ctx.out(made.said.map((line) => `${line}\n`).join(''));
+    settle(at, made, (text) => fail(`${text}fatal: revert failed\n`));
     if (conflicts.length) return pause(ctx, repo, made, { kind: 'revert', id, msg: text }, `error: could not revert ${short(id)}... ${subject(msg)}\nhint: After resolving the conflicts, mark them with\nhint: "git add/rm <pathspec>", then run\nhint: "git revert --continue".\nhint: You can instead skip this commit with "git revert --skip".\nhint: To abort and get back to the state before "git revert",\nhint: run "git revert --abort".\n`);
     if (empty) {
       ctx.out(statusText(at, true));
@@ -608,8 +599,8 @@ const VERBS = {
     if (!words.length) fail('fatal: missing branch or commit argument\n');
     const name = words[0] === '-' ? /moving from (\S+) to/.exec(repo.log.find(({ what }) => what.startsWith('checkout: '))?.what)?.[1] : words[0];
     if (words[0] === '-' && !tip(repo, `heads/${name}`)) fail('fatal: invalid reference: @{-1}\n');
-    const theirs = ['HEAD', '@'].includes(name) || badBranch(name) ? null : tip(repo, `remotes/origin/${name}`);
-    if (!theirs && !tip(repo, `heads/${name}`)) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${farName(repo, name) ? `remote branch 'origin/${farName(repo, name)}'` : ['HEAD', '@'].includes(name) ? `'refs/heads/${repo.head}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
+    const theirs = isHead(name) || badBranch(name) ? null : tip(repo, `remotes/origin/${name}`);
+    if (!theirs && !tip(repo, `heads/${name}`)) fail(resolve(repo, name) ? `fatal: a branch is expected, got ${farName(repo, name) ? `remote branch 'origin/${farName(repo, name)}'` : isHead(name) ? `'refs/heads/${repo.head}'` : `commit '${name}'`}\nhint: If you want to detach HEAD at the commit, try again with the --detach option.\n` : `fatal: invalid reference: ${name}\n`);
     busy();
     if (name === repo.head) {
       switchTo(at, name);
@@ -656,7 +647,7 @@ const VERBS = {
   },
 
   'rev-parse'({ ctx, repo }, { flags, words, paths }) {
-    if (paths.length || words.some((word) => /^\^|\.\./.test(word) || (!resolve(repo, word) && ctx.fs[ctx.path(word)]))) cannot('v rev-parse nic než jednotlivé commity, a tak tenhle');
+    if (paths.length || words.some((word) => isRange(word) || (!resolve(repo, word) && ctx.fs[ctx.path(word)]))) cannot('v rev-parse nic než jednotlivé commity, a tak tenhle');
     if (flags.has('--short')) {
       const id = words.length === 1 ? resolve(repo, words[0]) : null;
       return id ? ctx.out(`${short(id)}\n`) : fail('fatal: Needed a single revision\n');
